@@ -217,6 +217,9 @@ LINEIN_STEADY_DB = 1.0          # the tone's level within a step
 LINEIN_DB = 2.0                 # ...and against earlier steps
 LINEIN_ONSET_S = 6              # the tone is heard within this of the play command
 SLIP_MIN_S = 4                  # whole tone seconds in a row a slip check needs
+HOUR_S = 3600                   # linein-hour: the tone this long on repeat...
+HOUR_WINDOW_S = 120             # ...judged in windows (the capture's ring keeps 300 s)
+REPEAT_ONE = 2                  # settings.h repeat_mode
 VOLUME_STEPS = (3, 6, 10, 15)   # dB below VOLUME_DB the volume step plays the tone at
 VOLUME_TOL_DB = 1.0             # ...and how far the level's move may be off it
 FILL_COLOURS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255), (0, 0, 0),
@@ -2086,6 +2089,47 @@ def linein_tone(t: RockboxTorture) -> str | None:
     if bad:
         t.fail(f"{tp.advance}; " + "; ".join(bad[:4]))
     t.check_health(h)
+    return note
+
+
+@rockbox_scenario("linein-hour", area="audio", weight=0)
+def linein_hour(t: RockboxTorture) -> str | None:
+    """An hour of the tone file on repeat on the wired output (the port
+    checklist's "no dropouts in an hour"; run when asked, --only): in each
+    HOUR_WINDOW_S of Line In the tone heard and no dropout in its loud
+    seconds, playback still on the tone, and no health counter (underruns,
+    stalls) risen. Only short shell replies meanwhile (long ones slip DAC
+    samples)."""
+    directory = linein.directory(t.target.ws)
+    if not linein.running(directory):
+        return t.skip("no Line In capture running (arb linein serve)")
+    bad: list[str] = []
+    tone_s = windows = 0
+    with t.wired():
+        t.sh(f"vol {VOLUME_DB}")
+        t.sh(f"repeat {REPEAT_ONE}")
+        try:
+            h = t.health()
+            since = datetime.now(UTC)
+            t.sh(f"play {t.tone}")
+            end = time.monotonic() + HOUR_S
+            while not bad and not t.problems and (left := end - time.monotonic()) > 0:
+                time.sleep(min(HOUR_WINDOW_S, left))
+                until = datetime.now(UTC)
+                s = t.playing()
+                h = t.check_health(h)
+                time.sleep(linein.LAG_S + 1.5)  # the capture publishes each second after it
+                tc = linein.tone_check(directory, since, until, need=HOUR_WINDOW_S // 4)
+                since, windows, tone_s = until, windows + 1, tone_s + len(tc.tone)
+                t.transcript += ["", f"Line In window {windows}:", tc.report()]
+                if s.audio != AUDIO_PLAYING or s.path != t.tone:
+                    bad.append(f"stopped in window {windows} (audio {s.audio}, playing {s.path})")
+                bad += [f"window {windows}: {p}" for p in tc.problems]
+        finally:
+            t.sh("repeat 0")
+    note = f"{windows} windows of {HOUR_WINDOW_S} s, {tone_s} tone s"
+    if bad:
+        t.fail(f"{note}; " + "; ".join(bad[:4]))
     return note
 
 

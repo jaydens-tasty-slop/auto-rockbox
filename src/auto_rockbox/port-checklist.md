@@ -97,7 +97,7 @@ How to fill it in:
   evidence:
 - [ ] drivers.storage Storage: reads and writes with DMA, a clean `fsck` after stress
   evidence:
-- [ ] drivers.audio Audio out: the right tone and channel on every output (headphones, speaker), switching between them, no dropouts in an hour
+- [ ] drivers.audio Audio out: the right tone and channel on every output (headphones, speaker), switching between them, no dropouts in an hour (torture `linein-hour`)
   evidence:
 - [ ] drivers.power Battery reading calibrated against a meter, charge control, real power-off, wake
   evidence:
