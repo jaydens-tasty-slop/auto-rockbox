@@ -17,8 +17,9 @@ from ...registry import register_target
 from ...target import Lcd
 from ..ts17 import Ts17, gadget
 from ..ts17.adfu import Ts17Error
+from . import torture
 
-__all__ = ["Ts28"]
+__all__ = ["Ts28", "torture"]
 
 # PSRAM after a return (docs/ts28/hardware.md, Rockbox on the TS28): the
 # boot chain sets its controller up but leaves XIP mapping entry 1 out (reads
