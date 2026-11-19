@@ -107,6 +107,15 @@ def nor_dump(ctx: Context, args: Namespace) -> None:
     print(f"\n{args.length // 1024} KiB in {time.monotonic() - t0:.1f} s -> {args.file}")
 
 
+def nor_id(ctx: Context, args: Namespace) -> None:
+    """The flash part: its JEDEC ID through the boot ROM, and status register
+    1 (block protection in bits 5:2)"""
+    with _session(ctx) as s:
+        jedec, sr1 = nor.flash_id(s)
+    print(f"JEDEC {jedec.hex(' ')}: maker {jedec[0]:#04x}, type {jedec[1]:#04x}, "
+          f"capacity {(1 << jedec[2]) // 1024} KiB; SR1 {sr1:#04x}")
+
+
 def nor_restore(ctx: Context, args: Namespace) -> None:
     """Makes flash match a cell image (a `dump --raw`) at the same offsets:
     START to the image's end, or LENGTH bytes. Without IMAGE: stock's
@@ -162,6 +171,7 @@ command("nor map", target=LARK, help="64 bytes at a NOR offset",
 command("nor dump", target=LARK, help="NOR to a file",
         args=[arg("file", type=Path), arg("start", type=number), arg("length", type=number),
               *WINDOW_ARGS])(nor_dump)
+command("nor id", target=LARK, help="the flash part's JEDEC ID and status register 1")(nor_id)
 command("nor restore", target=LARK, help="write back a --raw dump (changed sectors only)",
         args=[arg("image", type=Path, nargs="?"),
               arg("start", type=number, nargs="?", default=0),

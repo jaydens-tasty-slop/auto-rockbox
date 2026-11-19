@@ -79,6 +79,9 @@ SPIN_10US = 2000                # DELAY spins: generous at any likely clock
 ROM_NOR_READ = 0x4219           # (info, addr, buf, len)
 ROM_NOR_WRITE = 0x42DD          # (info, addr, buf, len) -> 0 on success
 ROM_NOR_ERASE = 0x4135          # (info, addr, size), 4 KiB units -> 0 on success
+ROM_NOR_ID = 0x4235             # (info) -> 0x9f's three reply bytes, maker in bits 7:0
+ROM_NOR_CMD = 0x425D            # (info, command) -> its one reply byte (L-F-0052)
+NOR_RDSR1 = 0x05                # SPI NOR: read status register 1
 
 Progress = Callable[[str], None]
 
@@ -139,6 +142,15 @@ def model_tag(s: Session) -> str:
     read(s, MODEL_TAG_SECTOR, SECTOR, buf)
     raw = buf.getvalue()[MODEL_TAG_AT:MODEL_TAG_AT + MODEL_TAG_LEN]
     return raw.split(b"\0", 1)[0].decode("ascii", "replace")
+
+
+def flash_id(s: Session) -> tuple[bytes, int]:
+    """The NOR's JEDEC ID (maker, type, capacity as a power of 2) and its
+    status register 1, from the boot ROM's entries after setup. Read only:
+    the ROM's download-mode NOR init is not run, as it clears the block
+    protection bits it finds set."""
+    jedec, sr1 = s.values(setup().call(ROM_NOR_ID, 0).call(ROM_NOR_CMD, 0, NOR_RDSR1))[-2:]
+    return (jedec & 0xFFFFFF).to_bytes(3, "little"), sr1 & 0xFF
 
 
 def _rom_read(s: Session, addr: int, n: int) -> bytes:

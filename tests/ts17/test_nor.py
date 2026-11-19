@@ -9,7 +9,7 @@ from unittest import mock
 
 from auto_rockbox.targets.ts17 import nor, rdm
 from auto_rockbox.targets.ts17.adfu import Ts17Error
-from auto_rockbox.targets.ts17.gadget import Ops, Session
+from auto_rockbox.targets.ts17.gadget import Op, Ops, Session
 
 APP_VECTORS = struct.pack("<II", 0x010087F0, 0x10001141)    # a real build's
 
@@ -116,3 +116,17 @@ def test_rockbox_alone_needs_a_stub() -> None:
     stock = bytes(range(256)) * 16
     assert "no rescue stub" in _raises(_write, stock, nor.APP, stock)
     assert _write(_stub(), nor.APP, _stub()) == 0     # a stub stored: allowed
+
+
+def test_flash_id() -> None:
+    """The ROM's two entries after setup; the ID maker first (the TS17's
+    measured: a Puya P25Q32H)"""
+    class Calls(_Session):
+        def values(self, ops: Ops) -> list[int]:
+            self.ops = ops
+            return [0, 0, 0x7F166085, 0x02]
+    fake = Calls()
+    assert nor.flash_id(cast(Session, fake)) == (bytes([0x85, 0x60, 0x16]), 0x02)
+    calls = [(a, v) for k, a, v, _ in fake.ops.ops if k == Op.CALL]
+    assert [a for a, _ in calls[-2:]] == [nor.ROM_NOR_ID, nor.ROM_NOR_CMD]
+    assert fake.ops.call_args[-1][:2] == (0, nor.NOR_RDSR1)
