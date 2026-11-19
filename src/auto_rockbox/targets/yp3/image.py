@@ -3,12 +3,15 @@ flash, plus the areas a YP3_DEV build reads at boot.
 
 The base image is a read-back of the user's own player: its bootloader
 [0, 0xE000) and settings [0x1FC000, 2 MiB) are kept byte for byte (and never
-written anyway). The stock bootloader's partition table (0xD000, left as it
-is) points its FIRM entry at 0xE000, and the bootloader copies
+written anyway). The release region [0xE000, RELEASE_END) starts erased, so
+no stock firmware byte stays in it. The stock bootloader's partition table
+(0xD000, left as it is) points its FIRM entry at 0xE000, where a header
+from its documented fields goes, and the bootloader copies
 [EARLY_COPY, +EARLY_MAX) to SRAM 0x804C00 and calls it there: Rockbox's early
 code, which arms the recovery watchdog and sets up XIP before jumping to
-flash. The bootloader does not check the FIRM CRC fields, so they are not
-updated and the partition table never needs a rewrite.
+flash. The bootloader checks neither the header's CRC (written as stock's
+is) nor the partition table's FIRM CRC (left stale, so that sector is never
+written).
 
 A YP3_DEV build reads its run config (one sector of `key=value` lines) and
 the sdpush bundle (files it copies to the card when they differ) through XIP
@@ -27,10 +30,14 @@ from ...errors import ArbError
 from .rom import IMAGE_SIZE, SECTOR, WRITABLE
 
 XIP_ALIAS = 0xC00000        # flash offset 0 in the CPU's address space
+FIRM_START = 0xE000         # the partition table's FIRM entry: its header, then the code
 FIRM_END = 0xE000 + 0x192B18    # end of the partition table's FIRM span
+FIRM_HEADER = 0x30
+RELEASE_END = 0x150000      # end of the XIP codec area: what a release writes
 CODE_MIN = 0x10000          # loaded sections start at or above this flash offset
 EARLY_COPY = 0xE430         # the bootloader copies [0xE430, 0xF430) to SRAM 0x804C00
 EARLY_MAX = 0x1000
+EARLY_DEST = 0x804C00
 EARLY_END = "__yp3_early_code_end"  # .text up to this symbol is the early code
 LOADED = (".text", ".vectors", ".data")
 OPTIONAL = (".text_rest",)  # code beside the functions app.lds puts in SRAM
@@ -57,6 +64,7 @@ def place_elf(elf: Elf, base: bytes) -> tuple[bytearray, int]:
     if len(base) != IMAGE_SIZE:
         raise ImageError(f"the base image is {len(base)} bytes, not {IMAGE_SIZE}")
     img = bytearray(base)
+    img[FIRM_START:RELEASE_END] = b"\xff" * (RELEASE_END - FIRM_START)
     missing = [n for n in LOADED if n not in elf.sections]
     if missing:
         raise ImageError(f"{elf.path}: no section {', '.join(missing)}")
@@ -76,7 +84,20 @@ def place_elf(elf: Elf, base: bytes) -> tuple[bytearray, int]:
         raise ImageError(f"early code size {copy:#x} out of range")
     start = _load_address(elf, text.addr) - XIP_ALIAS
     img[EARLY_COPY:EARLY_COPY + copy] = img[start:start + copy]
+    img[FIRM_START:FIRM_START + FIRM_HEADER] = _firm_header(img)
     return img, end
+
+
+def _firm_header(img: bytearray) -> bytes:
+    """The FIRM header: its size, the early code's destination, entry (Thumb)
+    and length, and CRC-16/CCITT (init 0xFFFF) of the EARLY_MAX bytes after
+    it; the other fields stay 0"""
+    body = FIRM_START + FIRM_HEADER
+    crc = binascii.crc_hqx(img[body:body + EARLY_MAX], 0xFFFF)
+    hdr = bytearray(FIRM_HEADER)
+    struct.pack_into("<I", hdr, 0x00, FIRM_HEADER)
+    struct.pack_into("<4I", hdr, 0x10, EARLY_DEST, EARLY_DEST | 1, EARLY_MAX, crc)
+    return bytes(hdr)
 
 
 def _load_address(elf: Elf, vaddr: int) -> int:

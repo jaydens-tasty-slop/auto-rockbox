@@ -287,8 +287,8 @@ def _snapshot(elf: Elf, funcs: list[int]) -> bytes:
     base, size = elf.symbols["__thread_entries"]
     nslots, ntasks, nret = 4, 2, 3
     entry = size // nslots
-    name = next(s.vaddr + s.data.index(b"yp3 keys\0") for s in elf.segments
-                if b"yp3 keys\0" in s.data)
+    name = next(s.vaddr + s.data.index(b"dev keys\0") for s in elf.segments
+                if b"dev keys\0" in s.data)
     body = struct.pack("<4B3I", nslots, ntasks, nret, 0, 1234, 0, base + 2 * entry)
     body += struct.pack("<2I", funcs[0] | 1, 0)
     slots = [(0x0100, name, 0x80A000, 0x80ABCD, [funcs[1] + 2, funcs[2] + 2, 0], 2, 10, 10),
