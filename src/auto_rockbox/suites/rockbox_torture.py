@@ -2199,6 +2199,47 @@ def shuffle(t: RockboxTorture) -> str:
     return script
 
 
+ENDSEEK_NEXT_S = 12     # from the seek to the end until the next track plays
+
+
+@rockbox_scenario("endseek", area="playback", weight=4)
+def endseek(t: RockboxTorture) -> str | None:
+    """The codec stress playlist shuffled, a track seeked to its last
+    seconds: the next track (often another codec, maybe another buffer
+    layout) starts within ENDSEEK_NEXT_S (YP3 check run fix5 step 55: an
+    underrun in the last chunk left Opus at its end for good)"""
+    t.ready_to_play()
+    h = t.health()
+    t.sh(f"playlist {STRESS_PLAYLIST} shuffle")
+    t.sh("wps")
+    time.sleep(2)
+    s0 = t.playing()
+    if s0.audio != AUDIO_PLAYING or not s0.length:
+        t.fail(f"the playlist did not start (audio {s0.audio}, {s0.path})")
+        return None
+    holds = 0
+    s = s0
+    while s.path == s0.path and s.length - s.elapsed > 3000 and holds < 8:
+        t.keys("R+")
+        holds += 1
+        time.sleep(1)
+        s = t.playing()
+    at = f"at {s.elapsed}/{s.length}" if s.path == s0.path else "ended"
+    what = f"{s0.path} {at} after {holds} holds"
+    end = time.monotonic() + ENDSEEK_NEXT_S
+    while s.path == s0.path and s.audio == AUDIO_PLAYING and time.monotonic() < end:
+        time.sleep(1)
+        s = t.playing()
+    if s.path == s0.path and s.audio == AUDIO_PLAYING:
+        t.fail(f"next track not started in {ENDSEEK_NEXT_S} s: {s0.path} sits at "
+               f"{s.elapsed}/{s.length}")
+        return what
+    t.check_health(h, ignore=("underruns", "stalls"))   # seeks refill the buffer
+    if s.audio == AUDIO_PLAYING:
+        t.expect_playing(None, f"playlist {STRESS_PLAYLIST}")
+    return f"{what} -> {s.path}"
+
+
 @rockbox_scenario("skips", area="playback", weight=6)
 def skips(t: RockboxTorture) -> str | None:
     """Random next, previous, seeks, volume and pause on Now Playing"""
@@ -2583,7 +2624,8 @@ def record(t: RockboxTorture) -> str:
 def recui(t: RockboxTorture) -> str | None:
     """The recording screen through the main menu: start, record, stop,
     leave; a new file in /recordings"""
-    before = len(t.sh(f"ls {RECORDINGS}"))
+    # names, not lines: a log line inside the reply hid a new file (fix5 170)
+    before = len(ls_entries(t.sh(f"ls {RECORDINGS}")))
     h = t.health()
     act = t.menu("recording")
     if act != ACT_RECORDING:
@@ -2594,9 +2636,9 @@ def recui(t: RockboxTorture) -> str | None:
     secs = t.rng.randint(3, 15)
     t.keys(f"S {secs * 1000} L+ 1500 L+ 1500")
     time.sleep(2)
-    after = len(t.sh(f"ls {RECORDINGS}"))
+    after = len(ls_entries(t.sh(f"ls {RECORDINGS}")))
     if after <= before:
-        t.fail(f"no new file ({before} -> {after} lines)")
+        t.fail(f"no new file ({before} -> {after} entries)")
     if not t.home():                    # left open, it fails every later play
         t.fail("Home did not leave the recording screen")
     # the recording screen drops the health thread's UI ping: no hang
