@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import ClassVar
 
-from ...suites.rockbox_torture import ALARM_WAKE, AMP, r32_words
+from ...suites.rockbox_torture import ALARM_WAKE, AMP, HOME_ANYWHERE, r32_words
 from ...suites.torture import player_suite
 from ..ts17.torture import Ts17Torture
 
@@ -29,8 +29,9 @@ class Ts28Torture(Ts17Torture):
     """The torture run on the TS28. Config: as RockboxTorture's ([targets.ts28]
     menu_coverage)."""
 
-    # the alarm's wake from power-off proven with USB in (2026-11-19)
-    features = Ts17Torture.features | {AMP, ALARM_WAKE}
+    # the alarm's wake from power-off proven with USB in (2026-11-19);
+    # Home from any screen a menu opens (HAVE_UI_TRANSITIONS, ts28 b4e0a85e)
+    features = Ts17Torture.features | {AMP, ALARM_WAKE, HOME_ANYWHERE}
     key_map: ClassVar[Mapping[str, str]] = {
         "UL": "B+",                     # Home: Back held, the main menu
         "S+": "M", "S*": "M",           # the context menu

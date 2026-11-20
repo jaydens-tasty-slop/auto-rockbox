@@ -308,6 +308,42 @@ def test_video_opens_from_the_browser() -> None:
         assert not any(c.startswith("run ") for c in cmds)
 
 
+def homeonce_case(opened: int, home_works: bool) -> tuple[list[str], list[str]]:
+    """homeonce's problems and commands: the walk opens activity OPENED,
+    where one Home works or is ignored"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        assert "homeonce" not in engine.scenarios_for(s)        # only with HOME_ANYWHERE
+        s.features |= {rt.HOME_ANYWHERE}
+        s.tree = rt.parse_menutree(MENUTREE)
+        answer = p.dev.answer
+
+        def reply(line: str) -> list[str]:
+            if line.startswith("keys S "):
+                p.dev.act = opened              # the walk's last Select
+                return []
+            if line == "keys UL 1500" and not home_works:
+                return []                       # the screen ignores Home
+            return answer(line)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply), \
+                mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
+            problems = step(s, "homeonce")
+        return problems, p.dev.sent[sent:]
+
+
+def test_homeonce() -> None:
+    """homeonce (builds with HOME_ANYWHERE only): the item opened, one Home
+    must give the main menu; a screen that only goes back fails, a plugin is
+    left out, and the settings are put back either way"""
+    for opened, home_works, problem in ((6, True, ""), (6, False, "one Home left act 6"),
+                                        (rt.ACT_PLUGIN, False, "")):
+        problems, cmds = homeonce_case(opened, home_works)
+        assert any(problem in q for q in problems) if problem else problems == [], problems
+        assert ("keys UL 1500" in cmds) == (opened != rt.ACT_PLUGIN)
+        assert any(c.startswith("keys S ") for c in cmds)
+        assert any(c.startswith("cfg ") and c.endswith("t_base.cfg") for c in cmds)
+
+
 def test_coverage_file_per_player() -> None:
     ws = Workspace(Path("/w"), {"paths": {"build": "out"}})
     assert rt.coverage_file(FakePlayer(ws)) == Path("/w/out/menu-coverage-rbfake.json")

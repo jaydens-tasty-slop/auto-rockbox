@@ -114,6 +114,7 @@ ALARM_WAKE = "alarm-wake"       # the RTC alarm wakes the build from a power-off
 BT_PC = "bt-pc"                 # this PC can be the player's headset
 BT_BUMBLE = "bt-bumble"         # and its adapter can be lent to a Bumble peer
 BT_HID = "bt-hid"               # the build takes Bluetooth input devices
+HOME_ANYWHERE = "home-anywhere" # one Home from any screen a menu opens gives the main menu
 
 # The card (the dev folder's files are the suite's: card_path())
 CFGS = {
@@ -307,6 +308,9 @@ CRAWL_SKIP = re.compile(r"(?i)shut ?down|power off|reboot|reset|format|delete|er
                         r"clear|initiali[sz]e|rebuild|update now|export|import|"
                         r"usb|write .*cfg|save .*(theme|settings)")
 CRAWL_KEYS = ["U", "D", "L", "R", "S", "U+", "D+", "L+", "R+", "S+", "UL"]
+# homeonce: screens whose Home is their own (a plugin's keys; the recording
+# screen's settings; the radio's own)
+HOME_OWN_ACTS = frozenset({ACT_PLUGIN, ACT_RECORDING, ACT_FM})
 
 # Bluetooth
 BT_CONNECT_S = 25               # connect and reconnect deadline
@@ -2763,6 +2767,41 @@ def crawl(t: RockboxTorture) -> str | None:
         t.fail("Home did not get back")
     t.check_health(h)
     t.sh(f"cfg {t.card_path('t_base.cfg')}")      # undo settings the keys changed
+    time.sleep(3)
+    return what
+
+
+@rockbox_scenario("homeonce", area="ui", weight=6, needs={HOME_ANYWHERE})
+def homeonce(t: RockboxTorture) -> str | None:
+    """A random menu tree item opened as crawl opens it, then Home pressed
+    once must give the main menu (home() would try Back presses after): a
+    screen a menu opens that only goes back (a setting's choices, an info
+    list, the EQ) fails. A plugin's screens, the recording and radio
+    screens (Home is their own) and a question are left out."""
+    nodes = [n for n in t.menu_tree() if not CRAWL_SKIP.search(n.name)]
+    if not nodes:
+        t.fail("no menu tree")
+        return None
+    n = t.rng.choice(nodes)
+    if not t.cfg_saved:                 # restored after every step
+        t.sh(f"cfgsave {t.card_path('t_base.cfg')}")
+        t.cfg_saved = True
+    t.music()
+    if not t.home():
+        t.fail(f"{n.name}: Home did not reach the main menu first")
+        return None
+    t.walk_to(n.path, 3000)
+    act = t.health().num("act")
+    what = f"{n.path} {n.kind} {n.name}: act {act}"
+    if act in HOME_OWN_ACTS or any(kind == "yesno" for kind, _ in t.msgs()):
+        what += ", left out"
+    else:
+        t.keys("UL 1500")
+        if (after := t.health().num("act")) != ACT_MAINMENU:
+            t.fail(f"{what}: one Home left act {after} ({t.screen('home')})")
+    if not t.home():
+        t.fail("Home did not get back")
+    t.sh(f"cfg {t.card_path('t_base.cfg')}")      # undo a value the walk selected
     time.sleep(3)
     return what
 
