@@ -352,6 +352,49 @@ def test_homeonce() -> None:
         assert any(c.startswith("cfg ") and c.endswith("t_base.cfg") for c in cmds)
 
 
+def homedeep_case(where: str, home_works: bool) -> tuple[list[str], list[str]]:
+    """homedeep's problems and commands for WHERE, where the one Home works
+    or only closes the menu"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        assert "homedeep" not in engine.scenarios_for(s)        # only with HOME_ANYWHERE
+        s.features |= {rt.HOME_ANYWHERE}
+        s.tree = rt.parse_menutree(MENUTREE)
+        answer = p.dev.answer
+        opens = {"keys S 2500": rt.ACT_FM if where == "fm" else rt.ACT_RECORDING,
+                 "keys S 1200 S 2500": rt.ACT_VIEWER}
+
+        def reply(line: str) -> list[str]:
+            if line in opens:
+                p.dev.act = opens[line]         # the screen opened
+                return []
+            if line == "keys UL 1500" and not home_works:
+                return []                       # Home only closed the menu
+            return answer(line)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply), \
+                mock.patch.object(rt, "HOMEDEEP", (where,)), \
+                mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
+            problems = step(s, "homedeep")
+        return problems, p.dev.sent[sent:]
+
+
+def test_homedeep() -> None:
+    """homedeep (builds with HOME_ANYWHERE only): the screen opened (and its
+    menu, but the viewer's own Home), one Home must give the main menu"""
+    for where in rt.HOMEDEEP:
+        for home_works in (True, False):
+            problems, cmds = homedeep_case(where, home_works)
+            if home_works:
+                assert problems == [], (where, problems)
+            else:
+                assert any(f"{where}: one Home left act" in q for q in problems), problems
+            assert "keys UL 1500" in cmds
+            # M: the radio's or recording menu; Now Playing's context menu,
+            # and a track's
+            assert cmds.count("keys S+ 1500") == (2 if where == "track" else 1), (where, cmds)
+            assert ("wps" in cmds) == (where in ("viewer", "track"))
+
+
 def test_coverage_file_per_player() -> None:
     ws = Workspace(Path("/w"), {"paths": {"build": "out"}})
     assert rt.coverage_file(FakePlayer(ws)) == Path("/w/out/menu-coverage-rbfake.json")

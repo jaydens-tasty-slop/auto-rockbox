@@ -31,7 +31,8 @@ def test_registered_from_the_package() -> None:
 def test_suite_for_ts28() -> None:
     assert gen.suite_class("ts28") is Ts28Torture
     s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))
-    assert set(engine.scenarios_for(s)) == LARK | {"amp", "wake"}       # AMP, ALARM_WAKE
+    # AMP, ALARM_WAKE, HOME_ANYWHERE
+    assert set(engine.scenarios_for(s)) == LARK | {"amp", "wake", "homeonce", "homedeep"}
     assert s.boot_request().settings == {"bluetooth": "off"}
 
 

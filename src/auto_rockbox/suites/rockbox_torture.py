@@ -169,6 +169,7 @@ MAIN_MENU = ("files", "database", "resume", "settings", "recording", "fm",
              "playlists", "plugins", "system", "shortcuts")    # root_menu.c's order
 # enum current_activity (misc.h), `health` act
 ACT_MAINMENU, ACT_RECORDING, ACT_FM, ACT_DATABASE, ACT_PLUGIN = 1, 3, 4, 8, 14
+ACT_VIEWER = 5
 ACT_NAMES = ["?", "main menu", "WPS", "recording", "FM", "playlist viewer",
              "settings", "files", "database", "plugins", "quickscreen", "pitch",
              "option select", "playlists", "plugin", "context menu", "system",
@@ -2948,6 +2949,54 @@ def fmui(t: RockboxTorture) -> str | None:
         t.fail("Home did not leave the radio screen")
     t.check_health(h)
     return "radio screen"
+
+
+HOMEDEEP = ("fm", "recording", "viewer", "track")
+
+
+@rockbox_scenario("homedeep", area="ui", weight=4, needs={HOME_ANYWHERE})
+def homedeep(t: RockboxTorture) -> str | None:
+    """One Home in a screen with its own loop, or in a menu it opened, must
+    give the main menu: the radio's menu, the recording screen's, the
+    playlist viewer opened from Now Playing's context menu (whose result
+    that menu drops) and a track's menu in it. These screens once dropped
+    the menu's way home, so Home closed only the menu."""
+    where = t.rng.choice(HOMEDEEP)
+    h = t.health()
+    if where in ("fm", "recording"):
+        t.sh("stop")
+        want = ACT_FM if where == "fm" else ACT_RECORDING
+        if (act := t.menu(where)) != want:
+            if any("not enough memory" in text for _, text in t.msgs()):
+                return f"{where}: refused, not enough memory"
+            t.menu_fail(f"main menu -> {where} gave activity {act}")
+            t.home()
+            return None
+    else:
+        t.music()
+        t.sh("wps")
+        time.sleep(1)
+        t.keys("S+ 1500", playing=True)         # the context menu
+        t.keys("S 1200 S 2500")                 # Current Playlist > View
+        if (act := t.health().num("act")) != ACT_VIEWER:
+            t.menu_fail(f"Now Playing's context menu -> the playlist gave activity {act}")
+            t.home()
+            return None
+    if where != "viewer":                       # its menu: a list drawn
+        before = t.selection()
+        t.keys("S+ 1500", playing=where == "fm")
+        after = t.selection()
+        if before and after and after.draws == before.draws:
+            t.home()
+            return f"{where}: its menu did not open"
+    t.keys("UL 1500")
+    if (act := t.health().num("act")) != ACT_MAINMENU:
+        t.fail(f"{where}: one Home left act {act} ({t.screen('home')})")
+    if not t.home():
+        t.fail("Home did not get back")
+    # the recording screen drops the health thread's UI ping: no hang
+    t.check_health(h, ignore=("ui_late",))
+    return where
 
 
 # ---------------------------------------------------------------- the card and USB
