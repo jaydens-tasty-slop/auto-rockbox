@@ -52,15 +52,21 @@ def check_fresh(ws: Workspace) -> None:
 
 
 class Shots:
-    """Copies the newest webcam frame into DEST every few seconds while ticked;
-    a stale one (the publisher stopped) is left out"""
+    """Copies the newest webcam frame into DEST every few seconds while ticked,
+    as tSSS.png: SSS the second of the run the publisher wrote it, not when
+    it was copied (on a busy host its nice'd encoder falls seconds behind,
+    and a frame named by the copy showed the panel up to 10 s earlier).
+    A frame already copied, or a stale one (the publisher stopped), is left
+    out."""
 
     def __init__(self, ws: Workspace, dest: Path | None) -> None:
         self.latest = latest_path(ws)
         self.every = ws.section("webcam").number("every", 5)
         self.dest = dest
         self.t0 = time.monotonic()
+        self.wall0 = time.time()
         self.next = 0.0
+        self.written = 0.0              # the last copied frame's write time
         if dest:
             dest.mkdir(parents=True, exist_ok=True)
 
@@ -70,10 +76,15 @@ class Shots:
         now = time.monotonic() - self.t0
         if now < self.next:
             return
-        age = frame_age(self.latest)
-        if age is not None and age <= STALE_AFTER:
-            shutil.copy(self.latest, self.dest / f"t{int(self.next):03d}.png")
         self.next += self.every
+        try:
+            written = self.latest.stat().st_mtime
+        except FileNotFoundError:
+            return
+        if time.time() - written > STALE_AFTER or written == self.written:
+            return
+        self.written = written
+        shutil.copy(self.latest, self.dest / f"t{max(0, int(written - self.wall0)):03d}.png")
 
 
 def upright(ws: Workspace, im: Image.Image) -> Image.Image:
