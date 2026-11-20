@@ -177,6 +177,15 @@ dark at levels 1 and 2 (no TE in its log, "brightness 1 hardly lit") until
 its first write moved to 120 ms after display-on. Its levels have to be
 white on camera; the menu at level 1 means the UI drew over the test.
 
+A sweep judged by brightness on camera needs the camera's exposure fixed
+(`[webcam] backlight_exposure`, held for the step): by daylight its auto
+exposure saturated the panel's white and read the room's glare off the dark
+panel as brighter than the lowest level. Pick the value with the sweep
+itself, full well under 255 and each level above the last. A run's frames
+are named by when the publisher wrote them: on a loaded host its encoder
+(nice 19) fell ~10 s behind, and frames named by when they were copied
+showed the step before.
+
 A touch player's list feel is a scenario, not a look at the panel: `flick`
 scrolls a 60-row folder (it makes `/flick` on the card) with key-script
 drags and judges the build's `fling` and `coast` log lines: every drag a
