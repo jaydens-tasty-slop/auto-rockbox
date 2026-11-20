@@ -308,9 +308,6 @@ CRAWL_SKIP = re.compile(r"(?i)shut ?down|power off|reboot|reset|format|delete|er
                         r"clear|initiali[sz]e|rebuild|update now|export|import|"
                         r"usb|write .*cfg|save .*(theme|settings)")
 CRAWL_KEYS = ["U", "D", "L", "R", "S", "U+", "D+", "L+", "R+", "S+", "UL"]
-# homeonce: screens whose Home is their own (a plugin's keys; the recording
-# screen's settings; the radio's own)
-HOME_OWN_ACTS = frozenset({ACT_PLUGIN, ACT_RECORDING, ACT_FM})
 
 # Bluetooth
 BT_CONNECT_S = 25               # connect and reconnect deadline
@@ -2776,8 +2773,8 @@ def homeonce(t: RockboxTorture) -> str | None:
     """A random menu tree item opened as crawl opens it, then Home pressed
     once must give the main menu (home() would try Back presses after): a
     screen a menu opens that only goes back (a setting's choices, an info
-    list, the EQ) fails. A plugin's screens, the recording and radio
-    screens (Home is their own) and a question are left out."""
+    list, the EQ) fails. A plugin's screens (its keys are its own) and a
+    question are left out."""
     nodes = [n for n in t.menu_tree() if not CRAWL_SKIP.search(n.name)]
     if not nodes:
         t.fail("no menu tree")
@@ -2793,7 +2790,7 @@ def homeonce(t: RockboxTorture) -> str | None:
     t.walk_to(n.path, 3000)
     act = t.health().num("act")
     what = f"{n.path} {n.kind} {n.name}: act {act}"
-    if act in HOME_OWN_ACTS or any(kind == "yesno" for kind, _ in t.msgs()):
+    if act == ACT_PLUGIN or any(kind == "yesno" for kind, _ in t.msgs()):
         what += ", left out"
     else:
         t.keys("UL 1500")
