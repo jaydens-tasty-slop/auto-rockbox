@@ -25,8 +25,8 @@ import signal
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from types import FrameType
 from typing import IO, NoReturn, Self
@@ -52,20 +52,23 @@ class Agent:
     is DisplayYesNo: the PC then wants MITM, asks that agent and waits on
     its dialog). DISCOVERABLE: the adapter takes a page from a device it
     does not know only while discoverable (page scan follows the paired
-    devices). close() switches discoverable off and quits."""
+    devices). close() switches discoverable off and quits. ARGV: the
+    bluetoothctl to run (a stand-in in tests)."""
 
     def __init__(self, name: str, capability: str, log: IO[str], *,
-                 discoverable: bool = True, say: Callable[[str], object] = print) -> None:
+                 discoverable: bool = True, say: Callable[[str], object] = print,
+                 argv: Sequence[str] = ("bluetoothctl",)) -> None:
         self.name, self.log, self.say = name, log, say
         self.trusted: set[str] = set()
         self._default = threading.Event()
         self._lock = threading.Lock()
-        self.proc = subprocess.Popen(["bluetoothctl"], stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen(list(argv), stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
         if self.proc.stdin is None or self.proc.stdout is None:
             raise ArbError("bluetoothctl: no pipes")
         self._stdin, self._stdout = self.proc.stdin, self.proc.stdout
-        threading.Thread(target=self._read, daemon=True).start()
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
         for cmd in ("power on", f"agent {capability}", "default-agent", "pairable on",
                     "discoverable on" if discoverable else "discoverable off"):
             self.send(cmd)
@@ -98,6 +101,13 @@ class Agent:
                 self._seen(line)
                 if "Default agent request successful" in line:
                     self._default.set()
+                elif "Agent registered" in line and not self._default.is_set():
+                    # registered only once bluetoothctl reached bluetoothd,
+                    # after our default-agent had found no agent: ask again
+                    try:
+                        self.send("default-agent")
+                    except OSError:
+                        return                  # bluetoothctl is gone
             if "(yes/no)" in buf:
                 self.say(f"agent: {buf.strip()} -> yes")
                 self.log.write(buf.strip() + " -> yes\n")
@@ -115,6 +125,10 @@ class Agent:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             self.proc.wait()
+        self._reader.join(timeout=5)        # it reads to bluetoothctl's end
+        for pipe in (self._stdin, self._stdout):
+            with suppress(OSError):         # a write left unflushed: it is gone
+                pipe.close()
 
     def __enter__(self) -> Self:
         return self
