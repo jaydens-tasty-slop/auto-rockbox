@@ -380,6 +380,56 @@ def homedeep_case(where: str, home_works: bool) -> tuple[list[str], list[str]]:
         return problems, p.dev.sent[sent:]
 
 
+def lcdfill_case(keeps: bool, photo: bytes | None) -> tuple[list[str], list[str], bool]:
+    """lcdfill's problems, commands and whether a step file holds PHOTO: a
+    framebuffer that keeps each fill, or one that keeps an older screen
+    (long1 262, 344); a webcam publisher's next frame PHOTO, or none"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        w, h = s.target.lcd.width, s.target.lcd.height
+        state = {"px": 0x0000}
+        dev_answer = p.dev.answer
+
+        def reply(line: str) -> list[str]:
+            if m := re.fullmatch(r"fill (\d+) (\d+) (\d+)", line):
+                r, g, b = map(int, m.groups())
+                if keeps:
+                    state["px"] = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+                return []
+            if m := re.fullmatch(r"shot(?: (\d+) (\d+))?", line):
+                a, b = (int(m[1]), int(m[2])) if m[1] else (0, h - 1)
+                return [f"fb {y} " + f"{state['px']:04x}" * w for y in range(a, b + 1)]
+            return dev_answer(line)
+
+        def fresh(latest: Path, frames: int = 2, timeout: float = 0) -> bytes:
+            if photo is None:
+                raise rt.webcam.FocusError(f"no publisher frames in {latest}")
+            return photo
+        cmds = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply), \
+                mock.patch.object(rt.webcam, "fresh_frame", fresh):
+            problems = step(s, "lcdfill")
+        kept = any(f.read_bytes() == photo for f in Path(tmp).rglob("*-lcdfill-panel.png"))
+        return problems, p.dev.sent[cmds:], kept
+
+
+def test_lcdfill() -> None:
+    """lcdfill: a framebuffer that keeps the fill passes; one that keeps an
+    older screen fails after FILL_TRIES more fills, naming the read's
+    picture and a photo of the panel taken after one more fill (or why
+    there is none); the default look back either way"""
+    problems, cmds, _ = lcdfill_case(True, None)
+    assert problems == [], problems
+    assert sum(c.startswith("fill ") for c in cmds) == 1
+    problems, cmds, kept = lcdfill_case(False, b"\x89PNG photo")
+    assert kept and len(problems) == 1 and "after 4 fills" in problems[0], problems
+    assert re.search(r"001-lcdfill-fill\.png; the panel after another: 001-lcdfill-panel\.png",
+                     problems[0]), problems
+    assert sum(c.startswith("fill ") for c in cmds) == rt.FILL_TRIES + 2, cmds
+    assert any(c.endswith("t_default.cfg") for c in cmds)
+    problems, _, _ = lcdfill_case(False, None)
+    assert "no photo: no publisher frames" in problems[0], problems
+
+
 def test_homedeep() -> None:
     """homedeep (builds with HOME_ANYWHERE only): the screen opened (and its
     menu, but the viewer's own Home), one Home must give the main menu"""
@@ -397,12 +447,6 @@ def test_homedeep() -> None:
             assert ("wps" in cmds) == (where in ("viewer", "track"))
 
 
-def on_lcd(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
-    """RGB as a player's framebuffer gives it: LCD_RGBPACK's RGB565, expanded"""
-    r, g, b = rgb[0] >> 3, rgb[1] >> 2, rgb[2] >> 3
-    return r * 255 // 31, g * 255 // 63, b * 255 // 31
-
-
 def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True
                  ) -> tuple[list[str], list[str]]:
     """rockgpt's problems and commands on a player with keys or a touchscreen:
@@ -413,13 +457,13 @@ def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True
         empty = Image.new("RGB", (w, h), (24, 24, 28))
         for y in (60, 80, 100) if chips else ():
             ImageDraw.Draw(empty).rectangle((w // 2 - 30, y, w // 2 + 30, y + 11),
-                                            fill=on_lcd(rt.ROCKGPT_CHIP))
+                                            fill=rt.rgb565(*rt.ROCKGPT_CHIP))
         # a key below them, two steps off the chips' colour: not a chip
         ImageDraw.Draw(empty).rectangle((w // 2 - 6, 130, w // 2 + 6, 141),
-                                        fill=on_lcd((62, 62, 74)))
+                                        fill=rt.rgb565(62, 62, 74))
         answer = empty.copy()
         if replies:
-            ImageDraw.Draw(answer).rectangle((1, 40, 7, 46), fill=on_lcd(rt.ROCKGPT_SPARK))
+            ImageDraw.Draw(answer).rectangle((1, 40, 7, 46), fill=rt.rgb565(*rt.ROCKGPT_SPARK))
         sent = {"keys S", f"keys @{w // 2}:106"}
         state = {"asked": False}
         dev_answer = p.dev.answer

@@ -91,7 +91,7 @@ from typing import Any, ClassVar
 import numpy as np
 from PIL import Image
 
-from .. import card, engine, fb, fmcheck, linein, media
+from .. import card, engine, fb, fmcheck, linein, media, webcam
 from ..audioq import analyze, signal
 from ..audioq import slips as slip_finder
 from ..audioq.audiofile import load_capture
@@ -1465,6 +1465,17 @@ class RockboxTorture(TortureSuite):
         fb.scaled(im).save(png)
         return png.name
 
+    def panel(self, what: str) -> str:
+        """A webcam photo of the panel kept beside the step (the running
+        publisher's next whole frame): its file's name, or why not. What the
+        panel shows can differ from the framebuffer `screen` reads."""
+        png = self.step_file(what, ".png")
+        try:
+            png.write_bytes(webcam.fresh_frame(webcam.Settings.of(self.target.ws).latest))
+        except (OSError, webcam.ControlError) as e:
+            return f"no photo: {e}"
+        return png.name
+
     def menu_fail(self, problem: str) -> None:
         """A main menu entry that did not open"""
         self.fail(f"{problem} ({self.screen('menu')})")
@@ -1989,7 +2000,12 @@ def lcdfill(t: RockboxTorture) -> str | None:
     if bad:
         png = t.step_file("fill", ".png")
         fb.scaled(im).save(png)
-        t.fail(f"rows {missing_runs(bad)} not {colour} after {FILL_TRIES + 1} fills ({png.name})")
+        # the panel just after one more: the fill's colour there and not in
+        # the framebuffer read is the shell's view, the read's picture there
+        # a UI that drew over it (long1 262, 344: a menu older than the music)
+        t.sh("fill {} {} {}".format(*colour))
+        t.fail(f"rows {missing_runs(bad)} not {colour} after {FILL_TRIES + 1} fills ({png.name}; "
+               f"the panel after another: {t.panel('panel')})")
     elif first:
         t.note(f"rows {missing_runs(first)} redrawn by the UI before the first read")
     t.sh(f"cfg {t.card_path('t_default.cfg')}")
@@ -2653,13 +2669,10 @@ ROCKGPT_REPLY_S = 20            # its thinking (up to ~10 s), then the reply run
 
 
 def colour_mask(im: Image.Image, rgb: tuple[int, int, int]) -> np.ndarray:
-    """Where IM's pixels are the RGB565 colour LCD_RGBPACK makes of RGB (it
-    truncates); IM's pixels are rounded back to RGB565. Neighbouring shades
-    stay apart (RockGPT's keys are two steps off its chips)."""
-    a = np.asarray(im, dtype=np.float32)
-    px = np.rint(a * np.array([31, 63, 31], dtype=np.float32) / 255).astype(np.int16)
-    want = np.array([rgb[0] >> 3, rgb[1] >> 2, rgb[2] >> 3], dtype=np.int16)
-    return np.all(px == want, axis=-1)
+    """Where a framebuffer read (screenshot()) is RGB as LCD_RGBPACK keeps it:
+    exact, so neighbouring shades stay apart (RockGPT's keys are two steps
+    off its chips)"""
+    return np.all(np.asarray(im) == np.array(rgb565(*rgb), dtype=np.uint8), axis=-1)
 
 
 def rockgpt_chips(im: Image.Image) -> list[int]:
