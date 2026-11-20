@@ -105,6 +105,7 @@ ROCKBOX = engine.suite_kind("rockbox")  # the suite is a RockboxTorture: every s
 LCD_GATE = "lcd-gate"           # gate_on() reads the LCD controller's clock gate
 FM_TUNE = "fm-tune"             # fm_tune() tunes without the radio screen
 AMP = "amp"                     # amp_on() reads the speaker amplifier's enable
+ALARM_WAKE = "alarm-wake"       # the RTC alarm wakes the build from a power-off on USB
 BT_PC = "bt-pc"                 # this PC can be the player's headset
 BT_BUMBLE = "bt-bumble"         # and its adapter can be lent to a Bumble peer
 BT_HID = "bt-hid"               # the build takes Bluetooth input devices
@@ -232,6 +233,10 @@ FILL_COLOURS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255), (0, 0, 0
                 (255, 255, 0), (0, 255, 255), (128, 64, 192))
 FILL_TRIES = 3                  # fills and reads again of the rows the UI redrew
 HANG_WAIT_S = 30                # the shell's wait on `hang` before the player counts as gone
+WAKE_ALARM_MIN = 2              # wake: the alarm this many minutes on (its minute's start)
+WAKE_OFF_S = 60                 # ...the player off within this of `poweroff`
+WAKE_BACK_S = 420               # ...and back on the host within this: the alarm, the
+                                # cold boot and its return without a host config
 DAC_GAIN_DB = 1.0               # dac: gain at 1 kHz against the saved result
 DAC_FR_DB = 0.5                 # ...the response 50 Hz-15 kHz, re 1 kHz
 DAC_WORSE_DB = 3.0              # ...THD+N at -20..-6 dBFS, noise (A), crosstalk: no worse by more
@@ -1050,6 +1055,12 @@ class RockboxTorture(TortureSuite):
         """Whether the LCD controller's clock runs (off while the panel
         sleeps): players that declare LCD_GATE read it"""
         raise TortureError(f"{self.target.name}: no LCD clock gate read")
+
+    def cold_return_s(self) -> int | None:
+        """How long the image runs after a boot without a host config (the
+        boot chain's, after an alarm's wake) before it returns to the host:
+        0 never, None not known"""
+        return None
 
     def amp_on(self) -> bool:
         """Whether the speaker's amplifier is enabled: players that declare
@@ -1977,6 +1988,36 @@ def hang(t: RockboxTorture) -> str | None:
     t.sh(cmd, timeout=HANG_WAIT_S)
     t.fail(f"`{cmd}` answered: the shell did not spin")
     return cmd
+
+
+@rockbox_scenario("wake", area="power", weight=1, needs={ALARM_WAKE})
+def wake(t: RockboxTorture) -> str | None:
+    """A real power-off (dryoff 0) with the wake-up alarm WAKE_ALARM_MIN
+    minutes on: the alarm wakes the player into a cold boot, which comes back
+    to the host by itself (the image's return without a host config) with a
+    log that names the alarm's wake. The clock's reading after the next boot
+    holds its offset to this PC's through it all (ClockWatch); every step's
+    prepare() makes a menu power-off a return again. Only for an image that
+    comes back from a cold boot: one that stays on has no way back without a
+    hand."""
+    back = t.cold_return_s()
+    if not back:
+        return t.skip("the image stays on after a cold boot (no return without a host "
+                      "config): nothing would bring it back")
+    t.sh("dryoff 0")
+    t.sh(f"alarm {WAKE_ALARM_MIN}")
+    t.expect_return("alarm woke 1", "power-off, woken by the alarm (expected)")
+    t.sh("poweroff")
+    end = time.monotonic() + WAKE_OFF_S
+    try:
+        while time.monotonic() < end:
+            time.sleep(5)
+            t.sh("uptime")
+    except Lost:
+        t.wait_host(WAKE_BACK_S)        # the alarm, then the cold boot's return
+        raise
+    t.fail(f"still on {WAKE_OFF_S} s after `poweroff`")
+    return f"alarm {WAKE_ALARM_MIN}, poweroff; the cold boot returns after {back} s"
 
 
 @rockbox_scenario("dac", area="audio", weight=1)

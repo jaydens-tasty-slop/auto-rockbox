@@ -871,6 +871,29 @@ def test_amp() -> None:
             assert cmds.index(f"vol {rt.VOLUME_DB}", play) > play
 
 
+def test_wake() -> None:
+    """wake: skipped for an image that stays on after a cold boot; else a
+    real power-off with the alarm set, the return expected when the log
+    names the alarm's wake, the player booted again; one that stays on
+    fails"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        assert "wake" not in engine.scenarios_for(s)        # only with ALARM_WAKE
+        s.features |= {rt.ALARM_WAKE}
+        out = step_outcome(s, "wake")
+        assert out.problems == [] and out.note.startswith("skipped: the image stays on")
+        assert "poweroff" not in p.dev.sent
+        with mock.patch.object(FakeTorture, "cold_return_s", return_value=90):
+            boots, sent = len(p.requests), len(p.dev.sent)
+            out = step_outcome(s, "wake")
+            assert out.problems == [] and "woken by the alarm (expected)" in out.note
+            assert len(p.requests) == boots + 1
+            cmds = p.dev.sent[sent:]
+            off = cmds.index("poweroff")
+            assert cmds[off - 2:off] == ["dryoff 0", f"alarm {rt.WAKE_ALARM_MIN}"]
+            p.dev.stays_on = True
+            assert step(s, "wake") == [f"still on {rt.WAKE_OFF_S} s after `poweroff`"]
+
+
 def test_rgb565() -> None:
     assert rt.rgb565(255, 255, 255) == (255, 255, 255)
     assert rt.rgb565(0, 0, 0) == (0, 0, 0)

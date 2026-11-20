@@ -13,8 +13,11 @@ no fault record or thread snapshot).
 
 from __future__ import annotations
 
+from ...elf import Elf
 from ...suites.rockbox_torture import BT_PC, RockboxTorture
 from ...suites.torture import player_suite
+
+COLD_RETURN = "lark_dev_default_return_s"   # dev-lark.c: LARK_DEFAULT_RETURN_S
 
 
 @player_suite("ts17")
@@ -32,3 +35,9 @@ class Ts17Torture(RockboxTorture):
         # without bt-* scenarios but with the address boots with the card's
         # setting.
         return {} if BT_PC in self.features else {"bluetooth": "off"}
+
+    def cold_return_s(self) -> int | None:
+        elf = Elf(self.image)
+        if COLD_RETURN not in elf.symbols:
+            return None                 # a build from before it was there
+        return elf.word(elf.symbols[COLD_RETURN][0])

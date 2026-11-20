@@ -97,6 +97,15 @@ class Elf:
                     out.append((value & ~1, size, _cstr(strs, name_off)))
         return sorted(out)
 
+    def word(self, vaddr: int) -> int:
+        """The 32-bit word a loaded segment puts at VADDR (a variable's initial
+        value)"""
+        for seg in self.segments:
+            off = vaddr - seg.vaddr
+            if 0 <= off <= len(seg.data) - 4:
+                return int.from_bytes(seg.data[off:off + 4], "little")
+        raise KeyError(f"{self.path.name}: nothing loaded at {vaddr:#x}")
+
     def address(self, name: str) -> int:
         """A section's or else a symbol's address"""
         if name in self.sections:

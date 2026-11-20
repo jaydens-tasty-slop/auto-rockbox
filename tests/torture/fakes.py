@@ -244,6 +244,7 @@ class DevShell(Shell):
         self.mirrored: list[str] = []       # log lines a hold() reads
         self.stuck_on_missing = False       # a play of a missing file sits at 0/0
         self.stops_on_rate = False          # a link with 48 kHz tracks loaded stops them
+        self.stays_on = False               # `poweroff` does nothing
         self.reset()
 
     def reset(self) -> None:
@@ -251,6 +252,7 @@ class DevShell(Shell):
         self.act = 1                        # enum current_activity: the main menu
         self.underruns, self.stalls, self.log = 0, 0, [f"Rockbox on {self.name}"]
         self.msgs: list[str] = []           # "KIND TEXT", numbered from 1
+        self.dry, self.alarm = False, False     # dryoff; the wake-up alarm set
 
     def boot(self) -> None:
         self.reset()
@@ -323,6 +325,14 @@ class DevShell(Shell):
             return [f"count {arg}: 200"]
         elif cmd == "bt":
             return self.bt(arg.removeprefix("stack "))
+        elif cmd == "dryoff":
+            self.dry = arg != "0"
+        elif cmd == "alarm":
+            self.alarm = True
+        elif cmd == "poweroff" and not self.stays_on:
+            self.up = False                 # off, and back: dry, or woken by the alarm
+            woke = f"rtc: state 1; RTC lost 1, counter kept 1, alarm woke {int(self.alarm)}"
+            self.log.append("power_off() (dry run): back to the host" if self.dry else woke)
         elif line == "set bluetooth":
             return ["bluetooth: on"]
         elif cmd == "keys" and "UL" in arg.split():
