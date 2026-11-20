@@ -84,6 +84,11 @@ instead, or it waits for someone to reset it.
 - Before each hardware step, write down what it tests and why.
 - One process per device. The tools lock each player. Don't kill other
   tools by pattern to free a device: wait, or stop that process by its PID.
+- Players of one chip family share their recovery mode's USB ID (every
+  Actions boot ROM is 10d6:10d6). With two on the bench, pin each target's
+  port (`[targets.NAME] usb_port`, the sysfs name such as "1-8"): an
+  unpinned Lark target refuses to pick one, and a tool that takes the first
+  match talks to the wrong player.
 - Never leave a player charging unattended in its flashing mode. The guard
   stops the charger after each run, but a player left in the boot ROM for
   hours is not guarded.
