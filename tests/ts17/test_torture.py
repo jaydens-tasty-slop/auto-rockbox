@@ -27,6 +27,7 @@ SHARED = {"codecs", "decode", "linein", "video", "codecmix", "shuffle", "skips",
           "menus", "monkey", "dbdeep", "recui", "fmui", "crawl", "volume",
           "lcdfill", "hang", "dac", "rtc"}
 NOT_TS17 = {"sleep", "fm"}      # the YP3's LCD gate read and its own FM commands
+LARK = SHARED | {"fm-hour"}     # FM_MONITOR: the Lark dev layer's fmmon
 BT = {"bt-onoff", "bt-pcdisc", "bt-pcpower", "bt-avrcp", "bt-churn", "bt-rate", "bt-disturb",
       "bt-reboot", "bt-forget", "bt-capture"}
 ADDRESS = "AA:BB:CC:DD:EE:17"
@@ -75,13 +76,13 @@ def test_suite_for_ts17() -> None:
     assert gen.suite_class("ts17") is Ts17Torture
     s = Ts17Torture(Ts17(Workspace(Path("/nonexistent"))), Path("x.elf"))
     table = engine.scenarios_for(s)
-    assert set(table) == SHARED and not set(table) & NOT_TS17
+    assert set(table) == LARK and not set(table) & NOT_TS17
     assert all(x.targets is None for x in table.values())
     assert s.boot_request().settings == {"bluetooth": "off"}
     # with its address: the bt-* scenarios, Bluetooth as the card has it
     ws = Workspace(Path("/nonexistent"), {"targets": {"ts17": {"bt_address": ADDRESS}}})
     s = Ts17Torture(Ts17(ws), Path("x.elf"))
-    assert set(engine.scenarios_for(s)) == SHARED | BT
+    assert set(engine.scenarios_for(s)) == LARK | BT
     assert s.pc is not None and s.pc.player == ADDRESS
     req = s.boot_request()
     assert (req.image, req.seconds, req.usb, req.settings) == (Path("x.elf"), 0, True, {})

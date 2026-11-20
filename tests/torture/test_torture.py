@@ -894,6 +894,33 @@ def test_amp() -> None:
             assert cmds.index(f"vol {rt.VOLUME_DB}", play) > play
 
 
+def test_fm_hour() -> None:
+    """fm-hour: the radio screen on a station for an hour of windows; the
+    capture counting on passes (its dry spells noted), overruns or a stopped
+    capture fail; Home leaves the screen and the volume goes back either way"""
+    windows = rt.HOUR_S // rt.HOUR_WINDOW_S
+    for fault, problem, dry in (("", "", 0), ("dry", "", windows),
+                                ("over", "window 1: capture overruns +3", 0),
+                                ("frozen", "window 1: the capture not running", 0)):
+        with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+            assert "fm-hour" not in engine.scenarios_for(s)     # only with FM_MONITOR
+            s.features |= {rt.FM_MONITOR}
+            p.dev.fm_fault = fault
+            sent = len(p.dev.sent)
+            out = step_outcome(s, "fm-hour")
+            cmds = p.dev.sent[sent:]
+            radio = next(i for i, c in enumerate(cmds) if c.startswith("radio "))
+            assert int(cmds[radio].split()[1]) in rt.FM_KHZ
+            assert cmds.index("vol 0") < radio < cmds.index(f"vol {rt.VOLUME_DB}", radio)
+            assert p.dev.act == 1                               # Home left the screen
+            if problem:
+                assert len(out.problems) == 1 and problem in out.problems[0], out.problems
+            else:
+                assert out.problems == []
+                assert out.note.endswith(f"{windows} windows of {rt.HOUR_WINDOW_S} s, "
+                                         f"ran dry {dry} times")
+
+
 def test_wake() -> None:
     """wake: skipped for an image that stays on after a cold boot; else a
     real power-off with the alarm set, the return expected when the log

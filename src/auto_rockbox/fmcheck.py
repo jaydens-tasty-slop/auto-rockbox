@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 WRAP_STEP = 0.5             # of full scale (32768), between neighbouring samples
+FM_FLOOR_DBFS = -35.0       # quieter Line In seconds are not the radio (~-16 dBFS RMS at 0 dB)
 SETTLE_S = 0.002            # a wrap stays off for this long; loud treble swings back
 
 

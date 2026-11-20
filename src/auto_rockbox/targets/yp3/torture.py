@@ -23,10 +23,12 @@ from ...elf import Elf
 from ...suites.rockbox_torture import (
     BT_HID,
     FM_KHZ,
+    FM_MONITOR,
     FM_TUNE,
     LCD_GATE,
     SINK_BT,
     RockboxTorture,
+    fm_periods,
     parse_bt_status,
     r32_words,
 )
@@ -53,12 +55,6 @@ EXPECTED_MSG = {"record": re.compile(r"(?i)not enough memory"),
 CHARGE_LIMIT = 80               # % (in t_default.cfg)
 LCD_GATE_ACK = 0x40080068       # clock gate 0x5c (LCD controller): bit 28
 BT_LINK_TBL = 0x804128          # ROM link address table: 7 x {u8 in use, BD_ADDR}
-
-
-def fm_periods(text: str) -> tuple[int, int] | None:
-    """`fmmon`: (capture periods, overruns)"""
-    m = re.search(r"periods=(\d+) consumed=\d+ over=(\d+)", text)
-    return (int(m[1]), int(m[2])) if m else None
 
 
 def fm_consumer(m0: str, m1: str) -> str:
@@ -94,7 +90,7 @@ class Yp3Torture(RockboxTorture):
     slow_codecs = SLOW_CODECS
     expected_msgs = EXPECTED_MSG
     charge_limit = CHARGE_LIMIT
-    features = frozenset({LCD_GATE, FM_TUNE, BT_HID})
+    features = frozenset({LCD_GATE, FM_TUNE, FM_MONITOR, BT_HID})
     crash_lines = r"\bHANG:"        # the heartbeat watchdog's last word
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:

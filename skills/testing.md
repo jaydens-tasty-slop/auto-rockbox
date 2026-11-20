@@ -229,7 +229,9 @@ declares what differs:
   only while something plays), `alarm-wake` (the wake-up alarm wakes the
   build from a real power-off with USB in: the wake scenario, which then
   needs `cold_return_s()`, an image that returns by itself after a cold
-  boot), `bt-hid` (a build with Bluetooth game controllers and keyboards).
+  boot), `fm-monitor` (the shell's `fmmon` gives the FM capture's
+  periods, overruns and dry spells: fm-hour), `bt-hid` (a build with
+  Bluetooth game controllers and keyboards).
   A player without one simply does not run those scenarios. What every
   scenario relies on comes with the shared dev layer: Home selects the main
   menu's first item, and `dryoff` turns a menu power-off into a return to

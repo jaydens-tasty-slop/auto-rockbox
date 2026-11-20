@@ -245,6 +245,8 @@ class DevShell(Shell):
         self.stuck_on_missing = False       # a play of a missing file sits at 0/0
         self.stops_on_rate = False          # a link with 48 kHz tracks loaded stops them
         self.stays_on = False               # `poweroff` does nothing
+        self.fm_fault = ""                  # fmmon: "over", "dry" rise each read; "frozen"
+        self.fm_over = self.fm_under = 0
         self.reset()
 
     def reset(self) -> None:
@@ -325,6 +327,12 @@ class DevShell(Shell):
             return [f"count {arg}: 200"]
         elif cmd == "bt":
             return self.bt(arg.removeprefix("stack "))
+        elif cmd == "fmmon":
+            self.fm_over += 3 if self.fm_fault == "over" else 0
+            self.fm_under += 1 if self.fm_fault == "dry" else 0
+            periods = 100 if self.fm_fault == "frozen" else int(self.clock.now * 86)
+            return [f"fmmon: periods={periods} consumed={periods} over={self.fm_over} "
+                    f"under={self.fm_under}"]
         elif cmd == "dryoff":
             self.dry = arg != "0"
         elif cmd == "alarm":

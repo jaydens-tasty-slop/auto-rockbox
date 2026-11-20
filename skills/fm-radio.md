@@ -128,8 +128,10 @@ group captures, and on air with several stations.
 - **Host**: `arb fm-check` on recordings; Line In (`arb linein`) on the
   monitor output, with the same level and dropout analysis as playback.
 - **Torture** (`arb yp3 torture`): `fm` tunes, reads `fmregs` and runs the
-  monitor 5-20 s, failing on new overruns. `fmui` drives the FM screen by
-  keys (seek, step, leave). `record` and `recui` record from FM and the mic
+  monitor 5-20 s, failing on new overruns. `fm-hour` (`--only`, any
+  player whose `fmmon` counts) is the hour below: the reference station at
+  0 dB, the counts and Line In read every two minutes. `fmui` drives the
+  FM screen by keys (seek, step, leave). `record` and `recui` record from FM and the mic
   in random formats.
 - **Soak** (TS17): the FM screen by keys from a cold boot.
 

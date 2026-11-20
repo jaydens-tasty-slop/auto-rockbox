@@ -60,7 +60,6 @@ COAST = re.compile(r"^coast (-?\d+) px/s: (-?\d+) px in (\d+) ms, (\d+) frames(,
 CAUGHT = re.compile(r"^coast -?\d+ px/s: caught at", re.M)
 FMSTAT = re.compile(r"^fmstat (\d+) kHz: present (\d) tuned (\d) stereo (\d) "
                     r"rssi (\d+( \(backlight off\))?); rds pi ([0-9a-f]{4}) '(.*)'$", re.M)
-FM_FLOOR_DBFS = -35.0   # quieter Line In seconds are not the radio (~-16 dBFS RMS at 0 dB)
 FMSCAN = re.compile(r"^fmscan (\d+) kHz$", re.M)
 FMSCAN_DONE = re.compile(r"^fmscan: (\d+) stations$", re.M)
 FM_SCAN_MAX = 40        # more "stations" than this in a band of ~100 steps: a test that passes all
@@ -468,7 +467,7 @@ def fm_station(step: StepContext) -> Outcome:
     if pi and got != pi:
         out.problems.append(f"RDS PI {got} at {khz} kHz, not {pi}: the reference clock?")
     if linein.running(directory := linein.directory(step.target.ws)):
-        x, rate = linein.recording(directory, b.t0, b.t1, floor_dbfs=FM_FLOOR_DBFS)
+        x, rate = linein.recording(directory, b.t0, b.t1, floor_dbfs=fmcheck.FM_FLOOR_DBFS)
         if not rate:
             out.problems.append("no radio on Line In")
             return out
@@ -555,7 +554,7 @@ def fm_record(step: StepContext) -> Outcome:
 
     def judge(wav: Path, recorded: float, out: Outcome) -> None:
         c = recording_checked(wav, recorded, out)
-        if c.rms_dbfs < FM_FLOOR_DBFS:
+        if c.rms_dbfs < fmcheck.FM_FLOOR_DBFS:
             out.problems.append(f"the recording is quiet (RMS {c.rms_dbfs:.1f} dBFS): "
                                 "no radio in it?")
     return recording_judged(step, b.outcome, FM_RECORD_NAME, judge)

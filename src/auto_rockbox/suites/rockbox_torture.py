@@ -39,6 +39,10 @@ card by the target, Target.dev_dir):
                    lcd-gate      gate_on() reads the LCD controller's clock
                    fm-tune       fm_tune() tunes without the radio screen
                                  (FM recordings)
+                   fm-monitor    `fmmon` counts the FM capture's periods
+                                 (fm-hour)
+                   amp           amp_on() reads the speaker amplifier's enable
+                   alarm-wake    the alarm wakes a real power-off (wake)
                    bt-hid        Bluetooth game controllers and keyboards
                                  (HAVE_BLUETOOTH_HID)
 
@@ -86,7 +90,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 
-from .. import card, engine, fb, linein, media
+from .. import card, engine, fb, fmcheck, linein, media
 from ..audioq import analyze, signal
 from ..audioq import slips as slip_finder
 from ..audioq.audiofile import load_capture
@@ -104,6 +108,7 @@ from .torture import Health, Lost, Records, Register, TortureError, TortureSuite
 ROCKBOX = engine.suite_kind("rockbox")  # the suite is a RockboxTorture: every scenario needs it
 LCD_GATE = "lcd-gate"           # gate_on() reads the LCD controller's clock gate
 FM_TUNE = "fm-tune"             # fm_tune() tunes without the radio screen
+FM_MONITOR = "fm-monitor"       # `fmmon` counts the FM capture's periods (fm_periods)
 AMP = "amp"                     # amp_on() reads the speaker amplifier's enable
 ALARM_WAKE = "alarm-wake"       # the RTC alarm wakes the build from a power-off on USB
 BT_PC = "bt-pc"                 # this PC can be the player's headset
@@ -458,6 +463,13 @@ class BtState:
     irq: int                    # IRQ stack bytes used
     irq_size: int
     addr: str | None            # the device on link 0
+
+
+def fm_periods(text: str) -> tuple[int, int, int] | None:
+    """`fmmon`: (capture periods, overruns: periods the full ring dropped,
+    times the monitor ran dry and played silence)"""
+    m = re.search(r"periods=(\d+) consumed=\d+ over=(\d+) under=(\d+)", text)
+    return (int(m[1]), int(m[2]), int(m[3])) if m else None
 
 
 def parse_bt_status(lines: Iterable[str]) -> BtState | None:
@@ -2182,6 +2194,65 @@ def linein_hour(t: RockboxTorture) -> str | None:
         finally:
             t.sh("repeat 0")
     note = f"{windows} windows of {HOUR_WINDOW_S} s, {tone_s} tone s"
+    if bad:
+        t.fail(f"{note}; " + "; ".join(bad[:4]))
+    return note
+
+
+@rockbox_scenario("fm-hour", area="fm", weight=0, needs={FM_MONITOR})
+def fm_hour(t: RockboxTorture) -> str | None:
+    """An hour of the FM monitor on the workspace's reference station ([fm]
+    station, else one of FM_KHZ) on the wired output at 0 dB (fm-radio.md's
+    "an hour of the FM monitor with no capture overruns"; run when asked,
+    --only): in each HOUR_WINDOW_S the capture running, no overrun, no
+    health counter risen, and on Line In, when it runs, the radio heard for
+    half the window or more. Dry spells (the monitor playing silence while
+    its ring refills) go in the note."""
+    khz = t.target.ws.section("fm").integer("station", 0) or t.rng.choice(FM_KHZ)
+    directory = linein.directory(t.target.ws)
+    heard = linein.running(directory)
+    bad: list[str] = []
+    windows = dry = 0
+    with t.wired():
+        t.sh("vol 0")
+        h = t.health()
+        if FM_TUNE in t.features:
+            t.fm_tune(khz)
+        else:
+            t.sh(f"radio {khz}")
+        try:
+            time.sleep(3)               # the screen up, the capture started
+            p = fm_periods(" ".join(t.sh("fmmon")))
+            since = datetime.now(UTC)
+            end = time.monotonic() + HOUR_S
+            while not bad and not t.problems and (left := end - time.monotonic()) > 0:
+                time.sleep(min(HOUR_WINDOW_S, left))
+                until = datetime.now(UTC)
+                reply = " ".join(t.sh("fmmon"))
+                q = fm_periods(reply)
+                h = t.check_health(h)
+                windows += 1
+                if not p or not q or q[0] <= p[0]:
+                    bad.append(f"window {windows}: the capture not running: {reply[:100]}")
+                elif q[1] > p[1]:
+                    bad.append(f"window {windows}: capture overruns +{q[1] - p[1]}")
+                elif q[2] > p[2]:
+                    dry += q[2] - p[2]
+                if heard:
+                    time.sleep(linein.LAG_S + 1.5)  # the capture publishes each second after it
+                    x, rate = linein.recording(directory, since, until,
+                                               floor_dbfs=fmcheck.FM_FLOOR_DBFS)
+                    secs = len(x) / rate if rate else 0.0
+                    if secs < HOUR_WINDOW_S / 2:
+                        bad.append(f"window {windows}: the radio on Line In {secs:.0f} s")
+                p, since = q, until
+        finally:
+            if FM_TUNE in t.features:
+                t.fm_tune(None)
+            else:
+                t.home()
+            t.sh(f"vol {VOLUME_DB}")
+    note = f"{khz} kHz, {windows} windows of {HOUR_WINDOW_S} s, ran dry {dry} times"
     if bad:
         t.fail(f"{note}; " + "; ".join(bad[:4]))
     return note
