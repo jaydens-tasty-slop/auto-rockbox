@@ -188,9 +188,13 @@ showed the step before.
 
 A touch player's list feel is a scenario, not a look at the panel: `flick`
 scrolls a 60-row folder (it makes `/flick` on the card) with key-script
-drags and judges the build's `fling` and `coast` log lines: every drag a
-fling, taps on a coasting list caught, nothing opened, coasts at 30 fps or
-more. Keep a touch test's points off the list's edges and off a mini player
+drags and judges the build's `fling`, `coast` and `spring` log lines: every
+drag a fling, taps on a moving list caught, nothing opened, a slow pull at
+the top drawn past it and sprung back within 1.5 s, coasts and springs at
+30 fps or more. Its note gives the farthest any end was drawn past. Work
+out a list's motion in the simulator first (tools/touchthemes/simtouch.c
+`rec` saves every frame; measure the rows' positions, don't eyeball them),
+then on the player. Keep a touch test's points off the list's edges and off a mini player
 (the bottom fifth while music plays): a drag that starts there isn't the
 list's, and a tap there is the theme's.
 

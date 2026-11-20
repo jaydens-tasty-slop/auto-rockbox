@@ -419,3 +419,50 @@ def test_the_same_error_ends_a_run() -> None:
             assert len(steps) == n, fn.__name__
     assert calls == [1, 2, 3]
     assert any(line.startswith("stopped: the same error 3 steps running") for line in lines)
+
+
+FLICK_LOG = """\
+fling -180 px/s
+spring 70 px, 180 px/s: 74 px out, back in 520 ms, 25 frames
+fling 2400 px/s
+coast 2400 px/s: 1180 px in 900 ms, 41 frames
+fling -2300 px/s
+coast -2300 px/s: -890 px in 700 ms, 32 frames, at the end
+spring 0 px, -2000 px/s: 52 px out, back in 610 ms, 28 frames
+fling 300 px/s
+coast 300 px/s: 52 px in 330 ms, 15 frames
+fling 2400 px/s
+coast 2400 px/s: caught at 2100 px/s, 90 px on
+fling 2400 px/s
+coast 2400 px/s: caught at 2300 px/s, 40 px on
+fling 4700 px/s (boosted)
+coast 4700 px/s: 700 px in 800 ms, 36 frames, at the end
+spring 0 px, -2900 px/s: -75 px out, back in 700 ms, 31 frames
+"""
+
+
+def test_flick_judged() -> None:
+    """A run as the bounce build logs it: no problems, the springs counted"""
+    note, problems = soak.judge_flick(FLICK_LOG)
+    assert problems == []
+    assert "3 springs, at most 75 px past an end" in note
+    assert "45, 48" in note                     # the coast's rate, then the pull's spring
+
+
+def test_flick_ends() -> None:
+    """The pull drew no spring (a build whose ends don't give); a spring that
+    ran out its time; a spring drawn slowly"""
+    no_pull = "".join(line + "\n" for line in FLICK_LOG.splitlines() if "70 px," not in line)
+    assert "the pull at the top drew the list no way past it (no spring)" in \
+        soak.judge_flick(no_pull)[1]
+    stuck = FLICK_LOG.replace("back in 520 ms, 25 frames", "back in 1500 ms, 70 frames")
+    assert "a spring from 70 px ran 1500 ms: never settled" in soak.judge_flick(stuck)[1]
+    slow = FLICK_LOG.replace("back in 610 ms, 28 frames", "back in 610 ms, 12 frames")
+    assert "spring from 0 px at 19 fps" in soak.judge_flick(slow)[1]
+
+
+def test_flick_caught_spring() -> None:
+    """A touch on a springing list is caught as on a coasting one"""
+    log = FLICK_LOG.replace("coast 2400 px/s: caught at 2100 px/s, 90 px on",
+                            "spring 0 px: caught at -30 px")
+    assert soak.judge_flick(log)[1] == []

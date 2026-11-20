@@ -57,7 +57,12 @@ FLICK_FPS = 30          # a coast's floor (a refresh is 45 to 60 a second)
 FLING = re.compile(r"^fling (-?\d+) px/s( \(boosted\))?", re.M)
 COAST = re.compile(r"^coast (-?\d+) px/s: (-?\d+) px in (\d+) ms, (\d+) frames(, at the end)?",
                    re.M)
-CAUGHT = re.compile(r"^coast -?\d+ px/s: caught at", re.M)
+CAUGHT = re.compile(r"^(?:coast -?\d+ px/s|spring -?\d+ px): caught at", re.M)
+# a list's end let go (bitmap/list.c): from X px past it at V, at most OUT px past, back in MS
+SPRING = re.compile(r"^spring (-?\d+) px, (-?\d+) px/s: (-?\d+) px out, back in (\d+) ms, "
+                    r"(\d+) frames", re.M)
+SPRING_MS = 1500        # a spring that ran this long never settled (list.c SPRING_US)
+FLICK_FLINGS = 7        # releases in the flick step's script: the pull and six flicks
 FMSTAT = re.compile(r"^fmstat (\d+) kHz: present (\d) tuned (\d) stereo (\d) "
                     r"rssi (\d+( \(backlight off\))?); rds pi ([0-9a-f]{4}) '(.*)'$", re.M)
 FMSCAN = re.compile(r"^fmscan (\d+) kHz$", re.M)
@@ -399,9 +404,10 @@ def _flick_folder(step: StepContext) -> str | None:
 def flick(step: StepContext) -> Outcome:
     """Lists under the finger (HAVE_TOUCH_FLING's log): in a list of 60
     rows, half the time with the tone repeating (whole on Line In, when
-    it runs), a flick down and one up each coast and end; a short flick
-    scrolls instead of opening a row; taps on coasting lists catch them and
-    open nothing; a flick right after a catch is boosted; coasts keep
+    it runs), a slow pull down at its top gives and springs back; a flick
+    down and one up each coast and end; a short flick scrolls instead of
+    opening a row; taps on coasting lists catch them and open nothing; a
+    flick right after a catch is boosted; coasts and springs keep
     FLICK_FPS. Touches stay off the screen's edges and its bottom fifth (a
     mini player)"""
     if problem := _flick_folder(step):
@@ -410,8 +416,9 @@ def flick(step: StepContext) -> Outcome:
     x, h = t.lcd.width // 2, t.lcd.height
     low, high, mid = h * 3 // 4, h * 22 // 100, h // 2
     up, down = f"@{x}:{low}>{x}:{high}~", f"@{x}:{high + 20}>{x}:{low + 10}~"
-    keys = (f"12000 {up} 3000 {down} 3000 @{x}:{low}>{x}:{low - h * 3 // 32}~ 2000 "
-            f"{up} @{x}:{mid} 2000 {up} {up} 4000")
+    pull = f"@{x}:{high}>{x}:{low}+"       # a second's drag past the top
+    keys = (f"12000 {pull} 2500 {up} 3000 {down} 3000 @{x}:{low}>{x}:{low - h * 3 // 32}~ "
+            f"2000 {up} @{x}:{mid} 2000 {up} {up} 4000")
     music = step.rng.random() < 0.5 and bool(t.dev_dir)
     settings = {"sh": "browse /flick/Row 01"}
     if music:
@@ -427,22 +434,42 @@ def flick(step: StepContext) -> Outcome:
         c = linein.tone_check(directory, b.t0, b.t1)
         out.problems += c.problems
         out.note += f" ({c.note})"
-    flings, coasts = FLING.findall(out.output), COAST.findall(out.output)
-    if len(flings) != 6:
-        out.problems.append(f"{len(flings)} flings of 6 (a flick taken for a tap?)")
-    if not any(b for _, b in flings):
-        out.problems.append("no boosted fling")
-    if (caught := len(CAUGHT.findall(out.output))) != 2:
-        out.problems.append(f"{caught} of 2 touches caught a coast (a tap, the last flick)")
-    if "transition push" in out.output:
-        out.problems.append("a row opened")
-    rates = [(v, int(frames) * 1000 // int(ms)) for v, _, ms, frames, end in coasts
-             if int(ms) >= 500 and not end]
-    out.note += "; coasts at " + ", ".join(f"{fps}" for _, fps in rates) + " fps"
-    out.problems += [f"coast {v} px/s at {fps} fps" for v, fps in rates if fps < FLICK_FPS]
-    if len(coasts) < 3:
-        out.problems.append(f"{len(coasts)} coasts ended of 3 or more")
+    note, problems = judge_flick(out.output)
+    out.note += note
+    out.problems += problems
     return out
+
+
+def judge_flick(output: str) -> tuple[str, list[str]]:
+    """The flick step's log (FLING, COAST, CAUGHT, SPRING): its note's
+    rates and its problems"""
+    problems = []
+    flings, coasts = FLING.findall(output), COAST.findall(output)
+    springs = [(int(x), int(out), int(ms), int(frames))
+               for x, _, out, ms, frames in SPRING.findall(output)]
+    if len(flings) != FLICK_FLINGS:
+        problems.append(f"{len(flings)} flings of {FLICK_FLINGS} (a flick taken for a tap?)")
+    if not any(b for _, b in flings):
+        problems.append("no boosted fling")
+    if (caught := len(CAUGHT.findall(output))) != 2:
+        problems.append(f"{caught} of 2 touches caught a moving list (a tap, the last flick)")
+    if "transition push" in output:
+        problems.append("a row opened")
+    if not any(x > 0 for x, _, _, _ in springs):
+        problems.append("the pull at the top drew the list no way past it (no spring)")
+    problems += [f"a spring from {x} px ran {ms} ms: never settled" for x, _, ms, _ in springs
+                 if ms >= SPRING_MS]
+    rates = [(f"coast {v} px/s", int(frames) * 1000 // int(ms))
+             for v, _, ms, frames, end in coasts if int(ms) >= 500 and not end]
+    rates += [(f"spring from {x} px", frames * 1000 // ms) for x, _, ms, frames in springs
+              if ms >= 250]
+    problems += [f"{what} at {fps} fps" for what, fps in rates if fps < FLICK_FPS]
+    if len(coasts) < 3:
+        problems.append(f"{len(coasts)} coasts ended of 3 or more")
+    far = max((abs(o) for _, o, _, _ in springs), default=0)
+    note = ("; coasts and springs at " + ", ".join(f"{fps}" for _, fps in rates) + " fps"
+            f"; {len(springs)} springs, at most {far} px past an end")
+    return note, problems
 
 
 @scenario("fm-station", suite="soak", area="fm", weight=1, needs={"fm"})
