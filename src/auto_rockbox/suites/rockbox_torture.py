@@ -407,7 +407,9 @@ def message_problems(msgs: list[tuple[str, str]],
                      *expected: re.Pattern[str] | None) -> list[str]:
     """The messages that read as errors, but those EXPECTED (what the step's
     scenario provokes) and the known plugin errors (a plugin's "returned
-    error" and the splash before it)"""
+    error" and the splash before it). Messages the player's ring lost may
+    have held what explains these: the count follows them (TS28 long1 step
+    87, the image viewer's "returned error" lost)"""
     known = [why for kind, text in msgs if kind == "plugin" and "returned error" in text
              for rock, why in KNOWN_PLUGIN_ERRORS.items() if f"/{rock} " in text]
     bad = []
@@ -421,6 +423,8 @@ def message_problems(msgs: list[tuple[str, str]],
                       or any(w and re.search(w, text) for w in known)):
             continue
         bad.append(f'{kind} "{text}"')
+    if bad and (lost := sum(int(t) for kind, t in msgs if kind == "lost")):
+        bad.append(f"{lost} messages lost before these")
     return bad
 
 

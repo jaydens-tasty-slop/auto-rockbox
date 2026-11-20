@@ -184,6 +184,9 @@ def test_message_judging() -> None:
     assert len(rt.message_problems(leak)) == 1
     # hashes, video stats and lost counts are judged elsewhere
     assert rt.message_problems([("decode", "deadbeef 1 /failed.mp3"), ("lost", "2")]) == []
+    # but a loss may have held a plugin's "returned error": said with the rest
+    assert rt.message_problems([("lost", "4"), ("splash", "Plugin returned error")]) == [
+        'splash "Plugin returned error"', "4 messages lost before these"]
 
 
 def test_clock_watch() -> None:
