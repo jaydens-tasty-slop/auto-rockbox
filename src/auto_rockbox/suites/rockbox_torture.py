@@ -89,6 +89,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar
 
 import numpy as np
+from PIL import Image
 
 from .. import card, engine, fb, fmcheck, linein, media
 from ..audioq import analyze, signal
@@ -2639,6 +2640,92 @@ def try_plugin(t: RockboxTorture, p: str) -> str:
                    f"{t.screen('plugin')})")
         t.boot()
     return p
+
+
+# RockGPT (apps/, its model beside it) draws in colours of its own, whatever
+# the theme (rockgpt.c): its suggestion chips, the sparkle by each reply
+ROCKGPT = f"{ROCKS}/apps/rockgpt.rock"
+ROCKGPT_CHIP = (54, 55, 68)
+ROCKGPT_SPARK = (170, 110, 255)
+ROCKGPT_START_S = 10            # the model loads, the greeting toast goes
+ROCKGPT_ANSWER_S = 60           # the bot's turn begun (a sparkle)
+ROCKGPT_REPLY_S = 20            # its thinking (up to ~10 s), then the reply runs on
+
+
+def colour_mask(im: Image.Image, rgb: tuple[int, int, int]) -> np.ndarray:
+    """Where IM's pixels are the RGB565 colour LCD_RGBPACK makes of RGB (it
+    truncates); IM's pixels are rounded back to RGB565. Neighbouring shades
+    stay apart (RockGPT's keys are two steps off its chips)."""
+    a = np.asarray(im, dtype=np.float32)
+    px = np.rint(a * np.array([31, 63, 31], dtype=np.float32) / 255).astype(np.int16)
+    want = np.array([rgb[0] >> 3, rgb[1] >> 2, rgb[2] >> 3], dtype=np.int16)
+    return np.all(px == want, axis=-1)
+
+
+def rockgpt_chips(im: Image.Image) -> list[int]:
+    """The rows of RockGPT's suggestion chips' centres: they are centred, so
+    a chip's rows have its colour in the middle columns (between its
+    letters)"""
+    mid = im.width // 2
+    rows = colour_mask(im, ROCKGPT_CHIP)[:, mid - 8:mid + 8].any(axis=1)
+    out, start = [], None
+    for y, on in enumerate([*rows, False]):
+        if on and start is None:
+            start = y
+        elif not on and start is not None:
+            if y - start >= 8:
+                out.append((start + y) // 2)
+            start = None
+    return out
+
+
+def rockgpt_replied(im: Image.Image) -> bool:
+    """The bot's sparkle at the left, below the header: its turn began (it
+    shows while it thinks)"""
+    return bool(colour_mask(im, ROCKGPT_SPARK)[im.height // 10:, :im.width // 12].any())
+
+
+@rockbox_scenario("rockgpt", area="plugins", weight=2)
+def rockgpt(t: RockboxTorture) -> str | None:
+    """RockGPT takes a suggestion and answers, then quits with the player's
+    keys. Its chips are found on its screen, whatever the font: the last one
+    tapped on a touchscreen, one reached with Up on keys; the bot's sparkle
+    shows its turn began, and the step waits through its thinking and the
+    reply before the exit (a hang there fails the exit, a crash the step)"""
+    if not {"rockgpt.rock", "rockgpt.llm"} <= set(ls_entries(t.sh(f"ls {ROCKS}/apps"))):
+        return t.skip("no RockGPT or its model on the card")
+    t.sh("stop")                        # it takes the audio buffer
+
+    def shot() -> Image.Image:
+        return screenshot(lambda line: t.reply(line, 60), t.target.lcd)[0]
+
+    t.sh(f"run {ROCKGPT}")
+    if not t.wait_in_plugin():
+        t.fail(f"did not start ({t.screen('rockgpt')})")
+        return None
+    time.sleep(ROCKGPT_START_S)
+    answered = False
+    if not (chips := rockgpt_chips(shot())):
+        t.fail(f"no suggestion chips on its screen ({t.screen('rockgpt')})")
+    else:
+        if "touch" in t.target.capabilities:
+            t.plugin_keys([f"@{t.target.lcd.width // 2}:{chips[-1]}"])
+        else:
+            # from the keyboard, whichever row its cursor is on: Up through
+            # the rows to the last chip, then up the chips (the first stays)
+            t.plugin_keys(["U"] * 5 + ["S"])
+        end = time.monotonic() + ROCKGPT_ANSWER_S
+        while not answered and time.monotonic() < end and t.in_plugin():
+            time.sleep(5)
+            answered = rockgpt_replied(shot())
+        if not answered:
+            t.fail(f"no reply within {ROCKGPT_ANSWER_S} s ({t.screen('rockgpt')})")
+        else:
+            time.sleep(ROCKGPT_REPLY_S)
+    if not t.close_plugin():
+        t.fail(f"did not exit with the player's keys ({t.screen('plugin')})")
+        t.boot()
+    return "asked a suggestion, the bot answered" if answered else None
 
 
 @rockbox_scenario("menus", area="ui", weight=6)

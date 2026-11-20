@@ -17,6 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+from PIL import Image, ImageDraw
+
 from auto_rockbox import engine
 from auto_rockbox.btpeer import analysis
 from auto_rockbox.btpeer.hidkeys import keys_for
@@ -48,7 +50,7 @@ LEDGER = PORT / "docs/torture-runs.csv"
 SHARED_WEIGHTS = {"codecs": 12, "skips": 6, "plugins": 6, "fs": 4, "db": 4, "usb": 2,
                   "pluginsweep": 0, "linein-hour": 0, "endseek": 4,
                   "monkey": 8, "menus": 6, "dbdeep": 4, "crawl": 16, "recui": 4,
-                  "fmui": 4,
+                  "fmui": 4, "rockgpt": 2,
                   "longplay": 4, "record": 8, "sdodd": 4, "meta": 4, "theme": 4, "codecmix": 8,
                   "shuffle": 8, "folders": 4, "decode": 10, "linein": 4, "video": 4, "missing": 2,
                   "volume": 2, "lcdfill": 2, "hang": 1, "dac": 1, "rtc": 1}
@@ -393,6 +395,74 @@ def test_homedeep() -> None:
             # and a track's
             assert cmds.count("keys S+ 1500") == (2 if where == "track" else 1), (where, cmds)
             assert ("wps" in cmds) == (where in ("viewer", "track"))
+
+
+def on_lcd(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    """RGB as a player's framebuffer gives it: LCD_RGBPACK's RGB565, expanded"""
+    r, g, b = rgb[0] >> 3, rgb[1] >> 2, rgb[2] >> 3
+    return r * 255 // 31, g * 255 // 63, b * 255 // 31
+
+
+def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True
+                 ) -> tuple[list[str], list[str]]:
+    """rockgpt's problems and commands on a player with keys or a touchscreen:
+    its screen with three chips or none, then a reply's sparkle or none. A
+    held key (its menu's Quit) quits it."""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        w, h = s.target.lcd.width, s.target.lcd.height
+        empty = Image.new("RGB", (w, h), (24, 24, 28))
+        for y in (60, 80, 100) if chips else ():
+            ImageDraw.Draw(empty).rectangle((w // 2 - 30, y, w // 2 + 30, y + 11),
+                                            fill=on_lcd(rt.ROCKGPT_CHIP))
+        # a key below them, two steps off the chips' colour: not a chip
+        ImageDraw.Draw(empty).rectangle((w // 2 - 6, 130, w // 2 + 6, 141),
+                                        fill=on_lcd((62, 62, 74)))
+        answer = empty.copy()
+        if replies:
+            ImageDraw.Draw(answer).rectangle((1, 40, 7, 46), fill=on_lcd(rt.ROCKGPT_SPARK))
+        sent = {"keys S", f"keys @{w // 2}:106"}
+        state = {"asked": False}
+        dev_answer = p.dev.answer
+
+        def reply(line: str) -> list[str]:
+            if line == f"ls {rt.ROCKS}/apps":
+                return [f"ls {rt.ROCKS}/apps:", "  rockgpt.rock 38212", "  rockgpt.llm 982016"]
+            if line == f"run {rt.ROCKGPT}":
+                p.dev.act = rt.ACT_PLUGIN
+                return []
+            if p.dev.act == rt.ACT_PLUGIN and line in sent:
+                state["asked"] = True
+            elif p.dev.act == rt.ACT_PLUGIN and re.match(r"keys .*[*+]", line):
+                p.dev.act = 1
+            return dev_answer(line)
+
+        def shot(send: object, lcd: object) -> tuple[Image.Image, list[int]]:
+            return (answer if state["asked"] else empty), []
+        caps = s.target.capabilities | ({"touch"} if touch else set())
+        cmds = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply), mock.patch.object(rt, "screenshot", shot), \
+                mock.patch.object(type(s.target), "capabilities", caps):
+            problems = step(s, "rockgpt")
+        return problems, p.dev.sent[cmds:]
+
+
+def test_rockgpt() -> None:
+    """rockgpt: the last chip found on the screen, tapped there on a
+    touchscreen, or one reached with Ups and Select on keys; the bot's
+    sparkle, then out by the player's keys. No chips, or no sparkle, is a
+    failure."""
+    for touch in (False, True):
+        problems, cmds = rockgpt_case(touch)
+        assert problems == [], (touch, problems)
+        keys = [c for c in cmds if c.startswith("keys")]
+        want = ["keys @64:106"] if touch else ["keys U"] * 5 + ["keys S"]
+        assert keys[:len(want)] == want and len(keys) > len(want), keys     # then the exits
+        assert "stop" in cmds and f"run {rt.ROCKGPT}" in cmds
+    problems, _ = rockgpt_case(True, replies=False)
+    assert any("no reply within" in q for q in problems), problems
+    problems, cmds = rockgpt_case(False, chips=False)
+    assert any("no suggestion chips" in q for q in problems), problems
+    assert not any(c in ("keys U", "keys S") for c in cmds[:5])
 
 
 def test_coverage_file_per_player() -> None:
