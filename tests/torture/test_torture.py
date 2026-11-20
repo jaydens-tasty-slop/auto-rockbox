@@ -895,6 +895,16 @@ def test_amp() -> None:
             assert cmds.index(f"vol {rt.VOLUME_DB}", play) > play
 
 
+def test_volume_setting() -> None:
+    """[targets.NAME] volume_db replaces VOLUME_DB, the default"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        s = FakeTorture(FakePlayer(Workspace(root)), root / "rockbox.elf")
+        assert s.volume_db == rt.VOLUME_DB
+        ws = Workspace(root, {"targets": {"rbfake": {"volume_db": -8}}})
+        assert FakeTorture(FakePlayer(ws), root / "rockbox.elf").volume_db == -8
+
+
 def test_fm_hour() -> None:
     """fm-hour: the radio screen on a station for an hour of windows; the
     capture counting on passes (its dry spells noted), overruns or a stopped

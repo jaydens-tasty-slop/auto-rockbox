@@ -174,7 +174,7 @@ ACT_NAMES = ["?", "main menu", "WPS", "recording", "FM", "playlist viewer",
              "time/date", "bookmarks", "shortcuts", "id3 info", "usb"]
 AUDIO_PLAYING, AUDIO_PAUSED = 1, 3          # audio_status()
 FM_KHZ = (98100, 101500, 104300, 92500, 88700)
-VOLUME_DB = -20
+VOLUME_DB = -20                 # the default [targets.NAME] volume_db
 VOLUME_FLOOR_DB = -200          # below every player's floor: the shell clamps it
 AMP_OFF_S = 5.5                 # amp: off by then after a stop: the mixer's 3 s of silence
                                 # (pcm_mixer.c, max_idle_frames), then a second's grace
@@ -235,7 +235,7 @@ SLIP_MIN_S = 4                  # whole tone seconds in a row a slip check needs
 HOUR_S = 3600                   # linein-hour: the tone this long on repeat...
 HOUR_WINDOW_S = 120             # ...judged in windows (the capture's ring keeps 300 s)
 REPEAT_ONE = 2                  # settings.h repeat_mode
-VOLUME_STEPS = (3, 6, 10, 15)   # dB below VOLUME_DB the volume step plays the tone at
+VOLUME_STEPS = (3, 6, 10, 15)   # dB below volume_db the volume step plays the tone at
 VOLUME_TOL_DB = 1.0             # ...and how far the level's move may be off it
 FILL_COLOURS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255), (0, 0, 0),
                 (255, 255, 0), (0, 255, 255), (128, 64, 192))
@@ -830,7 +830,10 @@ class RockboxTorture(TortureSuite):
     """The torture run of a Rockbox dev build through the shared dev shell.
     Config ([targets.NAME]): bt_address, the player's BD_ADDR for the bt-*
     scenarios (with [bluetooth] sink and adapter); menu_coverage, the
-    crawl's graph (default <paths.build>/menu-coverage-NAME.json)."""
+    crawl's graph (default <paths.build>/menu-coverage-NAME.json);
+    volume_db, the volume each boot sets and the wired tone plays at
+    (default VOLUME_DB; a quiet output wants it higher, for the tone well
+    above Line In's floor)."""
 
     main_menu: ClassVar[tuple[str, ...]] = MAIN_MENU
     slow_codecs: ClassVar[tuple[str, ...]] = ()
@@ -857,6 +860,7 @@ class RockboxTorture(TortureSuite):
         self.cfg_saved = False
         self.coverage = Coverage(coverage_file(target))
         conf, bt = target.conf, target.ws.section("bluetooth")
+        self.volume_db = conf.integer("volume_db", VOLUME_DB)
         address = conf.string("bt_address") if "bt_address" in conf.data else None
         self.pc = (PcLink(address, bt.string("sink", "arb_null"), bt.string("adapter", ""))
                    if address else None)
@@ -942,7 +946,7 @@ class RockboxTorture(TortureSuite):
         self.msg_next, self.tree, self.booted = 1, None, True
         self.sh("dryoff")               # a menu power-off returns to the host
         self.sh("repeat 0")
-        self.sh(f"vol {VOLUME_DB}")
+        self.sh(f"vol {self.volume_db}")
         # the run's light look from the boot on: crawl restores the settings
         # it saved at its first step, and a YP3's default cabbiev2 then came
         # back after every crawl step, refusing Vorbis and Opus and taking
@@ -1812,7 +1816,7 @@ class RockboxTorture(TortureSuite):
             self.music()
             h = self.health()
             what = case(self)
-            self.sh(f"vol {VOLUME_DB}")            # after AVRCP volume keys
+            self.sh(f"vol {self.volume_db}")   # after AVRCP volume keys
             if self.bt_off:
                 return what
             self.bt_settled(what)
@@ -2138,7 +2142,7 @@ def linein_tone(t: RockboxTorture) -> str | None:
         return t.skip("no Line In capture running (arb linein serve)")
     with t.wired():
         h = t.health()
-        tp = t.play_tone(VOLUME_DB)
+        tp = t.play_tone(t.volume_db)
     if tp is None:
         return None
     bad = tp.problems()
@@ -2173,7 +2177,7 @@ def linein_hour(t: RockboxTorture) -> str | None:
     bad: list[str] = []
     tone_s = windows = 0
     with t.wired():
-        t.sh(f"vol {VOLUME_DB}")
+        t.sh(f"vol {t.volume_db}")
         t.sh(f"repeat {REPEAT_ONE}")
         try:
             h = t.health()
@@ -2254,7 +2258,7 @@ def fm_hour(t: RockboxTorture) -> str | None:
                 t.fm_tune(None)
             else:
                 t.home()
-            t.sh(f"vol {VOLUME_DB}")
+            t.sh(f"vol {t.volume_db}")
     note = f"{khz} kHz, {windows} windows of {HOUR_WINDOW_S} s, ran dry {dry} times"
     if heard:
         note += f", the radio {heard_s:.0f} s on Line In"
@@ -2265,15 +2269,15 @@ def fm_hour(t: RockboxTorture) -> str | None:
 
 @rockbox_scenario("volume", area="audio", weight=2)
 def volume(t: RockboxTorture) -> str | None:
-    """The tone's loud part on Line In at VOLUME_DB and a random step below:
+    """The tone's loud part on Line In at volume_db and a random step below:
     the level moves by the step (the port's volume table, as heard)"""
     if not linein.running(linein.directory(t.target.ws)):
         return t.skip("no Line In capture running (arb linein serve)")
     down = t.rng.choice(VOLUME_STEPS)
     with t.wired():
         h = t.health()
-        plays = [t.play_tone(VOLUME_DB), t.play_tone(VOLUME_DB - down)]
-    what = f"{VOLUME_DB} and {VOLUME_DB - down} dB"
+        plays = [t.play_tone(t.volume_db), t.play_tone(t.volume_db - down)]
+    what = f"{t.volume_db} and {t.volume_db - down} dB"
     if not all(plays):
         return what
     a, b = (tp for tp in plays if tp)
@@ -2784,7 +2788,7 @@ def amp(t: RockboxTorture) -> str:
         finally:
             t.sh(f"cfg {t.card_path('t_spkauto.cfg')}")
             t.sh("set speaker mode: auto")
-            t.sh(f"vol {VOLUME_DB}")
+            t.sh(f"vol {t.volume_db}")
     what = f"amplifier: playing {playing}, just stopped {grace}, {AMP_OFF_S:g} s later {idle}"
     if not started:
         t.fail("the tone did not start")
