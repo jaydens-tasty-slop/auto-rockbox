@@ -105,7 +105,10 @@ For each failure:
    - a test file that steps down by design.
 2. **Find the first bad thing**, not the loudest. A hang shows up as a
    watchdog return. The thread snapshot and the tick trace (`arb yp3
-   threads`, the log's last PCs) say where it spun.
+   threads`, the log's last PCs) say where it spun. A last PC that moves
+   from run to run, and a tick that stopped, mean a fault the image did not
+   log: get the fault handler in first (adding-a-target.md, Faults), not
+   more guesses.
 3. **Reproduce it narrowly**: `--only` that scenario, then a plain `run`
    with the same keys or shell commands.
 4. **Put it in the player's backlog at once** (`docs/PLAYER/TODO.md`): the run, the step, what was seen, and

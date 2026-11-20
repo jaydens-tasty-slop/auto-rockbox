@@ -92,3 +92,29 @@ def test_log_header() -> None:
     _raises(devblock.ring_size, devblock.EMPTY_LOG_HEADER, match="no dev log")
     _raises(devblock.ring_size, struct.pack("<III", devblock.LOG_MAGIC, 1, 0x2000))
     _raises(devblock.ring_size, struct.pack("<III", devblock.LOG_MAGIC, 1, 3804))  # 0x100 layout
+
+
+def test_fault_notes() -> None:
+    # as the TS28 logged a misaligned LDRD in the JPEG IDCT (2026-11-20)
+    text = ("play: playlist_start returned\n"
+            "FAULT 3: pc 1003b48e lr 10039aeb xpsr 21030200 sp 1810ad28; cfsr 01000000 "
+            "hfsr 40000000 mmfar e000ed34 bfar e000ed38; r0 1810add0 r1 1810ae40 "
+            "r2 1810ae40 r3 1003b451 r12 00000000\n"
+            "fault stack: 10039aea 1006f5e4\n"
+            "returning to download mode at tick 1508\n")
+    asked: list[list[int]] = []
+
+    def names(addrs: list[int]) -> list[str]:
+        asked.append(addrs)
+        return [f"f{i} x.c:{i}" for i in range(len(addrs))]
+
+    notes = devblock.fault_notes(text, names)
+    assert asked == [[0x1003b48e, 0x10039aea, 0x10039aea, 0x1006f5e4]]
+    assert notes.splitlines() == [
+        "fault: HardFault (escalated), UNALIGNED",
+        "  pc 1003b48e f0 x.c:0",
+        "  lr 10039aeb f1 x.c:1",
+        "  <- 10039aea f2 x.c:2",
+        "  <- 1006f5e4 f3 x.c:3",
+    ]
+    assert devblock.fault_notes("no faults here\n", names) == ""

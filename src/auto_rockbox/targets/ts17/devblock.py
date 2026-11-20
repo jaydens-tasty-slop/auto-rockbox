@@ -12,8 +12,9 @@ layout is shared with the dev build (firmware/target/arm/lark/dev-lark.c).
 
 from __future__ import annotations
 
+import re
 import struct
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from .adfu import Ts17Error
@@ -98,6 +99,43 @@ def crumb(raw: bytes) -> Crumb | None:
     """The last tick's record, or None (no image with one ran since launch)"""
     magic, tick, pc, lr, handler = struct.unpack("<IIIII", raw)
     return Crumb(tick, pc, lr, bool(handler)) if magic == CRUMB_MAGIC else None
+
+
+# A fault as dev-lark.c's lark_dev_fault() logs it, then its stack's returns
+FAULT_LINE = re.compile(r"^FAULT (\d+): pc ([0-9a-f]{8}) lr ([0-9a-f]{8}) .*?"
+                        r"cfsr ([0-9a-f]{8}) hfsr ([0-9a-f]{8})", re.MULTILINE)
+FAULT_STACK = re.compile(r"^fault stack:((?: [0-9a-f]{8})*)$", re.MULTILINE)
+EXCEPTIONS = {2: "NMI", 3: "HardFault", 4: "MemManage", 5: "BusFault",
+              6: "UsageFault", 11: "SVCall", 12: "DebugMonitor", 14: "PendSV",
+              15: "SysTick"}
+# ARMv7-M's CFSR: MemManage (bits 0-7), BusFault (8-15), UsageFault (16-31)
+CFSR_BITS = {0: "IACCVIOL", 1: "DACCVIOL", 3: "MUNSTKERR", 4: "MSTKERR",
+             5: "MLSPERR", 7: "MMARVALID", 8: "IBUSERR", 9: "PRECISERR",
+             10: "IMPRECISERR", 11: "UNSTKERR", 12: "STKERR", 13: "LSPERR",
+             15: "BFARVALID", 16: "UNDEFINSTR", 17: "INVSTATE", 18: "INVPC",
+             19: "NOCP", 24: "UNALIGNED", 25: "DIVBYZERO"}
+HFSR_FORCED = 1 << 30           # a configurable fault escalated to HardFault
+
+
+def fault_notes(text: str, names: Callable[[list[int]], list[str]]) -> str:
+    """Each fault the log holds, readable: what it was (the exception and
+    CFSR's bits) and where (pc, lr and the stacked returns as NAMES gives
+    them, function and line)"""
+    out = []
+    for m in FAULT_LINE.finditer(text):
+        vector, pc, lr = int(m[1]), int(m[2], 16), int(m[3], 16)
+        cfsr, hfsr = int(m[4], 16), int(m[5], 16)
+        stack = FAULT_STACK.search(text, m.end())
+        returns = [int(a, 16) for a in stack[1].split()] if stack else []
+        where = names([pc, lr & ~1, *returns])
+        kind = EXCEPTIONS.get(vector, f"IRQ {vector - 16}" if vector >= 16 else "?")
+        bits = " ".join(n for b, n in CFSR_BITS.items() if cfsr >> b & 1)
+        out.append(f"fault: {kind}{' (escalated)' if hfsr & HFSR_FORCED else ''}"
+                   f"{', ' + bits if bits else ''}")
+        out.append(f"  pc {pc:08x} {where[0]}")
+        out.append(f"  lr {lr:08x} {where[1]}")
+        out += [f"  <- {a:08x} {w}" for a, w in zip(returns, where[2:], strict=True)]
+    return "".join(line + "\n" for line in out)
 
 
 def log_text(total: int, ring: bytes) -> str:

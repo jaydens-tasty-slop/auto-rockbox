@@ -38,6 +38,18 @@ reboot then still shows what happened), and reset them when a new host
 config arrives. Useful extras: the PC the last tick interrupted (shows where
 a hang spun; `dev_trace_copy()`), and a fault record.
 
+**Faults.** Give the dev build HardFault, MemManage, BusFault and
+UsageFault handlers from the first boot, and route the default handler
+(UIE) to them: log CFSR, HFSR, MMFAR, BFAR, the stacked frame (EXC_RETURN
+bit 2 says MSP or PSP) and the return addresses above it, then return to the
+host. Rockbox's Cortex-M default is `while (1)`: a fault then spins with the
+tick stopped, the recovery watchdog resets, and the last tick's PC points
+0-10 ms before the fault, somewhere different each run. On the TS28 a
+misaligned LDRD in the JPEG IDCT read that way as a bus hang for many runs;
+the first logged fault named it. `arb TARGET log` decodes the line
+(`fault_notes()` in `targets/ts17/devblock.py`: the exception, CFSR's bits,
+pc, lr and the returns as function and line).
+
 **Return to the host.** After the return time, go back to the mode the host
 loads from: a reboot into download mode (TS17), or stopping the watchdog
 feeds so the recovery watchdog resets into ROM USB (YP3). Log the line the

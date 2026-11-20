@@ -173,17 +173,19 @@ class Ts17(Target):
         return False
 
     def read_log(self, elf: Path | None = None) -> str:
-        """The dev log; without its return line (a hang the recovery watchdog
-        reset), a last line with where the image's last tick found the CPU"""
+        """The dev log; after a fault the image logged, where it was; without
+        its return line (a hang the recovery watchdog reset), a last line with
+        where the image's last tick found the CPU"""
         with adfu.Adfu() as link:
             total, size = devblock.ring_size(link.read(devblock.LOG, 12))
             ring = link.read(devblock.LOG + devblock.LOG_HEADER, size)
             last = devblock.crumb(link.read(devblock.CRUMB, devblock.CRUMB_SIZE))
         text = devblock.log_text(total, ring)
+        names = Symbolizer(elf or self.image(), self.ws.tool("addr2line")).names
+        text += devblock.fault_notes(text, names)
         if last is None or devblock.RETURN_LINE in text:
             return text
-        pc, lr = Symbolizer(elf or self.image(), self.ws.tool("addr2line")).names(
-            [last.pc, last.lr & ~1])
+        pc, lr = names([last.pc, last.lr & ~1])
         return text + (f"last tick {last.tick}{' (in a handler)' if last.in_handler else ''}: "
                        f"pc {last.pc:08x} {pc}, lr {last.lr:08x} {lr}\n")
 
