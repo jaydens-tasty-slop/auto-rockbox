@@ -77,7 +77,11 @@ instead, or it waits for someone to reset it.
   card.py). Without that rule there's only udisks' yes or no, so install it
   on a new bench before the first card write. Stock firmware leaves
   its own errors (duplicate entries, say): repair a card once before
-  counting errors as Rockbox's.
+  counting errors as Rockbox's. A build with exact module IDs
+  (HAVE_EXACT_MODULE_API: a checksum of plugin.h) loads only its own
+  codecs and plugins: after an image whose settings or plugin API changed,
+  music stops ("codec api ... core wants ..." in the log) until that
+  build's zip is pushed, so push it with the image.
 
 ## Habits
 
