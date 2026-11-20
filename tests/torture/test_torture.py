@@ -875,8 +875,8 @@ def test_linein_waits_out_the_auto_connect() -> None:
 def test_amp() -> None:
     """The speaker's amplifier, with the setting on and the volume at its
     floor: on while playing and just after the stop, off 5.5 s later passes;
-    off at once, or on while idle, fails. The setting and the volume are
-    put back either way."""
+    off at once, or on while idle, fails. The setting (saved at once) and
+    the volume are put back either way."""
     said = "amplifier: playing True, just stopped {}, 5.5 s later {}"
     for reads, problems in (([True, True, False], []),
                             ([True, False, False], [said.format(False, False)]),
@@ -891,6 +891,7 @@ def test_amp() -> None:
             on, play = cmds.index(f"cfg {s.card_path('t_spkon.cfg')}"), cmds.index(f"play {s.tone}")
             assert cmds.index(f"vol {rt.VOLUME_FLOOR_DB}") < on < play
             assert cmds.index(f"cfg {s.card_path('t_spkauto.cfg')}") > play
+            assert cmds.index("set speaker mode: auto") > play
             assert cmds.index(f"vol {rt.VOLUME_DB}", play) > play
 
 

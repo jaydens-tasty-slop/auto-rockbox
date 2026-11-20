@@ -136,7 +136,8 @@ CFGS = {
     "t_default.cfg": "wps: -\nsbs: -\nfms: -\niconset: -\nviewers iconset: -\n"
                      "backdrop: -\nforeground color: FFFFFF\nbackground color: 000000\n"
                      "selector type: bar (gradient)\nstatusbar: top\nui viewport: -\n"
-                     "lang: /.rockbox/langs/english.lng\nroot menu order: -\n",
+                     "lang: /.rockbox/langs/english.lng\nroot menu order: -\n"
+                     "speaker mode: auto\n",   # amp's "on" must not outlive a lost run
 }
 THEMES = ("/.rockbox/themes/cabbiev2.cfg", "/.rockbox/themes/rockbox_failsafe.cfg")
 CODECTEST = f"/{media.CODECTEST_DIR}"            # `arb media-codectest`
@@ -2759,21 +2760,27 @@ def amp(t: RockboxTorture) -> str:
     """The speaker's amplifier with the speaker setting on and the volume at
     its floor (nothing heard): on while the tone plays, still on just after
     the stop (the mixer's silence, then a second's grace for skips and
-    beeps), off AMP_OFF_S later: idle it hisses and draws power"""
+    beeps), off AMP_OFF_S later: idle it hisses and draws power. "Auto" goes
+    back with `set`, saved at once: a `cfg` saves when the card next idles,
+    which a return straight after loses (the speaker then stayed on over
+    the headphones at every later boot)."""
     with t.wired():
         h = t.health()
         t.sh(f"vol {VOLUME_FLOOR_DB}")
         t.sh(f"cfg {t.card_path('t_spkon.cfg')}")
-        t.sh(f"play {t.tone}")
-        time.sleep(1.5)
-        started = t.playing().path == t.tone
-        playing = t.amp_on()
-        t.sh("stop")
-        grace = t.amp_on()
-        time.sleep(AMP_OFF_S)
-        idle = t.amp_on()
-        t.sh(f"cfg {t.card_path('t_spkauto.cfg')}")
-        t.sh(f"vol {VOLUME_DB}")
+        try:
+            t.sh(f"play {t.tone}")
+            time.sleep(1.5)
+            started = t.playing().path == t.tone
+            playing = t.amp_on()
+            t.sh("stop")
+            grace = t.amp_on()
+            time.sleep(AMP_OFF_S)
+            idle = t.amp_on()
+        finally:
+            t.sh(f"cfg {t.card_path('t_spkauto.cfg')}")
+            t.sh("set speaker mode: auto")
+            t.sh(f"vol {VOLUME_DB}")
     what = f"amplifier: playing {playing}, just stopped {grace}, {AMP_OFF_S:g} s later {idle}"
     if not started:
         t.fail("the tone did not start")
