@@ -81,7 +81,12 @@ instead, or it waits for someone to reset it.
   (HAVE_EXACT_MODULE_API: a checksum of plugin.h) loads only its own
   codecs and plugins: after an image whose settings or plugin API changed,
   music stops ("codec api ... core wants ..." in the log) until that
-  build's zip is pushed, so push it with the image.
+  build's zip is pushed, so push it with the image. The checksum is of
+  plugin.h preprocessed for the target (`-P`: no line markers, so lines
+  in a false `#if` leave nothing), and even a moved declaration changes it.
+  When a header edit is only for another build (the simulator), add it as
+  an `#elif` or a block the target skips, compare `module_build_id.lds`
+  with the last build's, and keep the card's modules.
 
 ## Habits
 

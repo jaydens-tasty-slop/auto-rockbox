@@ -428,6 +428,11 @@ Then the torture suite until it runs clean for days, the battery runs
   code goes behind the target's own define, so no other target changes.
   Simulator builds undefine `CONFIG_CPU`, so gate UI and policy code on the
   target define instead.
+- **The simulator is a 64-bit host.** `unsigned long` there is 64 bits, so
+  in fixed-point code written on the 32-bit player, `int64_t` times an
+  `unsigned long` (a time in us, say) becomes unsigned and a negative term
+  wraps. Cast such times to `int64_t` first; a sum that only goes wrong
+  for one sign shows up in the simulator as motion that jumps far one way.
 - **A build directory's `make.dep` is written once.** After a SUBDIRS or
   SOURCES change takes in new files for the target (plugins, a library),
   run `make dep` in each older build directory. Otherwise the new objects
