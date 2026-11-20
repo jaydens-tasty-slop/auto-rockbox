@@ -68,6 +68,7 @@ from typing import ClassVar, cast
 from .. import attention, card, engine
 from ..engine import Outcome, StepContext, Suite
 from ..errors import ArbError, UsageError
+from ..keys import SUFFIXES
 from ..lock import DeviceLock
 from ..registry import Context, arg, command
 from ..shell import NoShell, Reply
@@ -236,6 +237,15 @@ class TortureSuite(Suite):
     free_key: ClassVar[str] = "free"
     crash_lines: ClassVar[str] = ""     # log lines that name a crash, on top of soak's FAULTS
     line_max: ClassVar[int] = 0         # longest command line the shell takes (0: any)
+    # The scenarios press the YP3 pad's keys (U D L R S; UL Home; held S the
+    # context menu). A player with other keys maps them to its own: whole
+    # tokens first ("UL", "S+"), then each letter of a key token, its
+    # suffix kept. Waits and touches go as they are.
+    key_map: ClassVar[Mapping[str, str]] = {}
+    # ...and on the playing screens (Now Playing, the radio), where the pad's
+    # Left and Right skip or tune and Up and Down change the volume
+    # (keys(playing=True)); empty: key_map there too
+    playing_key_map: ClassVar[Mapping[str, str]] = {}
 
     def __init__(self, target: Target, image: Path, *, boot: bool = True,
                  after_boot: Iterable[str] = (), ledger: Path | None = None,
@@ -474,11 +484,26 @@ class TortureSuite(Suite):
         """LINE's reply lines but the closing `ok`"""
         return [x for x in self.reply(line, timeout).lines if x != "ok"]
 
-    def keys(self, script: str) -> None:
-        """A key script, in as many `keys` commands as the shell's line takes"""
+    def player_keys(self, script: str, playing: bool = False) -> str:
+        """SCRIPT in the player's keys (key_map; PLAYING: playing_key_map)"""
+        keymap = (playing and self.playing_key_map) or self.key_map
+
+        def one(tok: str) -> str:
+            if tok in keymap:
+                return keymap[tok]
+            if not tok[0].isalpha():
+                return tok
+            letters = tok.rstrip(SUFFIXES)
+            return "".join(keymap.get(c, c) for c in letters) + tok[len(letters):]
+        return " ".join(map(one, script.split())) if keymap else script
+
+    def keys(self, script: str, playing: bool = False) -> None:
+        """A key script (the scenarios' keys, in the player's: key_map, or
+        on a PLAYING screen playing_key_map), in as many `keys` commands as
+        the shell's line takes"""
         room = self.line_max - len("keys ") if self.line_max else 0
         part: list[str] = []
-        for tok in script.split():
+        for tok in self.player_keys(script, playing).split():
             if room and part and len(" ".join([*part, tok])) > room:
                 self.sh("keys " + " ".join(part), timeout=300)
                 part = []

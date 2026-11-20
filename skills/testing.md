@@ -211,6 +211,11 @@ declares what differs:
   `DEV_CARD_DIR`): the settings files the steps load and the tone live
   there. By default the suite writes the settings files once per run over
   USB mass storage; the YP3 pushes them with every boot instead.
+- `key_map`: the scenarios press the YP3 pad's keys (U D L R S, UL Home,
+  held S the context menu); a player with other keys maps them to its own
+  by meaning, from its keymap (the TS28: the volume keys move in lists,
+  Back held goes home, M opens the context menu). Waits and touches pass
+  through.
 - `main_menu`, `slow_codecs`, `expected_msgs` (errors a scenario provokes
   on purpose, such as the YP3's heap limits), `charge_limit`, and
   `boot_settings()` (the TS17 boots with `bluetooth=off` unless its

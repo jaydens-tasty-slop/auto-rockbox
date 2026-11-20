@@ -2236,7 +2236,7 @@ def shuffle(t: RockboxTorture) -> str:
     t.sh("wps")
     moves = ["R", "R", "R", "L", "R+", "L+", "300", "1500", "4000"]
     script = " ".join(no_folder_skip(t.rng.choice(moves) for _ in range(t.rng.randint(6, 16))))
-    t.keys(script)
+    t.keys(script, playing=True)
     time.sleep(10)
     t.check_health(h, ignore=("underruns",))    # each skip starts a track
     t.expect_playing(None, f"playlist {STRESS_PLAYLIST}")
@@ -2264,7 +2264,7 @@ def endseek(t: RockboxTorture) -> str | None:
     holds = 0
     s = s0
     while s.path == s0.path and s.length - s.elapsed > 3000 and holds < 8:
-        t.keys("R+")
+        t.keys("R+", playing=True)
         holds += 1
         time.sleep(1)
         s = t.playing()
@@ -2294,7 +2294,7 @@ def skips(t: RockboxTorture) -> str | None:
     t.sh("wps")
     moves = ["R", "L", "R+", "L+", "U", "D", "S", "S", "500", "1500"]
     script = " ".join(no_folder_skip(t.rng.choice(moves) for _ in range(25)))
-    t.keys(script)
+    t.keys(script, playing=True)
     time.sleep(3)
     t.check_health(h)
     return script
@@ -2322,7 +2322,7 @@ def folders(t: RockboxTorture) -> str | None:
         folder = PurePosixPath(s0.path).parent
         # the hold's first repeat must come within 1 s of the tap (wps.c):
         # `keys` waits 200 ms after each token, so no pause between
-        t.keys(f"{key} {key}+")
+        t.keys(f"{key} {key}+", playing=True)
         t0 = time.monotonic()
         while True:
             s = t.playing()
@@ -2701,7 +2701,7 @@ def fmui(t: RockboxTorture) -> str | None:
         t.menu_fail(f"main menu -> FM Radio gave activity {act}")
         t.home()
         return None
-    t.keys("L 800 R+ 3000 R 800 L 800 " + "500 " * t.rng.randint(2, 10))
+    t.keys("L 800 R+ 3000 R 800 L 800 " + "500 " * t.rng.randint(2, 10), playing=True)
     time.sleep(t.rng.uniform(3, 10))
     if not t.home():
         t.fail("Home did not leave the radio screen")
@@ -2934,7 +2934,7 @@ def bt_churn(t: RockboxTorture) -> str:
         elif r < 0.85:
             acts.append(t.rng.choice(["R", "L", "S", "R+"]))
             t.sh("wps")
-            t.keys(acts[-1])
+            t.keys(acts[-1], playing=True)
         else:
             acts.append("stop")
             t.sh("stop")

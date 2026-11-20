@@ -39,3 +39,13 @@ def test_ts28_card_paths() -> None:
     assert s.card_path("t_sleep.cfg") == "/ts28test/t_sleep.cfg"
     assert s.tone == "/ts28test/tone.mp3"
     assert set(s.cfgs()) == set(rt.CFGS)
+
+
+def test_ts28_keys() -> None:
+    """The scenarios' pad keys as the TS28's; waits and touches as they are"""
+    s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))
+    assert s.player_keys("UL 500 U S+ D++ SU* @1:2>3:4+ 300 L R+ S") == \
+        "B+ 500 V M v++ SV* @1:2>3:4+ 300 B S S"
+    assert set(s.player_keys(" ".join(rt.MONKEY_KEYS + rt.CRAWL_KEYS)).replace(" ", "")) \
+        <= set("BSMVvP0123456789+*~")
+    assert s.player_keys("R L R+ U S UL 300", playing=True) == "V v V V+ S B+ 300"
