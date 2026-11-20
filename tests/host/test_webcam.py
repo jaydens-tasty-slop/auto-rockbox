@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -88,6 +89,37 @@ class TestFocus(unittest.TestCase):
                 is None
             with self.assertRaises(ConfigError):
                 webcam.Settings.of(Workspace(Path(d), {"webcam": {"size": "big"}}))
+            assert s.backlight_exposure is None
+            held = webcam.Settings.of(Workspace(Path(d), {"webcam": {"backlight_exposure": 80}}))
+            assert held.backlight_exposure == 80
+            with self.assertRaises(ConfigError):
+                webcam.Settings.of(Workspace(Path(d), {"webcam": {"backlight_exposure": "low"}}))
+
+
+class TestExposure(unittest.TestCase):
+    def test_held_and_restored(self) -> None:
+        """Manual at the value for the block, then the mode the camera had,
+        also when the block fails; None touches nothing"""
+        calls: list[str] = []
+
+        def ctl(device: str, option: str) -> str:
+            calls.append(option)
+            return "auto_exposure: 3\n" if option.startswith("--get") else ""
+
+        with mock.patch.object(webcam, "v4l2_ctl", side_effect=ctl), \
+                mock.patch("time.sleep"):
+            with webcam.held_exposure("/dev/video9", 120):
+                assert calls[1:] == ["--set-ctrl=auto_exposure=1",
+                                     "--set-ctrl=exposure_time_absolute=120"]
+            assert calls[-1] == "--set-ctrl=auto_exposure=3"
+            calls.clear()
+            with self.assertRaises(RuntimeError), webcam.held_exposure("/dev/video9", 50):
+                raise RuntimeError("the boot failed")
+            assert calls[-1] == "--set-ctrl=auto_exposure=3"
+            calls.clear()
+            with webcam.held_exposure("/dev/video9", None):
+                pass
+            assert calls == []
 
 
 if __name__ == "__main__":

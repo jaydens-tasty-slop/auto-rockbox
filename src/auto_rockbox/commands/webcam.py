@@ -22,7 +22,7 @@ def serve(ctx: Context, args: Namespace) -> int:
         changes["focus"] = webcam.parse_focus(args.focus)
     try:
         webcam.serve(dataclasses.replace(s, **changes))
-    except (OSError, EOFError, ValueError, TimeoutError, webcam.FocusError,
+    except (OSError, EOFError, ValueError, TimeoutError, webcam.ControlError,
             PublisherBusy) as e:
         print(f"arb webcam serve: {e}", file=sys.stderr)
         return 1
@@ -48,7 +48,7 @@ def focus(ctx: Context, args: Namespace) -> int:
         else:
             r = f.range
             print(f"{f.read()}; range {r.minimum}-{r.maximum}, step {r.step}")
-    except (ValueError, webcam.FocusError) as e:
+    except (ValueError, webcam.ControlError) as e:
         print(f"arb webcam focus: {e}", file=sys.stderr)
         return 1
     return 0

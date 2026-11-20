@@ -12,6 +12,11 @@ frames came out sharp only after moving it to its minimum and back, so
 setting a focus goes that way. `arb webcam focus --sweep` saves frames at
 several settings from the running publisher, to choose one by eye.
 
+Exposure is the camera's own, except where frames are compared by
+brightness: the soak's backlight sweep holds [webcam] backlight_exposure
+(held_exposure). Under auto exposure a daylit bench saturated the panel's
+white and the room's glare read brighter than its lowest backlight.
+
     [webcam]
     latest = "analysis/webcam/latest.png"   # where frames go (camera.py reads it)
     device = "/dev/video0"
@@ -20,6 +25,8 @@ several settings from the running publisher, to choose one by eye.
     capture_rotate = 90     # degrees counter-clockwise the publisher turns frames
     history = 0             # frames kept in history/ (one a second)
     rotate = 0              # (camera.py) degrees that make published frames upright
+    backlight_exposure = 0  # exposure_time_absolute held for the backlight sweep
+                            # (absent: the camera's auto exposure)
 """
 
 from __future__ import annotations
@@ -33,7 +40,7 @@ import struct
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -58,6 +65,7 @@ class Settings:
     focus: int | None           # None: autofocus
     capture_rotate: int
     history: int
+    backlight_exposure: int | None = None   # None: the camera's auto exposure
 
     @classmethod
     def of(cls, ws: Workspace) -> Settings:
@@ -70,9 +78,13 @@ class Settings:
             raise ConfigError("[webcam] size: WIDTHxHEIGHT is needed")
         rotate = c.integer("capture_rotate", 90)
         rotation_filters(rotate)
+        exposure = c.get("backlight_exposure")
+        if exposure is not None and not isinstance(exposure, int):
+            raise ConfigError("[webcam] backlight_exposure: an integer is needed")
         return cls(c.path("latest", "analysis/webcam/latest.png"),
                    c.string("device", "/dev/video0"), size,
-                   None if focus == "auto" else focus, rotate, c.integer("history", 0))
+                   None if focus == "auto" else focus, rotate, c.integer("history", 0),
+                   exposure)
 
 
 def parse_focus(text: str) -> int | None:
@@ -229,8 +241,45 @@ class FocusState:
         return f"autofocus (at {self.absolute})" if self.autofocus else f"manual {self.absolute}"
 
 
-class FocusError(ArbError):
+class ControlError(ArbError):
+    """v4l2-ctl failed, or a control did not take"""
+
+
+class FocusError(ControlError):
     pass
+
+
+def v4l2_ctl(device: str, option: str) -> str:
+    """One v4l2-ctl call on DEVICE: its output (it works while another
+    process streams)"""
+    try:
+        r = subprocess.run(["v4l2-ctl", "-d", device, option], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=5, check=False)
+    except FileNotFoundError:
+        raise ControlError("v4l2-ctl is missing (v4l-utils)") from None
+    if r.returncode:
+        raise ControlError(r.stderr.strip() or r.stdout.strip() or "v4l2-ctl failed")
+    return r.stdout
+
+
+@contextlib.contextmanager
+def held_exposure(device: str, exposure: int | None, settle: float = 3.0) -> Generator[None]:
+    """The camera's exposure held at EXPOSURE (exposure_time_absolute) for
+    the block, SETTLE s after the change, then its exposure mode as it was;
+    None: as the camera is"""
+    if exposure is None:
+        yield
+        return
+    m = re.search(r"auto_exposure: (\d+)", v4l2_ctl(device, "--get-ctrl=auto_exposure"))
+    if not m:
+        raise ControlError(f"{device}: no auto_exposure control")
+    v4l2_ctl(device, "--set-ctrl=auto_exposure=1")     # manual
+    try:
+        v4l2_ctl(device, f"--set-ctrl=exposure_time_absolute={exposure}")
+        time.sleep(settle)
+        yield
+    finally:
+        v4l2_ctl(device, f"--set-ctrl=auto_exposure={m[1]}")
 
 
 def parse_controls(listing: str) -> FocusRange:
@@ -262,14 +311,7 @@ class Focus:
         self.range = parse_controls(self._ctl("--list-ctrls"))
 
     def _ctl(self, option: str) -> str:
-        try:
-            r = subprocess.run(["v4l2-ctl", "-d", self.device, option], stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, timeout=5, check=False)
-        except FileNotFoundError:
-            raise FocusError("v4l2-ctl is missing (v4l-utils)") from None
-        if r.returncode:
-            raise FocusError(r.stderr.strip() or r.stdout.strip() or "v4l2-ctl failed")
-        return r.stdout
+        return v4l2_ctl(self.device, option)
 
     def read(self) -> FocusState:
         return parse_readback(self._ctl(f"--get-ctrl={self.range.auto},focus_absolute"),

@@ -31,7 +31,7 @@ from typing import cast
 import numpy as np
 from PIL import Image
 
-from .. import camera, card, engine, fmcheck, linein
+from .. import camera, card, engine, fmcheck, linein, webcam
 from ..engine import Outcome, StepContext, Suite, scenario
 from ..errors import ArbError
 from ..registry import Context, arg, command
@@ -280,12 +280,16 @@ def backlight(step: StepContext) -> Outcome:
     """The backlight from off to full on camera: the shell's backlight
     shows a white screen with the backlight off, then at each brightness,
     10 s a step; the panel gets no darker from one step to the next, the
-    lowest brightness is clearly lit and full is far from off"""
+    lowest brightness is clearly lit and full is far from off. The camera's
+    exposure is held at [webcam] backlight_exposure meanwhile: its own
+    follows the room's light."""
     try:
         camera.check_fresh(step.target.ws)
     except camera.CameraError as e:
         return Outcome(note=f"skipped: {e}", skipped=True)
-    b = boot(step, 150, "12000", settings={"then": "backlight"}, shots=True)
+    cam = webcam.Settings.of(step.target.ws)
+    with webcam.held_exposure(cam.device, cam.backlight_exposure):
+        b = boot(step, 150, "12000", settings={"then": "backlight"}, shots=True)
     out = b.outcome
     if out.lost or b.shots is None:
         return out
