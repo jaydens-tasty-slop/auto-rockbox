@@ -146,17 +146,24 @@ class FreeDrift:
     free (TS17 torture 8 step 58). Per state, the ceiling of the first
     WINDOW readings is the reference; when the ceiling of the latest WINDOW
     falls more than BUDGET below it, that is a leak, reported once and then
-    measured from the new level."""
+    measured from the new level. EPOCH counts what moves the level for good
+    without leaking (health's skins: a theme's skins, or a screen's loaded at
+    its first use); the readings start over when it changes (TS28 torture
+    long1 step 86: the recording screen's skin, ~212 KB at its first use)."""
 
     def __init__(self, budget: int = FREE_DRIFT, window: int = FREE_WINDOW) -> None:
         self.budget, self.window = budget, window
         self.readings: dict[bool, list[int]] = {}
         self.reference: dict[bool, int] = {}
+        self.epoch = 0
 
     def reset(self) -> None:
         self.readings, self.reference = {}, {}
 
-    def add(self, free: int, abuf: int = 0) -> str | None:
+    def add(self, free: int, abuf: int = 0, epoch: int = 0) -> str | None:
+        if epoch != self.epoch:
+            self.reset()
+            self.epoch = epoch
         held = abuf > 0
         readings = self.readings.setdefault(held, [])
         readings.append(free + abuf)
@@ -547,7 +554,8 @@ class TortureSuite(Suite):
                 return [f"{what} still running after {BUSY_WAIT_S} s"]
             time.sleep(5)
             h = self.health()
-        leak = self.drift.add(h.num(self.free_key), h.num("abuf")) if self.settled(h) else None
+        leak = (self.drift.add(h.num(self.free_key), h.num("abuf"), h.num("skins"))
+                if self.settled(h) else None)
         return [leak] if leak else []
 
     # ---- boots and crashes

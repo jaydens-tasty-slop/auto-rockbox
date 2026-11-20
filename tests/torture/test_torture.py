@@ -295,6 +295,10 @@ def test_free_drift() -> None:
                                     "since the boot")
     d.reset()
     assert not d.reference and not d.readings
+    # a skin loaded (health's skins): its heap is a new level, not a leak
+    assert [d.add(100000, 0, 2) for _ in range(8)] == [None] * 8
+    assert [d.add(40000, 0, 3) for _ in range(16)] == [None] * 16
+    assert d.reference == {False: 40000}
 
 
 def test_ledger() -> None:
