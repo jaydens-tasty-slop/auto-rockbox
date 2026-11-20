@@ -103,6 +103,14 @@ instead, or it waits for someone to reset it.
   hours is not guarded.
 - Build variants into a new directory. A long run reflashes its image on
   every recovery, so rebuilding over it changes what the run tests.
+- Don't edit a tree while a build of it runs: the image mixes both. After
+  changing a feature define, build into a fresh directory too. genlang
+  renumbers the language IDs by feature, and an incremental parallel
+  build keeps the objects it compiled before the renumbering. Those pass
+  stale IDs: a simulator crashed in `talk_idarray()` reading past an
+  array whose end marker was the old ID. To reuse a simulator's
+  directory, delete its `apps/` objects older than `lang_enum.h` and make
+  again.
 - Every crash or open experiment goes into the player's backlog
   (`docs/PLAYER/TODO.md`) at once.
 - A check worth running twice is a test: a scenario in `suites/` (or the
