@@ -182,6 +182,7 @@ SHELL_LINE = 127                # apps/dev_shell.c sh_rx[128]: longer lines are 
 SEL_TRIES = 4                   # corrections a menu walk makes at one level
 SEL_SETTLE_S = 0.4              # `sel` unchanged this long: the UI took its keys
 SEL_READS = 10                  # and how many reads wait for that
+PLUGIN_OPEN_S = 8               # a plugin opened by a key loads from the card within this
 SEL_ITEM_MAX = 47               # `sel` item text kept (dev_shell.c drawn_list.item)
 DB_COMMIT_DELAYED = "Please reboot to enable"   # LANG_PLEASE_REBOOT, root_menu.c
 DB_NOCOMMIT = "database_commit.ignore"  # in /.rockbox: tagcache cancels every commit
@@ -1261,6 +1262,15 @@ class RockboxTorture(TortureSuite):
         h = self.health()
         return h.text("plugin") != "-" or h.num("act") == ACT_PLUGIN
 
+    def wait_in_plugin(self, seconds: float = PLUGIN_OPEN_S) -> bool:
+        """A plugin opened by keys runs within SECONDS"""
+        end = time.monotonic() + seconds
+        while not self.in_plugin():
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.5)
+        return True
+
     def plugin_keys(self, tokens: list[str]) -> bool:
         """Keys for a plugin, one at a time while it runs: once it quits (a
         Back, an exit chord, a dismissed "Unsupported format" screen) the
@@ -2301,9 +2311,10 @@ def volume(t: RockboxTorture) -> str | None:
 
 @rockbox_scenario("video", area="playback", weight=4)
 def video(t: RockboxTorture) -> str | None:
-    """Video Player on a random /video file, random keys, then out (its
-    stats are judged with the messages); none where the build has no Video
-    Player"""
+    """Video Player on a random /video file, opened as a user does (the
+    browser on it, Select: viewers.config must give its type to the Video
+    Player, or the browser hides it), random keys, then out (its stats are
+    judged with the messages); none where the build has no Video Player"""
     vids = [v for v in ls_entries(t.sh(f"ls {VIDEO_DIR}")) if v.lower().endswith(VIDEO_EXT)]
     if not vids:
         return t.skip(f"no videos in {VIDEO_DIR}")
@@ -2318,7 +2329,18 @@ def video(t: RockboxTorture) -> str | None:
     # where Left is Up, and Right picked an option that kept the menu)
     t.sh(f"rm {VIDEO_CFG}")
     h = t.health()
-    t.sh(f"run {VIDEO_PLAYER} {VIDEO_DIR}/{v}")
+    t.sh(f"browse {VIDEO_DIR}/{v}")
+    sel = t.selection()
+    if sel is not None and not (sel.item and v.startswith(sel.item)):
+        # the TS28's browser hid every video: the type was the YP3's and
+        # TS17's only (rockbox 3a9c91b0)
+        t.fail(f"the browser doesn't list {v} (on {sel.item!r}): its type isn't "
+               "the Video Player's in viewers.config")
+        return v
+    t.keys("S")
+    if not t.wait_in_plugin():
+        t.fail(f"Select on {v} in the browser opened no plugin")
+        return v
     time.sleep(t.rng.uniform(4, 20))
     t.plugin_keys(t.rng.choices(["U", "D", "L", "R", "S", "200", "1000"], k=10))
     time.sleep(2)

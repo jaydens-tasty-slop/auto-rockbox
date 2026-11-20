@@ -271,6 +271,43 @@ def test_skips_what_the_player_lacks() -> None:
         assert not any(c.startswith(("run ", "play ")) for c in p.dev.sent[sent:])
 
 
+def test_video_opens_from_the_browser() -> None:
+    """the clip opened as a user does: a browser that doesn't list it (its
+    type not the Video Player's) fails the step and opens nothing; listed,
+    Select opens it, and the menu's Quit leaves it"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        answer = p.dev.answer
+        shown = {"item": "other clip"}
+
+        def reply(line: str) -> list[str]:
+            if line == f"ls {rt.VIDEO_DIR}":
+                return [f"ls {rt.VIDEO_DIR}:", "  clip.avi 1000"]
+            if line == f"ls {rt.ROCKS}/viewers":
+                return [f"ls {rt.ROCKS}/viewers:", "  videoplayer.rock 1000"]
+            if line == "sel":
+                return [f"sel 0/2 draw 7 | video | {shown['item']}"]
+            if line == "keys S" and shown["item"] == "clip":
+                p.dev.act = rt.ACT_PLUGIN
+                return []
+            if line.startswith("keys S+"):
+                p.dev.act = rt.ACT_MAINMENU     # the menu's Quit
+                return []
+            return answer(line)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply):
+            out = step_outcome(s, "video")
+            assert out.problems == ["the browser doesn't list clip.avi (on 'other clip'): its "
+                                    "type isn't the Video Player's in viewers.config"]
+            assert "keys S" not in p.dev.sent[sent:]
+            shown["item"] = "clip"
+            sent = len(p.dev.sent)
+            out = step_outcome(s, "video")
+        assert out.problems == [], out.problems
+        cmds = p.dev.sent[sent:]
+        assert f"browse {rt.VIDEO_DIR}/clip.avi" in cmds and "keys S" in cmds
+        assert not any(c.startswith("run ") for c in cmds)
+
+
 def test_coverage_file_per_player() -> None:
     ws = Workspace(Path("/w"), {"paths": {"build": "out"}})
     assert rt.coverage_file(FakePlayer(ws)) == Path("/w/out/menu-coverage-rbfake.json")
