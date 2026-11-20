@@ -44,19 +44,51 @@ class Ts17Error(ArbError):
     """A failure of the TS17 tools: transport, protocol or a refused request"""
 
 
+# Every Actions player's boot ROM enumerates as 10d6:10d6, so with two on the
+# bus the first found may be the wrong one (2026-11-19: a crash record read
+# from another player). A target pins its own by USB port (use_port); without
+# a pin, two at once are refused.
+class _Pin:
+    port: str | None = None     # use_port's
+
+
+SYSFS = Path("/sys/bus/usb/devices")
+
+
+def use_port(port: str | None) -> None:
+    """Only the device on USB PORT (sysfs name, e.g. "1-8") counts as this
+    player's; None: whichever is there, refusing two"""
+    _Pin.port = port
+
+
+def _devices(vid: int, pid: int) -> list[tuple[str, str]]:
+    """(sysfs name, devnum) of each VID:PID the PC sees, on the pinned port only"""
+    want = (f"{vid:04x}", f"{pid:04x}")
+    out = []
+    for d in SYSFS.iterdir():
+        try:
+            ids = ((d / "idVendor").read_text().strip(), (d / "idProduct").read_text().strip())
+            if ids == want and (_Pin.port is None or d.name == _Pin.port):
+                out.append((d.name, (d / "devnum").read_text().strip()))
+        except OSError:
+            continue
+    return sorted(out)
+
+
 def present(vid: int = VID, pid: int = PID_ADFU) -> tuple[str, str] | None:
     """The USB device VID:PID as (sysfs name, devnum) if the PC sees it now.
     Read from sysfs only, so it never disturbs the device: a new devnum is how
-    a re-enumeration shows."""
-    want = (f"{vid:04x}", f"{pid:04x}")
-    for d in Path("/sys/bus/usb/devices").iterdir():
-        try:
-            ids = ((d / "idVendor").read_text().strip(), (d / "idProduct").read_text().strip())
-            if ids == want:
-                return d.name, (d / "devnum").read_text().strip()
-        except OSError:
-            continue
-    return None
+    a re-enumeration shows. Two at once, unpinned (use_port), are refused."""
+    found = _devices(vid, pid)
+    if len(found) > 1:
+        raise Ts17Error(f"{vid:04x}:{pid:04x} on USB ports {', '.join(n for n, _ in found)}: "
+                        "two players in that mode; set [targets.NAME] usb_port to this one's")
+    return found[0] if found else None
+
+
+def _port_of(dev: Any) -> str:
+    """A pyusb device's sysfs name ("1-8", "1-2.3")"""
+    return f"{dev.bus}-{'.'.join(map(str, dev.port_numbers or ()))}"
 
 
 def wait_present(pid: int, timeout: float) -> float | None:
@@ -75,12 +107,15 @@ class BulkLink:
 
     def __init__(self, pid: int, wait_s: float) -> None:
         deadline = time.monotonic() + wait_s
-        dev: Any = usb.core.find(idVendor=VID, idProduct=pid)
-        while dev is None and time.monotonic() < deadline:
+        while (sysfs := present(VID, pid)) is None and time.monotonic() < deadline:
             time.sleep(0.2)
-            dev = usb.core.find(idVendor=VID, idProduct=pid)
+        if sysfs is None:
+            raise Ts17Error(f"10d6:{pid:04x} is not connected"
+                            + (f" on USB port {_Pin.port}" if _Pin.port else ""))
+        dev: Any = usb.core.find(idVendor=VID, idProduct=pid,
+                                 custom_match=lambda d: _port_of(d) == sysfs[0])
         if dev is None:
-            raise Ts17Error(f"10d6:{pid:04x} is not connected")
+            raise Ts17Error(f"10d6:{pid:04x} left USB port {sysfs[0]}")
         self.dev = dev
         try:
             if dev.is_kernel_driver_active(INTERFACE):

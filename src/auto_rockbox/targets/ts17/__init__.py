@@ -66,6 +66,10 @@ class Ts17(Target):
                      the device and dev-shell lock files in the temp dir
                      (default: auto-rockbox-ts17[-shell].lock); "ts17dev.lock"
                      makes arb and ts17dev exclude each other
+        usb_port     the USB port (sysfs name, e.g. "1-8") of this player in
+                     download mode: every Actions player's boot ROM is
+                     10d6:10d6, and with two on the bus an unpinned target
+                     refuses to pick one (default: none)
         model_tag    the model text at NOR 0x1338 that every write checks first,
                      so the tools never write one Lark player's image into
                      another (default: the class's, from the player's backup)
@@ -97,6 +101,7 @@ class Ts17(Target):
     def __init__(self, ws: Workspace) -> None:
         super().__init__(ws)
         self._before: tuple[str, str] | None = None   # adfu.present() at the launch
+        adfu.use_port(self.conf.get("usb_port") and self.conf.string("usb_port"))
         self._launched = 0.0
         self._cold = False
 
