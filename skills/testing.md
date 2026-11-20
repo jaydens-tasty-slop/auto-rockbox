@@ -195,7 +195,14 @@ the top drawn past it and sprung back within 1.5 s, coasts and springs at
 out a list's motion in the simulator first: an LD_PRELOAD that wraps
 SDL_WaitEvent can feed it timed drags and save every presented frame, and
 the rows' positions measured off those frames show the curve (don't
-eyeball it). Then on the player. Keep a touch test's points off the list's edges and off a mini player
+eyeball it). Then on the player. Two simulator traps: its settings save
+through a `.new` file that the next boot renames into place, so a run
+that quits right after a change hands it to the next (a theme, a start
+screen that resumes playback): reset `.rockbox/config.cfg` and remove the
+`.new`, `.old` and `.resume.cfg*` files before each scripted run. And
+with touch on it reads the arrow keys as the 3x3 grid's (key_to_touch),
+so feed a player's own keys by the others its button map gives them.
+Keep a touch test's points off the list's edges and off a mini player
 (the bottom fifth while music plays): a drag that starts there isn't the
 list's, and a tap there is the theme's.
 
