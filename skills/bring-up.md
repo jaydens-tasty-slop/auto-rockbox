@@ -428,6 +428,11 @@ Then the torture suite until it runs clean for days, the battery runs
   code goes behind the target's own define, so no other target changes.
   Simulator builds undefine `CONFIG_CPU`, so gate UI and policy code on the
   target define instead.
+- **A build directory's `make.dep` is written once.** After a SUBDIRS or
+  SOURCES change takes in new files for the target (plugins, a library),
+  run `make dep` in each older build directory. Otherwise the new objects
+  are no targets, and make links a plugin by the generic rule with no
+  objects ("undefined reference to plugin_start").
 - **Rockbox threads are not preempted.** Anything that holds the CPU longer
   than the PCM buffer (around 185 ms on the YP3) causes an underrun. Yield by
   elapsed time, not by work count.
