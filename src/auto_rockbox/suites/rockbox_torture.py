@@ -2214,6 +2214,7 @@ def fm_hour(t: RockboxTorture) -> str | None:
     heard = linein.running(directory)
     bad: list[str] = []
     windows = dry = 0
+    heard_s = 0.0
     with t.wired():
         t.sh("vol 0")
         h = t.health()
@@ -2244,6 +2245,7 @@ def fm_hour(t: RockboxTorture) -> str | None:
                     x, rate = linein.recording(directory, since, until,
                                                floor_dbfs=fmcheck.FM_FLOOR_DBFS)
                     secs = len(x) / rate if rate else 0.0
+                    heard_s += secs
                     if secs < HOUR_WINDOW_S / 2:
                         bad.append(f"window {windows}: the radio on Line In {secs:.0f} s")
                 p, since = q, until
@@ -2254,6 +2256,8 @@ def fm_hour(t: RockboxTorture) -> str | None:
                 t.home()
             t.sh(f"vol {VOLUME_DB}")
     note = f"{khz} kHz, {windows} windows of {HOUR_WINDOW_S} s, ran dry {dry} times"
+    if heard:
+        note += f", the radio {heard_s:.0f} s on Line In"
     if bad:
         t.fail(f"{note}; " + "; ".join(bad[:4]))
     return note
