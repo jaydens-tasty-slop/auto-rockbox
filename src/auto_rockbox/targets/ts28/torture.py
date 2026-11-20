@@ -7,8 +7,8 @@ context menu; on Now Playing and the radio a volume press skips or tunes.
     arb ts28 torture build/torture-ts28/rockbox.elf build/torture/RUN --hours 6
 
 The dev shell needs the port's udev rule for its tty (tools/udev/70-ts28.rules
-in the port). No Bluetooth build: the bt-* scenarios stay out unless the
-config gives the player an address.
+in the port). The bt-* scenarios run when the config gives the player its
+Bluetooth address (bt_address).
 """
 
 from __future__ import annotations
