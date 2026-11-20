@@ -874,10 +874,10 @@ def test_linein_waits_out_the_auto_connect() -> None:
 
 def test_amp() -> None:
     """The speaker's amplifier, with the setting on and the volume at its
-    floor: on while playing and just after the stop, off 2.5 s later passes;
+    floor: on while playing and just after the stop, off 5.5 s later passes;
     off at once, or on while idle, fails. The setting and the volume are
     put back either way."""
-    said = "amplifier: playing True, just stopped {}, 2.5 s later {}"
+    said = "amplifier: playing True, just stopped {}, 5.5 s later {}"
     for reads, problems in (([True, True, False], []),
                             ([True, False, False], [said.format(False, False)]),
                             ([True, True, True], [said.format(True, True)])):

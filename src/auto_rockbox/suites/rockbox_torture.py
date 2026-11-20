@@ -170,6 +170,8 @@ AUDIO_PLAYING, AUDIO_PAUSED = 1, 3          # audio_status()
 FM_KHZ = (98100, 101500, 104300, 92500, 88700)
 VOLUME_DB = -20
 VOLUME_FLOOR_DB = -200          # below every player's floor: the shell clamps it
+AMP_OFF_S = 5.5                 # amp: off by then after a stop: the mixer's 3 s of silence
+                                # (pcm_mixer.c, max_idle_frames), then a second's grace
 SHELL_LINE = 127                # apps/dev_shell.c sh_rx[128]: longer lines are cut
 SEL_TRIES = 4                   # corrections a menu walk makes at one level
 SEL_SETTLE_S = 0.4              # `sel` unchanged this long: the UI took its keys
@@ -2685,8 +2687,8 @@ def sleep(t: RockboxTorture) -> str:
 def amp(t: RockboxTorture) -> str:
     """The speaker's amplifier with the speaker setting on and the volume at
     its floor (nothing heard): on while the tone plays, still on just after
-    the stop (a second's grace for skips and beeps), off 2.5 s later: idle it
-    hisses and draws power"""
+    the stop (the mixer's silence, then a second's grace for skips and
+    beeps), off AMP_OFF_S later: idle it hisses and draws power"""
     with t.wired():
         h = t.health()
         t.sh(f"vol {VOLUME_FLOOR_DB}")
@@ -2697,11 +2699,11 @@ def amp(t: RockboxTorture) -> str:
         playing = t.amp_on()
         t.sh("stop")
         grace = t.amp_on()
-        time.sleep(2.5)
+        time.sleep(AMP_OFF_S)
         idle = t.amp_on()
         t.sh(f"cfg {t.card_path('t_spkauto.cfg')}")
         t.sh(f"vol {VOLUME_DB}")
-    what = f"amplifier: playing {playing}, just stopped {grace}, 2.5 s later {idle}"
+    what = f"amplifier: playing {playing}, just stopped {grace}, {AMP_OFF_S:g} s later {idle}"
     if not started:
         t.fail("the tone did not start")
     elif not playing or not grace or idle:

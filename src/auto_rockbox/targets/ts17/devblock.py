@@ -45,7 +45,8 @@ SETTINGS: Mapping[str, tuple[str, ...] | None] = {
     "bluetooth": ("off", "card"),   # off for this boot, or as the card's settings say
     "usb": ("0", "1", "storage"),   # USB with the dev shell (charge only), or mass storage
     "play": None, "ls": None, "monitor": None, "sdlog": ("0", "1"),
-    "poweroff": ("real",), "crash": ("udf", "panic"),
+    "poweroff": ("1", "real"),     # dev_boot: 1 a dry run (power_off() returns), real off
+    "crash": ("udf", "panic"),
     "sdtest": None, "sh": None,     # dev_boot: an SD write/read check, shell commands
     "then": None,                   # shell commands once the key script is done
     "memtest": None,                # dev_boot: KiB of the buffer heap written and read back
