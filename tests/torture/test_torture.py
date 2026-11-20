@@ -308,6 +308,14 @@ def test_video_opens_from_the_browser() -> None:
         assert not any(c.startswith("run ") for c in cmds)
 
 
+def test_same_item() -> None:
+    """a setting's tree name carries its config name; a shown value matches"""
+    assert rt.same_item("Precut", "Precut eq precut", "S")
+    assert not rt.same_item("Precut", "Precut eq precut", "F")
+    assert not rt.same_item("Pre", "Precut eq precut", "S")
+    assert rt.same_item("Bluetooth: Off", "Bluetooth: On")
+
+
 def homeonce_case(opened: int, home_works: bool) -> tuple[list[str], list[str]]:
     """homeonce's problems and commands: the walk opens activity OPENED,
     where one Home works or is ignored"""

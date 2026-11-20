@@ -355,11 +355,13 @@ def parse_status(lines: Iterable[str]) -> Status:
     return Status(-1, 0, 0, 0, "-")
 
 
-def same_item(shown: str, name: str) -> bool:
+def same_item(shown: str, name: str, kind: str = "") -> bool:
     """A menu item as the tree names it: a setting that shows its value
     ("Bluetooth: On") matches with any value (YP3 gate torture bt-onoff
-    727: the walk sought "Bluetooth: On" with Bluetooth off)"""
-    if shown == name:
+    727: the walk sought "Bluetooth: On" with Bluetooth off). A setting's
+    (KIND S) name runs on into its config name after a space ("Precut eq
+    precut"): the shown text then a space starts it."""
+    if shown == name or (kind == "S" and shown and name.startswith(shown + " ")):
         return True
     label, sep, _ = name.partition(": ")
     return bool(sep) and shown.startswith(label + sep)
@@ -1411,13 +1413,14 @@ class RockboxTorture(TortureSuite):
         not in the list (a stale tree: an item whose text changed) gets a
         note and the index."""
         index = int(path.rpartition(".")[2])
-        name = next((n.name for n in self.menu_tree() if n.path == path), "")[:SEL_ITEM_MAX]
+        node = next((n for n in self.menu_tree() if n.path == path), None)
+        name, kind = (node.name[:SEL_ITEM_MAX], node.kind) if node else ("", "")
         s = self.select_at(index)
-        if s is None or not name or same_item(s.item, name):
+        if s is None or not name or same_item(s.item, name, kind):
             return
         for _ in range(s.count + SEL_TRIES):     # a dropped press: another lap
             self.keys("D 150")
-            if (at := self.selection()) is None or same_item(at.item, name):
+            if (at := self.selection()) is None or same_item(at.item, name, kind):
                 return
         self.note(f"menu walk: {name!r} (menu tree {path}) is not in the list: by index")
         self.select_at(index)
