@@ -245,6 +245,29 @@ def test_no_folder_skip() -> None:
         ["R", "1500", "R+", "L", "300", "1500", "L+", "S", "R+"]
 
 
+
+def test_skips_what_the_player_lacks() -> None:
+    """video without the Video Player on the card, folders without a seek
+    hold on Now Playing (the TS28's volume keys): skipped, nothing played"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        answer = p.dev.answer
+
+        def ls(line: str) -> list[str]:
+            if line == f"ls {rt.VIDEO_DIR}":
+                return [f"ls {rt.VIDEO_DIR}:", "  clip.avi 1000"]
+            if line == f"ls {rt.ROCKS}/viewers":
+                return [f"ls {rt.ROCKS}/viewers:", "  mpegplayer.rock 1000"]
+            return answer(line)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", ls):
+            out = step_outcome(s, "video")
+        assert out.note == f"skipped: no {rt.VIDEO_PLAYER}: not built for this player"
+        with mock.patch.object(FakeTorture, "playing_key_map", {"R": "V", "R+": "V"}):
+            out = step_outcome(s, "folders")
+        assert out.note == "skipped: Now Playing has no seek hold: no folder skip by keys"
+        assert not any(c.startswith(("run ", "play ")) for c in p.dev.sent[sent:])
+
+
 def test_coverage_file_per_player() -> None:
     ws = Workspace(Path("/w"), {"paths": {"build": "out"}})
     assert rt.coverage_file(FakePlayer(ws)) == Path("/w/out/menu-coverage-rbfake.json")

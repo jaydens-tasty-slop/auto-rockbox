@@ -2216,10 +2216,14 @@ def volume(t: RockboxTorture) -> str | None:
 @rockbox_scenario("video", area="playback", weight=4)
 def video(t: RockboxTorture) -> str | None:
     """Video Player on a random /video file, random keys, then out (its
-    stats are judged with the messages)"""
+    stats are judged with the messages); none where the build has no Video
+    Player"""
     vids = [v for v in ls_entries(t.sh(f"ls {VIDEO_DIR}")) if v.lower().endswith(VIDEO_EXT)]
     if not vids:
         return t.skip(f"no videos in {VIDEO_DIR}")
+    viewers = PurePosixPath(VIDEO_PLAYER).parent
+    if PurePosixPath(VIDEO_PLAYER).name not in ls_entries(t.sh(f"ls {viewers}")):
+        return t.skip(f"no {VIDEO_PLAYER}: not built for this player")
     v = t.rng.choice(vids)
     t.ready_to_play()
     # Its settings at their defaults: the keys follow the picture as "Turn
@@ -2356,7 +2360,10 @@ def skips(t: RockboxTorture) -> str | None:
 def folders(t: RockboxTorture) -> str | None:
     """Next/previous folder on Now Playing (a skip tap, then a seek hold):
     another folder's track plays within FOLDER_BUDGET_S of the hold's release.
-    Playback stands still meanwhile: stalls are expected."""
+    Playback stands still meanwhile: stalls are expected. None where Now
+    Playing has no seek hold apart from the skip tap (the player's keys)."""
+    if t.player_keys("R+", playing=True) == t.player_keys("R", playing=True):
+        return t.skip("Now Playing has no seek hold: no folder skip by keys")
     track = next(filter(None, (t.library_track(album=True) for _ in range(6))), None)
     if not track:
         return t.skip("no album track found")
