@@ -192,9 +192,10 @@ drags and judges the build's `fling`, `coast` and `spring` log lines: every
 drag a fling, taps on a moving list caught, nothing opened, a slow pull at
 the top drawn past it and sprung back within 1.5 s, coasts and springs at
 30 fps or more. Its note gives the farthest any end was drawn past. Work
-out a list's motion in the simulator first (tools/touchthemes/simtouch.c
-`rec` saves every frame; measure the rows' positions, don't eyeball them),
-then on the player. Keep a touch test's points off the list's edges and off a mini player
+out a list's motion in the simulator first: an LD_PRELOAD that wraps
+SDL_WaitEvent can feed it timed drags and save every presented frame, and
+the rows' positions measured off those frames show the curve (don't
+eyeball it). Then on the player. Keep a touch test's points off the list's edges and off a mini player
 (the bottom fifth while music plays): a drag that starts there isn't the
 list's, and a tap there is the theme's.
 
