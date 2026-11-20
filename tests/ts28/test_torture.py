@@ -1,11 +1,12 @@
-"""The TS28's torture suite offline: the TS17's scenarios, in its own dev
-folder, Bluetooth off at boot. No device is touched."""
+"""The TS28's torture suite offline: the TS17's scenarios and its speaker's,
+in its own dev folder, Bluetooth off at boot. No device is touched."""
 
 from __future__ import annotations
 
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 from auto_rockbox import engine
 from auto_rockbox.suites import rockbox_torture as rt
@@ -30,7 +31,7 @@ def test_registered_from_the_package() -> None:
 def test_suite_for_ts28() -> None:
     assert gen.suite_class("ts28") is Ts28Torture
     s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))
-    assert set(engine.scenarios_for(s)) == SHARED
+    assert set(engine.scenarios_for(s)) == SHARED | {"amp"}       # its speaker (AMP)
     assert s.boot_request().settings == {"bluetooth": "off"}
 
 
@@ -49,3 +50,12 @@ def test_ts28_keys() -> None:
     assert set(s.player_keys(" ".join(rt.MONKEY_KEYS + rt.CRAWL_KEYS)).replace(" ", "")) \
         <= set("BSMVvP0123456789+*~")
     assert s.player_keys("R L R+ U S UL 300", playing=True) == "V v V V+ S B+ 300"
+
+
+def test_ts28_amp_read() -> None:
+    """amp_on: GPIO54's output level, bit 22 of the second bank's"""
+    s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))
+    for word, on in ((0x00400000, True), (0xffbfffff, False)):
+        with mock.patch.object(Ts28Torture, "sh", return_value=[f"40068204: {word:08x}"]) as sh:
+            assert s.amp_on() is on
+        sh.assert_called_once_with("r32 0x40068204")

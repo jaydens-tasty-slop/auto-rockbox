@@ -849,6 +849,28 @@ def test_linein_waits_out_the_auto_connect() -> None:
         assert "bt stack sink builtin" in cmds[:play] and "bt stack sink bt" in cmds[play:]
 
 
+def test_amp() -> None:
+    """The speaker's amplifier, with the setting on and the volume at its
+    floor: on while playing and just after the stop, off 2.5 s later passes;
+    off at once, or on while idle, fails. The setting and the volume are
+    put back either way."""
+    said = "amplifier: playing True, just stopped {}, 2.5 s later {}"
+    for reads, problems in (([True, True, False], []),
+                            ([True, False, False], [said.format(False, False)]),
+                            ([True, True, True], [said.format(True, True)])):
+        with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+            assert "amp" not in engine.scenarios_for(s)         # only with AMP
+            s.features |= {rt.AMP}
+            sent = len(p.dev.sent)
+            with mock.patch.object(FakeTorture, "amp_on", side_effect=reads, autospec=True):
+                assert step(s, "amp") == problems
+            cmds = p.dev.sent[sent:]
+            on, play = cmds.index(f"cfg {s.card_path('t_spkon.cfg')}"), cmds.index(f"play {s.tone}")
+            assert cmds.index(f"vol {rt.VOLUME_FLOOR_DB}") < on < play
+            assert cmds.index(f"cfg {s.card_path('t_spkauto.cfg')}") > play
+            assert cmds.index(f"vol {rt.VOLUME_DB}", play) > play
+
+
 def test_rgb565() -> None:
     assert rt.rgb565(255, 255, 255) == (255, 255, 255)
     assert rt.rgb565(0, 0, 0) == (0, 0, 0)

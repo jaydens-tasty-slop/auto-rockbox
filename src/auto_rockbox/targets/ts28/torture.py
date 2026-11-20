@@ -16,8 +16,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import ClassVar
 
+from ...suites.rockbox_torture import AMP, r32_words
 from ...suites.torture import player_suite
 from ..ts17.torture import Ts17Torture
+
+GPIO_OUT1 = 0x40068204          # LARK_GPIO_OUT(1): pins 32-63's output levels
+AMP_BIT = 1 << (54 - 32)        # GPIO54 high: the speaker's amplifier on (config/ts28.h)
 
 
 @player_suite("ts28")
@@ -25,6 +29,7 @@ class Ts28Torture(Ts17Torture):
     """The torture run on the TS28. Config: as RockboxTorture's ([targets.ts28]
     menu_coverage)."""
 
+    features = Ts17Torture.features | {AMP}
     key_map: ClassVar[Mapping[str, str]] = {
         "UL": "B+",                     # Home: Back held, the main menu
         "S+": "M", "S*": "M",           # the context menu
@@ -38,3 +43,7 @@ class Ts28Torture(Ts17Torture):
         "R+": "V", "R*": "V", "L+": "v", "L*": "v", "U+": "V+", "D+": "v+",
         "R": "V", "L": "v", "U": "V+", "D": "v+",
     }
+
+    def amp_on(self) -> bool:
+        words = r32_words(self.sh(f"r32 {GPIO_OUT1:#x}"))
+        return bool(words and words[0] & AMP_BIT)

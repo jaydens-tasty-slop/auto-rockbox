@@ -224,14 +224,16 @@ declares what differs:
   `boot_settings()` (the TS17 boots with `bluetooth=off` unless its
   `bt_address` is configured).
 - `features`, what the build has that some scenarios need (`needs=`):
-  `lcd-gate`, `fm-tune`, `bt-hid` (a build with Bluetooth game controllers
-  and keyboards). A player without one simply does not run those
+  `lcd-gate`, `fm-tune`, `amp` (the speaker's amplifier enable reads
+  back: the amp scenario, the speaker on at a muted volume, wants it on
+  only while something plays), `bt-hid` (a build with Bluetooth game
+  controllers and keyboards). A player without one simply does not run those
   scenarios. What every scenario relies on comes with the shared dev layer:
   Home selects the main menu's first item, and `dryoff` turns a menu
   power-off into a return to the host. The bt-*
   scenarios need `[targets.NAME] bt_address`.
 - Hooks for the player's own shell commands and records: `prepare()`,
-  `gate_on()`, `fm_tune()`, `bt_fail_details()`, and the crash records
+  `gate_on()`, `fm_tune()`, `amp_on()`, `bt_fail_details()`, and the crash records
   (`records()`, `wait_host()`, `expected_return()`).
 
 Shared torture tests that need set-up on this PC:

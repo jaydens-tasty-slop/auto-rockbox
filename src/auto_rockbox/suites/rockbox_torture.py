@@ -104,6 +104,7 @@ from .torture import Health, Lost, Records, Register, TortureError, TortureSuite
 ROCKBOX = engine.suite_kind("rockbox")  # the suite is a RockboxTorture: every scenario needs it
 LCD_GATE = "lcd-gate"           # gate_on() reads the LCD controller's clock gate
 FM_TUNE = "fm-tune"             # fm_tune() tunes without the radio screen
+AMP = "amp"                     # amp_on() reads the speaker amplifier's enable
 BT_PC = "bt-pc"                 # this PC can be the player's headset
 BT_BUMBLE = "bt-bumble"         # and its adapter can be lent to a Bumble peer
 BT_HID = "bt-hid"               # the build takes Bluetooth input devices
@@ -116,6 +117,10 @@ CFGS = {
                   "lcd sleep after backlight off: 5\n",
     # lcdfill: the status bar's icons redraw over a fill within a second
     "t_nobar.cfg": "statusbar: off\n",
+    # amp: the speaker on whatever the jack says, then back to the default
+    # of a player with a speaker and headphone detection (AMP players)
+    "t_spkon.cfg": "speaker mode: on\n",
+    "t_spkauto.cfg": "speaker mode: auto\n",
     # English by name: the built-in one is "lang: " (no file), and a .cfg
     # with that keeps whatever language a crawl selected, so t_base.cfg's
     # restore left the menus in Chinese (TS17 torture 10). The main menu in
@@ -163,6 +168,7 @@ ACT_NAMES = ["?", "main menu", "WPS", "recording", "FM", "playlist viewer",
 AUDIO_PLAYING, AUDIO_PAUSED = 1, 3          # audio_status()
 FM_KHZ = (98100, 101500, 104300, 92500, 88700)
 VOLUME_DB = -20
+VOLUME_FLOOR_DB = -200          # below every player's floor: the shell clamps it
 SHELL_LINE = 127                # apps/dev_shell.c sh_rx[128]: longer lines are cut
 SEL_TRIES = 4                   # corrections a menu walk makes at one level
 SEL_SETTLE_S = 0.4              # `sel` unchanged this long: the UI took its keys
@@ -1044,6 +1050,11 @@ class RockboxTorture(TortureSuite):
         """Whether the LCD controller's clock runs (off while the panel
         sleeps): players that declare LCD_GATE read it"""
         raise TortureError(f"{self.target.name}: no LCD clock gate read")
+
+    def amp_on(self) -> bool:
+        """Whether the speaker's amplifier is enabled: players that declare
+        AMP read its enable"""
+        raise TortureError(f"{self.target.name}: no speaker amplifier read")
 
     def fm_tune(self, khz: int | None) -> None:
         """The tuner on at KHZ (None: off) without the radio screen, for a
@@ -2620,6 +2631,35 @@ def sleep(t: RockboxTorture) -> str:
         t.fail(f"clock gate: asleep {asleep}, awake {awake}")
     t.check_health(h)
     return "sleep/wake" + (", settings loaded asleep" if again else "")
+
+
+@rockbox_scenario("amp", area="audio", weight=1, needs={AMP})
+def amp(t: RockboxTorture) -> str:
+    """The speaker's amplifier with the speaker setting on and the volume at
+    its floor (nothing heard): on while the tone plays, still on just after
+    the stop (a second's grace for skips and beeps), off 2.5 s later: idle it
+    hisses and draws power"""
+    with t.wired():
+        h = t.health()
+        t.sh(f"vol {VOLUME_FLOOR_DB}")
+        t.sh(f"cfg {t.card_path('t_spkon.cfg')}")
+        t.sh(f"play {t.tone}")
+        time.sleep(1.5)
+        started = t.playing().path == t.tone
+        playing = t.amp_on()
+        t.sh("stop")
+        grace = t.amp_on()
+        time.sleep(2.5)
+        idle = t.amp_on()
+        t.sh(f"cfg {t.card_path('t_spkauto.cfg')}")
+        t.sh(f"vol {VOLUME_DB}")
+    what = f"amplifier: playing {playing}, just stopped {grace}, 2.5 s later {idle}"
+    if not started:
+        t.fail("the tone did not start")
+    elif not playing or not grace or idle:
+        t.fail(what)
+    t.check_health(h)
+    return what
 
 
 # ---------------------------------------------------------------- recording and radio
