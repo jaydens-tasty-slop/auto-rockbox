@@ -56,7 +56,8 @@ SHARED_WEIGHTS = {"codecs": 12, "skips": 6, "plugins": 6, "fs": 4, "db": 4, "usb
                   "volume": 2, "lcdfill": 2, "hang": 1, "dac": 1, "rtc": 1}
 FEATURE_WEIGHTS = {"sleep": 4}
 BT_WEIGHTS = {"bt-onoff": 3, "bt-pcdisc": 2, "bt-pcpower": 0, "bt-avrcp": 2, "bt-churn": 2,
-              "bt-rate": 2, "bt-disturb": 2, "bt-reboot": 1, "bt-forget": 1, "bt-capture": 2}
+              "bt-rate": 2, "bt-disturb": 2, "bt-reboot": 1, "bt-busy": 2, "bt-forget": 1,
+              "bt-capture": 2}
 BUMBLE_WEIGHTS = {"bt-headset": 2}
 HID_WEIGHTS = {"bt-hid": 2}             # with Bumble and a build with Bluetooth HID
 
@@ -1088,6 +1089,33 @@ def test_bt_rate() -> None:
         problems = step(s, "bt-rate")
         assert len(problems) == 1 and problems[0].endswith(
             "audio 0 after the output moved to the headset"), problems
+
+
+def test_bt_busy() -> None:
+    """bt-busy: the headset comes and goes in the recording screen, which
+    drops the stack's audio event; the output follows once it is left. A
+    stack that posts the event once leaves it behind."""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp), "") as (p, s, _):
+        def recording(_: str) -> int:
+            p.dev.act = 3
+            return 3
+
+        with mock.patch.object(s, "menu", side_effect=recording):
+            notes = []
+            for seed in range(6):
+                outcome = step_outcome(s, "bt-busy", seed)
+                assert outcome.problems == [], outcome
+                notes.append(outcome.note)
+                assert (p.dev.act, p.dev.bt_addr, p.dev.sink) == (1, PC, 1)
+            assert {n.split(":")[1] for n in notes} == {
+                " the headset comes in the recording screen",
+                " the headset goes in the recording screen"}, notes
+            assert all(": sink 0 in it, 1 0 s after" in n or ": sink 1 in it, 0 0 s after" in n
+                       for n in notes), notes
+            p.dev.bt_repeats = False
+            problems = [x for seed in range(6) for x in step(s, "bt-busy", seed)]
+            assert any(x.endswith("the output still on sink 0 4 s after the screen")
+                       for x in problems), problems
 
 
 def test_bt_resume_leaves_recording() -> None:

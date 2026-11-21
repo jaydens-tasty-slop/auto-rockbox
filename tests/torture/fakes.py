@@ -240,6 +240,8 @@ class DevShell(Shell):
         self.pc: FakePcLink | None = None   # this PC, for Bluetooth
         self.bt_addr: str | None = None     # linked to
         self.sink = 0                       # enum pcm_sink_ids
+        self.bt_repeats = True              # the stack posts its audio event till routed
+        self.bt_held: int | None = None     # a route the recording screen dropped
         self.bt_paired = True               # the player has this PC's key
         self.mirrored: list[str] = []       # log lines a hold() reads
         self.stuck_on_missing = False       # a play of a missing file sits at 0/0
@@ -345,6 +347,9 @@ class DevShell(Shell):
             return ["bluetooth: on"]
         elif cmd == "keys" and "UL" in arg.split():
             self.act = 1                    # Home
+            if self.bt_held is not None and self.bt_repeats:
+                self.route(self.bt_held)
+            self.bt_held = None
         elif cmd == "keys" and "S" in arg.split() and self.audio == 3:
             self.audio = 1                  # the WPS resumes
         return []
@@ -368,7 +373,7 @@ class DevShell(Shell):
             self.drop()
         elif cmd == "connect" and self.pc and self.pc.answers(self.bt_paired):
             self.bt_addr, self.bt_paired = arg, True
-            self.sink = 1                   # the policy routes to the headset
+            self.route(1)
             if self.stops_on_rate and "_48" in self.path:
                 self.audio = 0              # the remake closed their handles
         elif cmd == "sink":
@@ -376,8 +381,17 @@ class DevShell(Shell):
         return []
 
     def drop(self) -> None:
-        self.bt_addr, self.sink = None, 0
-        if self.audio == 1:
+        self.bt_addr = None
+        self.route(0)
+
+    def route(self, sink: int) -> None:
+        """The policy on the stack's audio event, which the recording
+        screen drops"""
+        if self.act == 3:
+            self.bt_held = sink
+            return
+        self.sink = sink
+        if sink == 0 and self.audio == 1:
             self.audio = 3                  # the policy pauses
 
 

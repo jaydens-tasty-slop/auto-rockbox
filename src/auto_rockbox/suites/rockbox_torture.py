@@ -3488,6 +3488,54 @@ def bt_reboot(t: RockboxTorture) -> str:
     return what
 
 
+@bt_scenario("busy", 2)
+def bt_busy(t: RockboxTorture) -> str:
+    """The headset comes or goes while the recording screen is open. That
+    screen drops system events, the stack's audio event among them (TS28
+    long1 456: playback stayed on the built-in output with the stream
+    ready). The stack posts it again until the routing takes it, so the
+    output follows within seconds of leaving the screen, and a headset
+    that went pauses playback."""
+    comes = t.rng.random() < 0.5
+    want = SINK_BT if comes else SINK_BUILTIN
+    what = f"busy: the headset {'comes' if comes else 'goes'} in the recording screen"
+    if comes:
+        t.sh("bt stack disconnect")
+        if not t.bt_gone(what):
+            return what
+    if (act := t.menu("recording")) != ACT_RECORDING:
+        if any("not enough memory" in text for _, text in t.msgs()):
+            return t.skip("busy: the recording screen refused: not enough memory")
+        t.menu_fail(f"main menu -> Recording gave activity {act}")
+        return what
+    if comes:
+        if t.bt_reconnect(what) is None:
+            t.home()
+            return what
+    else:
+        t.sh("bt stack disconnect")
+        s, secs = t.bt_wait(lambda st: st.status < BT_CONNECTED, 10)
+        if secs is None:
+            t.fail(f"{what}: still connected after 10 s: status {s.status}")
+    time.sleep(2 * BT_SETTLE_S)         # the stream opens or goes: its event dropped
+    held = t.bt_status().sink
+    if not t.home():
+        t.fail(f"{what}: Home did not leave the recording screen")
+        return what
+    s, secs = t.bt_wait(lambda st: st.sink == want, BT_SETTLE_S)
+    if secs is None:
+        t.fail(f"{what}: the output still on sink {s.sink} {BT_SETTLE_S} s after the screen")
+        return what
+    what += f": sink {held} in it, {want} {secs:.0f} s after"
+    if not comes:
+        if t.health().num("audio") == AUDIO_PLAYING:
+            t.fail(f"{what}: still playing after the headset went away")
+        if t.bt_reconnect(what) is None:
+            return what
+    t.bt_streaming(what)
+    return what
+
+
 @bt_scenario("forget", 1)
 def bt_forget(t: RockboxTorture) -> str:
     """The player forgets this PC mid-stream, the PC forgets the player, and
