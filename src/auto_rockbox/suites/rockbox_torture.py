@@ -882,6 +882,7 @@ class RockboxTorture(TortureSuite):
         self.bt_off = ""                # why the bt-* scenarios do nothing this run
         self.bt_recovering = False
         self.bt_lost = 0                # links a bt-* case let vanish on purpose
+        self.bt_ignore: set[str] = set()    # health counters a bt-* case raises on purpose
         self.warming = False            # prepare()'s screen visit (its Home may boot again)
 
     # ---- the card's dev folder
@@ -1855,6 +1856,7 @@ class RockboxTorture(TortureSuite):
             return self.skip(self.bt_off) if self.bt_off else "setup failed"
         self.sh("repeat 1")
         self.bt_lost = 0
+        self.bt_ignore = set()
         try:
             self.music()
             h = self.health()
@@ -1866,7 +1868,7 @@ class RockboxTorture(TortureSuite):
             if self.bt_status().status == BT_STREAMING:
                 self.bt_bitpool(what)
             # a link that vanishes stalls playback until its supervision timeout
-            self.check_health(h, allow={"stalls": self.bt_lost})
+            self.check_health(h, self.bt_ignore, allow={"stalls": self.bt_lost})
             return what
         finally:
             self.sh("repeat 0")
@@ -3488,39 +3490,51 @@ def bt_reboot(t: RockboxTorture) -> str:
     return what
 
 
+# A game that reads buttons, passes no system event on and takes no heap
+BUSY_GAME = f"{ROCKS}/games/robotfindskitten.rock"
+
+
 @bt_scenario("busy", 2)
 def bt_busy(t: RockboxTorture) -> str:
-    """The headset comes or goes while the recording screen is open. That
-    screen drops system events, the stack's audio event among them (TS28
+    """The headset comes or goes while a screen that drops system events is
+    open, the stack's audio event among them: the recording screen (TS28
     long1 456: playback stayed on the built-in output with the stream
-    ready). The stack posts it again until the routing takes it, so the
-    output follows within seconds of leaving the screen, and a headset
-    that went pauses playback."""
-    comes = t.rng.random() < 0.5
+    ready) or a game. The stack posts it again until the routing takes
+    it, so the output follows within seconds of leaving the screen, a
+    headset that went pauses playback, and it streams after."""
+    comes, game = t.rng.random() < 0.5, t.rng.random() < 0.5
+    screen = "a game" if game else "the recording screen"
     want = SINK_BT if comes else SINK_BUILTIN
-    what = f"busy: the headset {'comes' if comes else 'goes'} in the recording screen"
+    what = f"busy: the headset {'comes' if comes else 'goes'} in {screen}"
     if comes:
         t.sh("bt stack disconnect")
         if not t.bt_gone(what):
             return what
-    if (act := t.menu("recording")) != ACT_RECORDING:
+    if game:
+        t.sh(f"run {BUSY_GAME}")
+        if not t.wait_in_plugin():
+            t.fail(f"{what}: {BUSY_GAME} did not start")
+            return what
+        t.bt_ignore.add("ui_late")      # the shell's UI ping is dropped too
+    elif (act := t.menu("recording")) != ACT_RECORDING:
         if any("not enough memory" in text for _, text in t.msgs()):
             return t.skip("busy: the recording screen refused: not enough memory")
         t.menu_fail(f"main menu -> Recording gave activity {act}")
         return what
     if comes:
-        if t.bt_reconnect(what) is None:
-            t.home()
-            return what
+        connected = t.bt_reconnect(what) is not None
     else:
         t.sh("bt stack disconnect")
         s, secs = t.bt_wait(lambda st: st.status < BT_CONNECTED, 10)
-        if secs is None:
+        if connected := secs is None:
             t.fail(f"{what}: still connected after 10 s: status {s.status}")
-    time.sleep(2 * BT_SETTLE_S)         # the stream opens or goes: its event dropped
+    if connected == comes:
+        time.sleep(2 * BT_SETTLE_S)     # the stream opens or goes: its event dropped
     held = t.bt_status().sink
-    if not t.home():
-        t.fail(f"{what}: Home did not leave the recording screen")
+    if not (t.close_plugin() if game else t.home()):
+        t.fail(f"{what}: could not leave {screen}")
+        return what
+    if connected != comes:
         return what
     s, secs = t.bt_wait(lambda st: st.sink == want, BT_SETTLE_S)
     if secs is None:

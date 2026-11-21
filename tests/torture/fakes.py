@@ -254,6 +254,7 @@ class DevShell(Shell):
     def reset(self) -> None:
         self.audio, self.path, self.started = 0, "-", 0.0
         self.act = 1                        # enum current_activity: the main menu
+        self.plugin = "-"                   # the plugin `run` started
         self.underruns, self.stalls, self.log = 0, 0, [f"Rockbox on {self.name}"]
         self.msgs: list[str] = []           # "KIND TEXT", numbered from 1
         self.dry, self.alarm = False, False     # dryoff; the wake-up alarm set
@@ -292,7 +293,7 @@ class DevShell(Shell):
                 self.underruns = self.stalls = 0
             return [f"health up 30 s audio {self.audio} elapsed {self.elapsed()}/233046 "
                     f"underruns {self.underruns}/0 stalls {self.stalls} maxstall 0 ui_late 0 "
-                    f"ui_age 6 free 18912 cpu 64 act {self.act} plugin - db 0"]
+                    f"ui_age 6 free 18912 cpu 64 act {self.act} plugin {self.plugin} db 0"]
         if cmd == "play" and self.act == 3:
             pass                            # the recording screen holds the audio
         elif cmd == "play" and "/missing-" in arg and not self.stuck_on_missing:
@@ -345,11 +346,13 @@ class DevShell(Shell):
             self.log.append("power_off() (dry run): back to the host" if self.dry else woke)
         elif line == "set bluetooth":
             return ["bluetooth: on"]
+        elif cmd == "run":
+            self.plugin, self.act = arg, 14
+        elif cmd == "keys" and self.act == 14 and "SU*" in arg.split():
+            self.plugin = "-"               # the exit chord (PLUGIN_EXITS)
+            self.leave()
         elif cmd == "keys" and "UL" in arg.split():
-            self.act = 1                    # Home
-            if self.bt_held is not None and self.bt_repeats:
-                self.route(self.bt_held)
-            self.bt_held = None
+            self.leave()                    # Home
         elif cmd == "keys" and "S" in arg.split() and self.audio == 3:
             self.audio = 1                  # the WPS resumes
         return []
@@ -384,10 +387,18 @@ class DevShell(Shell):
         self.bt_addr = None
         self.route(0)
 
+    def leave(self) -> None:
+        """Out of a screen to the main menu: the stack's audio event that
+        the screen dropped comes again unless it posts only once"""
+        self.act = 1
+        if self.bt_held is not None and self.bt_repeats:
+            self.route(self.bt_held)
+        self.bt_held = None
+
     def route(self, sink: int) -> None:
         """The policy on the stack's audio event, which the recording
-        screen drops"""
-        if self.act == 3:
+        screen and a plugin drop"""
+        if self.act in (3, 14):
             self.bt_held = sink
             return
         self.sink = sink

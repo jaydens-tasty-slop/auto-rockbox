@@ -1092,9 +1092,9 @@ def test_bt_rate() -> None:
 
 
 def test_bt_busy() -> None:
-    """bt-busy: the headset comes and goes in the recording screen, which
-    drops the stack's audio event; the output follows once it is left. A
-    stack that posts the event once leaves it behind."""
+    """bt-busy: the headset comes and goes in the recording screen and in a
+    game, which drop the stack's audio event; the output follows once they
+    are left. A stack that posts the event once leaves it behind."""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp), "") as (p, s, _):
         def recording(_: str) -> int:
             p.dev.act = 3
@@ -1102,16 +1102,17 @@ def test_bt_busy() -> None:
 
         with mock.patch.object(s, "menu", side_effect=recording):
             notes = []
-            for seed in range(6):
+            for seed in range(12):
                 outcome = step_outcome(s, "bt-busy", seed)
                 assert outcome.problems == [], outcome
                 notes.append(outcome.note)
                 assert (p.dev.act, p.dev.bt_addr, p.dev.sink) == (1, PC, 1)
             assert {n.split(":")[1] for n in notes} == {
-                " the headset comes in the recording screen",
-                " the headset goes in the recording screen"}, notes
+                f" the headset {case} in {screen}" for case in ("comes", "goes")
+                for screen in ("the recording screen", "a game")}, notes
             assert all(": sink 0 in it, 1 0 s after" in n or ": sink 1 in it, 0 0 s after" in n
                        for n in notes), notes
+            assert f"run {rt.BUSY_GAME}" in p.dev.sent
             p.dev.bt_repeats = False
             problems = [x for seed in range(6) for x in step(s, "bt-busy", seed)]
             assert any(x.endswith("the output still on sink 0 4 s after the screen")
