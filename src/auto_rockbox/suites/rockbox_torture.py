@@ -3068,16 +3068,18 @@ def fmui(t: RockboxTorture) -> str | None:
     return "radio screen"
 
 
-# homedeep's System screens, by their menu tree names: two of their own
-# loop, and Credits, a plugin. Not Legal Notices: the text viewer leaves on
-# Back's press and a held Back opens the second document (Home out of a
-# plugin is a choice still open, TS28 TODO)
-HOMEDEEP_SYSTEM = {"info": "Rockbox Info", "credits": "Credits", "runtime": "Running Time"}
+# homedeep's screens by their menu tree names: System's (two with loops of
+# their own; Credits and Legal Notices, plugins) and the database's folder
+# picker, a plugin (TS28 long1 299, 371). Plugins a menu doesn't open as a
+# screen of its own (games) leave Home out: the user's choice
+HOMEDEEP_NAMED = {"info": "Rockbox Info", "credits": "Credits", "runtime": "Running Time",
+                  "legal": "Legal Notices", "dirs": "Select directories to scan"}
+HOMEDEEP_LIST_S = 60        # the folder picker reads the card's folders before its list
 # Debug's screens with key loops of their own (TS28 long1 337: View
 # battery), in Debug's own list, which the menu tree doesn't hold
 HOMEDEEP_DEBUG = {"dbgbuf": "View buffering thread", "battery": "View battery"}
 HOMEDEEP_DEBUG_MENU = "Debug"           # "Debug (Keep Out!)": the tree's name starts so
-HOMEDEEP = ("fm", "recording", "viewer", "track", *HOMEDEEP_SYSTEM, *HOMEDEEP_DEBUG)
+HOMEDEEP = ("fm", "recording", "viewer", "track", *HOMEDEEP_NAMED, *HOMEDEEP_DEBUG)
 
 
 @rockbox_scenario("homedeep", area="ui", weight=4, needs={HOME_ANYWHERE})
@@ -3085,14 +3087,15 @@ def homedeep(t: RockboxTorture) -> str | None:
     """One Home in a screen with its own loop, or in a menu it opened, must
     give the main menu: the radio's menu, the recording screen's, the
     playlist viewer opened from Now Playing's context menu (whose result
-    that menu drops), a track's menu in it, System's screens and Debug's
-    with loops of their own (Credits and View battery took no Home: TS28
-    torture long1 299, 337). These screens once dropped the menu's way
-    home, so Home closed only the menu."""
+    that menu drops), a track's menu in it, System's screens, the folder
+    picker and Debug's screens with loops of their own (Credits, View
+    battery and the picker took no Home: TS28 torture long1 299, 337,
+    371). These screens once dropped the menu's way home, so Home closed
+    only the menu."""
     where = t.rng.choice(HOMEDEEP)
     h = t.health()
-    if where in HOMEDEEP_SYSTEM or where in HOMEDEEP_DEBUG:
-        name = HOMEDEEP_SYSTEM.get(where, HOMEDEEP_DEBUG_MENU)
+    if where in HOMEDEEP_NAMED or where in HOMEDEEP_DEBUG:
+        name = HOMEDEEP_NAMED.get(where, HOMEDEEP_DEBUG_MENU)
         if not (node := next((n for n in t.menu_tree() if n.name == name or (
                 name == HOMEDEEP_DEBUG_MENU and n.name.startswith(name))), None)):
             return t.skip(f"no {name} in the menu tree")
@@ -3105,6 +3108,10 @@ def homedeep(t: RockboxTorture) -> str | None:
                 t.home()
                 return t.skip(f"no {item} in Debug's list")
             t.keys("S 3000")
+        end = time.monotonic() + HOMEDEEP_LIST_S
+        while (where == "dirs" and (s := t.selection()) and same_item(s.item, name)
+               and time.monotonic() < end):
+            time.sleep(1)                       # its list not drawn yet
     elif where in ("fm", "recording"):
         t.sh("stop")
         want = ACT_FM if where == "fm" else ACT_RECORDING
@@ -3114,6 +3121,8 @@ def homedeep(t: RockboxTorture) -> str | None:
             t.menu_fail(f"main menu -> {where} gave activity {act}")
             t.home()
             return None
+        if where == "fm" and any(kind == "yesno" for kind, _ in t.msgs()):
+            t.keys("L 800", playing=True)       # no presets: decline the first autoscan
     else:
         t.music()
         t.sh("wps")

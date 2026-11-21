@@ -378,20 +378,21 @@ def test_homeonce() -> None:
 DEBUG_LIST = ("View OS stacks", "View battery", "Screendump", "View buffering thread")
 
 
-def homedeep_case(where: str, home_works: bool, debug: tuple[str, ...] = DEBUG_LIST
-                  ) -> tuple[list[str], list[str]]:
+def homedeep_case(where: str, home_works: bool, debug: tuple[str, ...] = DEBUG_LIST,
+                  fm_prompt: bool = False) -> tuple[list[str], list[str]]:
     """homedeep's problems and commands for WHERE, where the one Home works
-    or only closes the menu; Debug's list DEBUG"""
+    or only closes the menu; Debug's list DEBUG; the radio asks to
+    autoscan first (FM_PROMPT: no presets)"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         assert "homedeep" not in engine.scenarios_for(s)        # only with HOME_ANYWHERE
         s.features |= {rt.HOME_ANYWHERE}
         s.tree = rt.parse_menutree(["mt 8 V System", "mt 8.0 F Rockbox Info", "mt 8.1 F Credits",
-                                    "mt 8.4 F Debug (Keep Out!)", *MENUTREE])
+                                    "mt 10 F Select directories to scan", *MENUTREE])
         answer = p.dev.answer
         opens = {"keys S 2500": rt.ACT_FM if where == "fm" else rt.ACT_RECORDING,
                  "keys S 1200 S 2500": rt.ACT_VIEWER,
-                 # System's screen (its activity), or Credits (a plugin)
-                 "keys S 3000": rt.ACT_PLUGIN if where == "credits" else 16}
+                 # System's screen (its activity), or a plugin
+                 "keys S 3000": rt.ACT_PLUGIN if where in ("credits", "legal", "dirs") else 16}
         at = {"debug": -1}                      # Debug's list: its selection once open
 
         def reply(line: str) -> list[str]:
@@ -404,6 +405,8 @@ def homedeep_case(where: str, home_works: bool, debug: tuple[str, ...] = DEBUG_L
                 return []
             if line in opens:
                 p.dev.act = opens[line]         # the screen opened
+                if fm_prompt and p.dev.act == rt.ACT_FM:
+                    p.dev.msgs.append("yesno No settings found. Autoscan?")
                 return []
             if line == "keys UL 1500" and not home_works:
                 return []                       # Home only closed the menu
@@ -491,7 +494,7 @@ def test_homedeep() -> None:
             assert "keys UL 1500" in cmds
             # M: the radio's or recording menu; Now Playing's context menu,
             # and a track's
-            listed = where in rt.HOMEDEEP_SYSTEM or where in rt.HOMEDEEP_DEBUG
+            listed = where in rt.HOMEDEEP_NAMED or where in rt.HOMEDEEP_DEBUG
             menus = 2 if where == "track" else 0 if listed else 1
             assert cmds.count("keys S+ 1500") == menus, (where, cmds)
             assert ("wps" in cmds) == (where in ("viewer", "track"))
@@ -501,6 +504,10 @@ def test_homedeep() -> None:
             assert cmds.count("keys S 3000") == opened, (where, cmds)
             if item := rt.HOMEDEEP_DEBUG.get(where):
                 assert cmds.count("keys D 150") == DEBUG_LIST.index(item), (where, cmds)
+    # the radio with no presets asks to autoscan first: declined, then its menu
+    problems, cmds = homedeep_case("fm", True, fm_prompt=True)
+    assert problems == [] and cmds.index("keys L 800") < cmds.index("keys S+ 1500"), cmds
+    assert "keys L 800" not in homedeep_case("fm", True)[1]
     # a player without the screen: skipped, nothing opened in Debug
     problems, cmds = homedeep_case("battery", True, debug=("View OS stacks", "Screendump"))
     assert problems == [] and cmds.count("keys S 3000") == 1, (problems, cmds)
