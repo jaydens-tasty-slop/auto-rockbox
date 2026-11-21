@@ -29,7 +29,7 @@ SHARED = {"codecs", "decode", "linein", "video", "codecmix", "shuffle", "skips",
 NOT_TS17 = {"sleep", "fm"}      # the YP3's LCD gate read and its own FM commands
 LARK = SHARED | {"fm-hour"}     # FM_MONITOR: the Lark dev layer's fmmon
 BT = {"bt-onoff", "bt-pcdisc", "bt-pcpower", "bt-avrcp", "bt-churn", "bt-rate", "bt-disturb",
-      "bt-reboot", "bt-forget", "bt-capture"}
+      "bt-reboot", "bt-busy", "bt-forget", "bt-capture"}
 ADDRESS = "AA:BB:CC:DD:EE:17"
 
 
