@@ -1422,14 +1422,22 @@ class RockboxTorture(TortureSuite):
         node = next((n for n in self.menu_tree() if n.path == path), None)
         name, kind = (node.name[:SEL_ITEM_MAX], node.kind) if node else ("", "")
         s = self.select_at(index)
-        if s is None or not name or same_item(s.item, name, kind):
+        if s is None or not name or self.down_to(s, name, kind):
             return
-        for _ in range(s.count + SEL_TRIES):     # a dropped press: another lap
-            self.keys("D 150")
-            if (at := self.selection()) is None or same_item(at.item, name, kind):
-                return
         self.note(f"menu walk: {name!r} (menu tree {path}) is not in the list: by index")
         self.select_at(index)
+
+    def down_to(self, s: Sel, name: str, kind: str = "") -> bool:
+        """Down through the list S (on screen) until NAME is selected, a lap
+        and more (a dropped press); False if it isn't there. A build
+        without `sel` is trusted."""
+        if same_item(s.item, name, kind):
+            return True
+        for _ in range(s.count + SEL_TRIES):
+            self.keys("D 150")
+            if (at := self.selection()) is None or same_item(at.item, name, kind):
+                return True
+        return False
 
     def select_at(self, index: int) -> Sel | None:
         """Down or Up until the list on screen has item INDEX selected: the
@@ -3065,7 +3073,11 @@ def fmui(t: RockboxTorture) -> str | None:
 # Back's press and a held Back opens the second document (Home out of a
 # plugin is a choice still open, TS28 TODO)
 HOMEDEEP_SYSTEM = {"info": "Rockbox Info", "credits": "Credits", "runtime": "Running Time"}
-HOMEDEEP = ("fm", "recording", "viewer", "track", *HOMEDEEP_SYSTEM)
+# Debug's screens with key loops of their own (TS28 long1 337: View
+# battery), in Debug's own list, which the menu tree doesn't hold
+HOMEDEEP_DEBUG = {"dbgbuf": "View buffering thread", "battery": "View battery"}
+HOMEDEEP_DEBUG_MENU = "Debug"           # "Debug (Keep Out!)": the tree's name starts so
+HOMEDEEP = ("fm", "recording", "viewer", "track", *HOMEDEEP_SYSTEM, *HOMEDEEP_DEBUG)
 
 
 @rockbox_scenario("homedeep", area="ui", weight=4, needs={HOME_ANYWHERE})
@@ -3073,18 +3085,26 @@ def homedeep(t: RockboxTorture) -> str | None:
     """One Home in a screen with its own loop, or in a menu it opened, must
     give the main menu: the radio's menu, the recording screen's, the
     playlist viewer opened from Now Playing's context menu (whose result
-    that menu drops), a track's menu in it, and System's screens (Credits
-    took no Home: TS28 torture long1 299). These screens once dropped the
-    menu's way home, so Home closed only the menu."""
+    that menu drops), a track's menu in it, System's screens and Debug's
+    with loops of their own (Credits and View battery took no Home: TS28
+    torture long1 299, 337). These screens once dropped the menu's way
+    home, so Home closed only the menu."""
     where = t.rng.choice(HOMEDEEP)
     h = t.health()
-    if name := HOMEDEEP_SYSTEM.get(where):
-        if not (node := next((n for n in t.menu_tree() if n.name == name), None)):
+    if where in HOMEDEEP_SYSTEM or where in HOMEDEEP_DEBUG:
+        name = HOMEDEEP_SYSTEM.get(where, HOMEDEEP_DEBUG_MENU)
+        if not (node := next((n for n in t.menu_tree() if n.name == name or (
+                name == HOMEDEEP_DEBUG_MENU and n.name.startswith(name))), None)):
             return t.skip(f"no {name} in the menu tree")
         if not t.home():
             t.fail("Home did not reach the main menu first")
             return None
         t.walk_to(node.path, 3000)
+        if item := HOMEDEEP_DEBUG.get(where):
+            if (s := t.selection()) is None or not t.down_to(s, item):
+                t.home()
+                return t.skip(f"no {item} in Debug's list")
+            t.keys("S 3000")
     elif where in ("fm", "recording"):
         t.sh("stop")
         want = ACT_FM if where == "fm" else ACT_RECORDING

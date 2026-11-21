@@ -375,21 +375,33 @@ def test_homeonce() -> None:
         assert any(c.startswith("cfg ") and c.endswith("t_base.cfg") for c in cmds)
 
 
-def homedeep_case(where: str, home_works: bool) -> tuple[list[str], list[str]]:
+DEBUG_LIST = ("View OS stacks", "View battery", "Screendump", "View buffering thread")
+
+
+def homedeep_case(where: str, home_works: bool, debug: tuple[str, ...] = DEBUG_LIST
+                  ) -> tuple[list[str], list[str]]:
     """homedeep's problems and commands for WHERE, where the one Home works
-    or only closes the menu"""
+    or only closes the menu; Debug's list DEBUG"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         assert "homedeep" not in engine.scenarios_for(s)        # only with HOME_ANYWHERE
         s.features |= {rt.HOME_ANYWHERE}
         s.tree = rt.parse_menutree(["mt 8 V System", "mt 8.0 F Rockbox Info", "mt 8.1 F Credits",
-                                    *MENUTREE])
+                                    "mt 8.4 F Debug (Keep Out!)", *MENUTREE])
         answer = p.dev.answer
         opens = {"keys S 2500": rt.ACT_FM if where == "fm" else rt.ACT_RECORDING,
                  "keys S 1200 S 2500": rt.ACT_VIEWER,
                  # System's screen (its activity), or Credits (a plugin)
                  "keys S 3000": rt.ACT_PLUGIN if where == "credits" else 16}
+        at = {"debug": -1}                      # Debug's list: its selection once open
 
         def reply(line: str) -> list[str]:
+            if where in rt.HOMEDEEP_DEBUG and line == "keys S 3000" and at["debug"] < 0:
+                at["debug"] = 0                 # Debug's list opened
+            elif line == "sel" and at["debug"] >= 0:
+                return [f"sel {at['debug']}/{len(debug)} draw 9 | Debug | {debug[at['debug']]}"]
+            elif line == "keys D 150" and at["debug"] >= 0:
+                at["debug"] = (at["debug"] + 1) % len(debug)
+                return []
             if line in opens:
                 p.dev.act = opens[line]         # the screen opened
                 return []
@@ -479,11 +491,19 @@ def test_homedeep() -> None:
             assert "keys UL 1500" in cmds
             # M: the radio's or recording menu; Now Playing's context menu,
             # and a track's
-            menus = 2 if where == "track" else 0 if where in rt.HOMEDEEP_SYSTEM else 1
+            listed = where in rt.HOMEDEEP_SYSTEM or where in rt.HOMEDEEP_DEBUG
+            menus = 2 if where == "track" else 0 if listed else 1
             assert cmds.count("keys S+ 1500") == menus, (where, cmds)
             assert ("wps" in cmds) == (where in ("viewer", "track"))
-            # System > the screen: Down to System, Select, Down to it, Select
-            assert ("keys S 3000" in cmds) == (where in rt.HOMEDEEP_SYSTEM), (where, cmds)
+            # System > the screen: Down to System, Select, Down to it, Select;
+            # Debug's: then Down its list to the name, Select
+            opened = 2 if where in rt.HOMEDEEP_DEBUG else 1 if listed else 0
+            assert cmds.count("keys S 3000") == opened, (where, cmds)
+            if item := rt.HOMEDEEP_DEBUG.get(where):
+                assert cmds.count("keys D 150") == DEBUG_LIST.index(item), (where, cmds)
+    # a player without the screen: skipped, nothing opened in Debug
+    problems, cmds = homedeep_case("battery", True, debug=("View OS stacks", "Screendump"))
+    assert problems == [] and cmds.count("keys S 3000") == 1, (problems, cmds)
 
 
 def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True
