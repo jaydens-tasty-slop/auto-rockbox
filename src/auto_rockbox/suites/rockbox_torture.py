@@ -1997,12 +1997,17 @@ def lcdfill(t: RockboxTorture) -> str | None:
             for r in rows.get(y, []))]
     if missing:
         t.note(f"{len(missing)} rows not read")
-    if bad:
+    if h.num("audio") == AUDIO_PLAYING and t.health().num("audio") != AUDIO_PLAYING:
+        # the menus redraw as playback stops (and restarts): over the fill
+        # (TS28 long1 262, 344: t_nobar.cfg stopped the music each time)
+        t.fail("loading t_nobar.cfg stopped the music"
+               + (f" (rows {missing_runs(bad)} redrawn)" if bad else ""))
+    elif bad:
         png = t.step_file("fill", ".png")
         fb.scaled(im).save(png)
         # the panel just after one more: the fill's colour there and not in
         # the framebuffer read is the shell's view, the read's picture there
-        # a UI that drew over it (long1 262, 344: a menu older than the music)
+        # a UI that draws over it
         t.sh("fill {} {} {}".format(*colour))
         t.fail(f"rows {missing_runs(bad)} not {colour} after {FILL_TRIES + 1} fills ({png.name}; "
                f"the panel after another: {t.panel('panel')})")

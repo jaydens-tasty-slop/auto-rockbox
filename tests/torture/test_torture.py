@@ -380,10 +380,12 @@ def homedeep_case(where: str, home_works: bool) -> tuple[list[str], list[str]]:
         return problems, p.dev.sent[sent:]
 
 
-def lcdfill_case(keeps: bool, photo: bytes | None) -> tuple[list[str], list[str], bool]:
+def lcdfill_case(keeps: bool, photo: bytes | None, stops: bool = False
+                 ) -> tuple[list[str], list[str], bool]:
     """lcdfill's problems, commands and whether a step file holds PHOTO: a
-    framebuffer that keeps each fill, or one that keeps an older screen
-    (long1 262, 344); a webcam publisher's next frame PHOTO, or none"""
+    framebuffer that keeps each fill, or one the UI draws over; a webcam
+    publisher's next frame PHOTO, or none. STOPS: music plays, and the
+    status bar's .cfg stops it (TS28 long1 262, 344)."""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         w, h = s.target.lcd.width, s.target.lcd.height
         state = {"px": 0x0000}
@@ -404,8 +406,13 @@ def lcdfill_case(keeps: bool, photo: bytes | None) -> tuple[list[str], list[str]
             if photo is None:
                 raise rt.webcam.FocusError(f"no publisher frames in {latest}")
             return photo
+        def answer(line: str) -> list[str]:
+            if stops and line.startswith("cfg ") and line.endswith("t_nobar.cfg"):
+                p.dev.audio = 0
+            return reply(line)
+        p.dev.audio = 1 if stops else 0
         cmds = len(p.dev.sent)
-        with mock.patch.object(p.dev, "answer", reply), \
+        with mock.patch.object(p.dev, "answer", answer), \
                 mock.patch.object(rt.webcam, "fresh_frame", fresh):
             problems = step(s, "lcdfill")
         kept = any(f.read_bytes() == photo for f in Path(tmp).rglob("*-lcdfill-panel.png"))
@@ -413,10 +420,11 @@ def lcdfill_case(keeps: bool, photo: bytes | None) -> tuple[list[str], list[str]
 
 
 def test_lcdfill() -> None:
-    """lcdfill: a framebuffer that keeps the fill passes; one that keeps an
-    older screen fails after FILL_TRIES more fills, naming the read's
-    picture and a photo of the panel taken after one more fill (or why
-    there is none); the default look back either way"""
+    """lcdfill: a framebuffer that keeps the fill passes; one the UI draws
+    over fails after FILL_TRIES more fills, naming the read's picture and a
+    photo of the panel taken after one more fill (or why there is none);
+    music the .cfg stopped is that failure instead; the default look back
+    either way"""
     problems, cmds, _ = lcdfill_case(True, None)
     assert problems == [], problems
     assert sum(c.startswith("fill ") for c in cmds) == 1
@@ -428,6 +436,9 @@ def test_lcdfill() -> None:
     assert any(c.endswith("t_default.cfg") for c in cmds)
     problems, _, _ = lcdfill_case(False, None)
     assert "no photo: no publisher frames" in problems[0], problems
+    problems, cmds, kept = lcdfill_case(False, b"photo", stops=True)
+    assert problems == ["loading t_nobar.cfg stopped the music (rows [(0, 159)] redrawn)"], problems
+    assert not kept and sum(c.startswith("fill ") for c in cmds) == rt.FILL_TRIES + 1
 
 
 def test_homedeep() -> None:
