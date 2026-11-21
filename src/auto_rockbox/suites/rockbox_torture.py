@@ -3525,6 +3525,7 @@ def bt_busy(t: RockboxTorture) -> str:
         connected = t.bt_reconnect(what) is not None
     else:
         t.sh("bt stack disconnect")
+        t.bt_lost += 1                  # playing on in a game: stalled till the route follows
         s, secs = t.bt_wait(lambda st: st.status < BT_CONNECTED, 10)
         if connected := secs is None:
             t.fail(f"{what}: still connected after 10 s: status {s.status}")
