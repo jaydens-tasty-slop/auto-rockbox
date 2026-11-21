@@ -1372,14 +1372,18 @@ class RockboxTorture(TortureSuite):
     def home(self) -> bool:
         """Home (Up+Left) twice: the main menu, with its first item selected
         (dev builds: HAVE_HOME_SELECTS_FIRST_ITEM). Screens that ignore Home
-        get Back presses and plugin exits first; if nothing works, boot again
-        and return False."""
+        get Back presses and plugin exits first, each followed by Home alone
+        again: where they leave a menu or a yes/no, the next keys' Select
+        would open an item (TS28 long1 371: Backs out of a plugin left its
+        "Save Changes?", whose answer reached Database's Import
+        Modifications). If nothing works, boot again and return False."""
         for first in HOME_FIRST_KEYS:
-            self.ui_idle()
-            self.keys(first + "UL 500 UL 500")
-            if self.health().num("act") == ACT_MAINMENU:
-                return True
-            time.sleep(5)               # a busy UI may not have missed a ping yet
+            for keys in (first, "") if first else ("",):
+                self.ui_idle()
+                self.keys(keys + "UL 500 UL 500")
+                if self.health().num("act") == ACT_MAINMENU:
+                    return True
+                time.sleep(5)           # a busy UI may not have missed a ping yet
         self.boot()
         return False
 

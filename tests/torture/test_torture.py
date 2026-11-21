@@ -318,6 +318,27 @@ def test_same_item() -> None:
     assert rt.same_item("Bluetooth: Off", "Bluetooth: On")
 
 
+def test_home_after_escape() -> None:
+    """Home alone follows each escape: Backs that leave a plugin at its
+    yes/no or in a menu get no keys that Select there"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        answer = p.dev.answer
+        p.dev.act = rt.ACT_PLUGIN
+
+        def reply(line: str) -> list[str]:
+            if p.dev.act == rt.ACT_PLUGIN and line.startswith("keys "):
+                if line.startswith(f"keys {rt.HOME_FIRST_KEYS[1]}"):
+                    p.dev.act = 6           # Back left it at its "Save Changes?"
+                return []                   # it ignores Home
+            return answer(line)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply):
+            assert s.home()
+        keys = [c for c in p.dev.sent[sent:] if c.startswith("keys ")]
+        assert keys == ["keys UL 500 UL 500", f"keys {rt.HOME_FIRST_KEYS[1]}UL 500 UL 500",
+                        "keys UL 500 UL 500"], keys
+
+
 def homeonce_case(opened: int, home_works: bool) -> tuple[list[str], list[str]]:
     """homeonce's problems and commands: the walk opens activity OPENED,
     where one Home works or is ignored"""
