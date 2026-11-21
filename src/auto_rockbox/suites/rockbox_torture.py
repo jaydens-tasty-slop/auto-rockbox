@@ -1972,6 +1972,11 @@ def lcdfill(t: RockboxTorture) -> str | None:
     # from the main menu: a screen that redraws by itself (Recording's timer
     # and meters, YP3 gate torture step 380) repaints the fill at once
     t.home()
+    # stopped first: the status bar is a theme setting, and applying one
+    # stops playback (settings_apply_skins(), as upstream), which redraws
+    # the menus over the fill (TS28 long1 262, 344: music an earlier step
+    # left playing)
+    t.sh("stop")
     h = t.health()
     t.sh(f"cfg {t.card_path('t_nobar.cfg')}")
     t.sh("fill {} {} {}".format(*colour))
@@ -1997,12 +2002,7 @@ def lcdfill(t: RockboxTorture) -> str | None:
             for r in rows.get(y, []))]
     if missing:
         t.note(f"{len(missing)} rows not read")
-    if h.num("audio") == AUDIO_PLAYING and t.health().num("audio") != AUDIO_PLAYING:
-        # the menus redraw as playback stops (and restarts): over the fill
-        # (TS28 long1 262, 344: t_nobar.cfg stopped the music each time)
-        t.fail("loading t_nobar.cfg stopped the music"
-               + (f" (rows {missing_runs(bad)} redrawn)" if bad else ""))
-    elif bad:
+    if bad:
         png = t.step_file("fill", ".png")
         fb.scaled(im).save(png)
         # the panel just after one more: the fill's colour there and not in

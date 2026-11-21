@@ -380,12 +380,11 @@ def homedeep_case(where: str, home_works: bool) -> tuple[list[str], list[str]]:
         return problems, p.dev.sent[sent:]
 
 
-def lcdfill_case(keeps: bool, photo: bytes | None, stops: bool = False
+def lcdfill_case(keeps: bool, photo: bytes | None, playing: bool = False
                  ) -> tuple[list[str], list[str], bool]:
     """lcdfill's problems, commands and whether a step file holds PHOTO: a
     framebuffer that keeps each fill, or one the UI draws over; a webcam
-    publisher's next frame PHOTO, or none. STOPS: music plays, and the
-    status bar's .cfg stops it (TS28 long1 262, 344)."""
+    publisher's next frame PHOTO, or none; music PLAYING before it"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         w, h = s.target.lcd.width, s.target.lcd.height
         state = {"px": 0x0000}
@@ -407,10 +406,10 @@ def lcdfill_case(keeps: bool, photo: bytes | None, stops: bool = False
                 raise rt.webcam.FocusError(f"no publisher frames in {latest}")
             return photo
         def answer(line: str) -> list[str]:
-            if stops and line.startswith("cfg ") and line.endswith("t_nobar.cfg"):
-                p.dev.audio = 0
+            if line.startswith("cfg ") and line.endswith("t_nobar.cfg") and p.dev.audio:
+                raise AssertionError("a theme setting applied while playing")
             return reply(line)
-        p.dev.audio = 1 if stops else 0
+        p.dev.audio = 1 if playing else 0
         cmds = len(p.dev.sent)
         with mock.patch.object(p.dev, "answer", answer), \
                 mock.patch.object(rt.webcam, "fresh_frame", fresh):
@@ -423,8 +422,8 @@ def test_lcdfill() -> None:
     """lcdfill: a framebuffer that keeps the fill passes; one the UI draws
     over fails after FILL_TRIES more fills, naming the read's picture and a
     photo of the panel taken after one more fill (or why there is none);
-    music the .cfg stopped is that failure instead; the default look back
-    either way"""
+    playback stopped before the status bar's .cfg (a theme setting stops
+    it, redrawing over the fill); the default look back either way"""
     problems, cmds, _ = lcdfill_case(True, None)
     assert problems == [], problems
     assert sum(c.startswith("fill ") for c in cmds) == 1
@@ -436,9 +435,9 @@ def test_lcdfill() -> None:
     assert any(c.endswith("t_default.cfg") for c in cmds)
     problems, _, _ = lcdfill_case(False, None)
     assert "no photo: no publisher frames" in problems[0], problems
-    problems, cmds, kept = lcdfill_case(False, b"photo", stops=True)
-    assert problems == ["loading t_nobar.cfg stopped the music (rows [(0, 159)] redrawn)"], problems
-    assert not kept and sum(c.startswith("fill ") for c in cmds) == rt.FILL_TRIES + 1
+    problems, cmds, _ = lcdfill_case(True, None, playing=True)
+    assert problems == [] and cmds.index("stop") < next(
+        i for i, c in enumerate(cmds) if c.endswith("t_nobar.cfg")), (problems, cmds)
 
 
 def test_homedeep() -> None:
