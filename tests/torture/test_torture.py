@@ -360,10 +360,13 @@ def homedeep_case(where: str, home_works: bool) -> tuple[list[str], list[str]]:
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         assert "homedeep" not in engine.scenarios_for(s)        # only with HOME_ANYWHERE
         s.features |= {rt.HOME_ANYWHERE}
-        s.tree = rt.parse_menutree(MENUTREE)
+        s.tree = rt.parse_menutree(["mt 8 V System", "mt 8.0 F Rockbox Info", "mt 8.1 F Credits",
+                                    *MENUTREE])
         answer = p.dev.answer
         opens = {"keys S 2500": rt.ACT_FM if where == "fm" else rt.ACT_RECORDING,
-                 "keys S 1200 S 2500": rt.ACT_VIEWER}
+                 "keys S 1200 S 2500": rt.ACT_VIEWER,
+                 # System's screen (its activity), or Credits (a plugin)
+                 "keys S 3000": rt.ACT_PLUGIN if where == "credits" else 16}
 
         def reply(line: str) -> list[str]:
             if line in opens:
@@ -405,6 +408,7 @@ def lcdfill_case(keeps: bool, photo: bytes | None, playing: bool = False
             if photo is None:
                 raise rt.webcam.FocusError(f"no publisher frames in {latest}")
             return photo
+
         def answer(line: str) -> list[str]:
             if line.startswith("cfg ") and line.endswith("t_nobar.cfg") and p.dev.audio:
                 raise AssertionError("a theme setting applied while playing")
@@ -442,7 +446,8 @@ def test_lcdfill() -> None:
 
 def test_homedeep() -> None:
     """homedeep (builds with HOME_ANYWHERE only): the screen opened (and its
-    menu, but the viewer's own Home), one Home must give the main menu"""
+    menu, but the viewer's and System's screens' own Home), one Home must
+    give the main menu; System's screens are walked to by their names"""
     for where in rt.HOMEDEEP:
         for home_works in (True, False):
             problems, cmds = homedeep_case(where, home_works)
@@ -453,8 +458,11 @@ def test_homedeep() -> None:
             assert "keys UL 1500" in cmds
             # M: the radio's or recording menu; Now Playing's context menu,
             # and a track's
-            assert cmds.count("keys S+ 1500") == (2 if where == "track" else 1), (where, cmds)
+            menus = 2 if where == "track" else 0 if where in rt.HOMEDEEP_SYSTEM else 1
+            assert cmds.count("keys S+ 1500") == menus, (where, cmds)
             assert ("wps" in cmds) == (where in ("viewer", "track"))
+            # System > the screen: Down to System, Select, Down to it, Select
+            assert ("keys S 3000" in cmds) == (where in rt.HOMEDEEP_SYSTEM), (where, cmds)
 
 
 def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True

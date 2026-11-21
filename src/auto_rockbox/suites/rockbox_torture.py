@@ -3056,7 +3056,12 @@ def fmui(t: RockboxTorture) -> str | None:
     return "radio screen"
 
 
-HOMEDEEP = ("fm", "recording", "viewer", "track")
+# homedeep's System screens, by their menu tree names: two of their own
+# loop, and Credits, a plugin. Not Legal Notices: the text viewer leaves on
+# Back's press and a held Back opens the second document (Home out of a
+# plugin is a choice still open, TS28 TODO)
+HOMEDEEP_SYSTEM = {"info": "Rockbox Info", "credits": "Credits", "runtime": "Running Time"}
+HOMEDEEP = ("fm", "recording", "viewer", "track", *HOMEDEEP_SYSTEM)
 
 
 @rockbox_scenario("homedeep", area="ui", weight=4, needs={HOME_ANYWHERE})
@@ -3064,11 +3069,19 @@ def homedeep(t: RockboxTorture) -> str | None:
     """One Home in a screen with its own loop, or in a menu it opened, must
     give the main menu: the radio's menu, the recording screen's, the
     playlist viewer opened from Now Playing's context menu (whose result
-    that menu drops) and a track's menu in it. These screens once dropped
-    the menu's way home, so Home closed only the menu."""
+    that menu drops), a track's menu in it, and System's screens (Credits
+    took no Home: TS28 torture long1 299). These screens once dropped the
+    menu's way home, so Home closed only the menu."""
     where = t.rng.choice(HOMEDEEP)
     h = t.health()
-    if where in ("fm", "recording"):
+    if name := HOMEDEEP_SYSTEM.get(where):
+        if not (node := next((n for n in t.menu_tree() if n.name == name), None)):
+            return t.skip(f"no {name} in the menu tree")
+        if not t.home():
+            t.fail("Home did not reach the main menu first")
+            return None
+        t.walk_to(node.path, 3000)
+    elif where in ("fm", "recording"):
         t.sh("stop")
         want = ACT_FM if where == "fm" else ACT_RECORDING
         if (act := t.menu(where)) != want:
@@ -3087,7 +3100,7 @@ def homedeep(t: RockboxTorture) -> str | None:
             t.menu_fail(f"Now Playing's context menu -> the playlist gave activity {act}")
             t.home()
             return None
-    if where != "viewer":                       # its menu: a list drawn
+    if where in ("fm", "recording", "track"):   # its menu: a list drawn
         before = t.selection()
         t.keys("S+ 1500", playing=where == "fm")
         after = t.selection()
