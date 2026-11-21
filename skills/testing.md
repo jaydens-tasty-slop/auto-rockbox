@@ -152,6 +152,12 @@ def sdtest(step: StepContext) -> Outcome:
 - **No false positives.** A checker that cries wolf gets ignored. When a
   check fails on a good player, fix the check first, and add a test with
   the sample that fooled it.
+- **Earlier steps leave state** (torture): music still playing, a plugin
+  open, a setting changed. Set up what the check depends on. A theme
+  setting (the status bar, colours, a font) applied while music plays
+  stops it by design (`settings_apply_skins()`, as upstream), and the
+  menus redraw for the stop: `lcdfill` stops playback before its .cfg
+  (TS28 long1: two fills "covered" by a stop the step itself caused).
 - **Skip when there is nothing to test**: `return t.skip(why)` in torture,
   `Outcome(note="skipped: why", skipped=True)` in soak. A skip that passed
   silently would hide a card without its test files.
