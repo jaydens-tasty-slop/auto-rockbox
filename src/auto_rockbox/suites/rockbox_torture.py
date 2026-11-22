@@ -123,6 +123,8 @@ CFGS = {
                    "lcd sleep after backlight off: 2\n",
     "t_wake.cfg": "backlight timeout: 15\nbacklight timeout plugged: 15\n"
                   "lcd sleep after backlight off: 5\n",
+    # rockgpt: lit while the bot thinks and answers (t_wake.cfg after)
+    "t_lit.cfg": "backlight timeout: on\nbacklight timeout plugged: on\n",
     # lcdfill: the status bar's icons redraw over a fill within a second
     "t_nobar.cfg": "statusbar: off\n",
     # amp: the speaker on whatever the jack says, then back to the default
@@ -2790,10 +2792,10 @@ def rockgpt(t: RockboxTorture) -> str | None:
         return t.skip("no RockGPT or its model on the card")
     t.sh("stop")                        # it takes the audio buffer
     # It draws nothing while the LCD sleeps, so the shots below would keep
-    # the frame from before: the torture's own timeouts, not what random
-    # keys left (TS17 torture ac-t1 step 57 slept 6 s after the prompt and
-    # missed the reply that came)
-    t.sh(f"cfg {t.card_path('t_wake.cfg')}")
+    # the frame from before: lit throughout (TS17 torture ac-t1 step 57
+    # slept 6 s after the prompt, with what random keys left; test ts17-ae
+    # step 40 20 s after, with t_wake.cfg's, before the reply began)
+    t.sh(f"cfg {t.card_path('t_lit.cfg')}")
 
     def shot() -> Image.Image:
         return screenshot(lambda line: t.reply(line, 60), t.target.lcd)[0]
@@ -2801,6 +2803,7 @@ def rockgpt(t: RockboxTorture) -> str | None:
     t.sh(f"run {ROCKGPT}")
     if not t.wait_in_plugin():
         t.fail(f"did not start ({t.screen('rockgpt')})")
+        t.sh(f"cfg {t.card_path('t_wake.cfg')}")
         return None
     time.sleep(ROCKGPT_START_S)
     answered = False
@@ -2821,6 +2824,7 @@ def rockgpt(t: RockboxTorture) -> str | None:
             t.fail(f"no reply within {ROCKGPT_ANSWER_S} s ({t.screen('rockgpt')})")
         else:
             time.sleep(ROCKGPT_REPLY_S)
+    t.sh(f"cfg {t.card_path('t_wake.cfg')}")
     if not t.close_plugin():
         t.fail(f"did not exit with the player's keys ({t.screen('plugin')})")
         t.boot()
