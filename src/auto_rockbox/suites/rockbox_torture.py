@@ -2734,6 +2734,11 @@ def rockgpt(t: RockboxTorture) -> str | None:
     if not {"rockgpt.rock", "rockgpt.llm"} <= set(ls_entries(t.sh(f"ls {ROCKS}/apps"))):
         return t.skip("no RockGPT or its model on the card")
     t.sh("stop")                        # it takes the audio buffer
+    # It draws nothing while the LCD sleeps, so the shots below would keep
+    # the frame from before: the torture's own timeouts, not what random
+    # keys left (TS17 torture ac-t1 step 57 slept 6 s after the prompt and
+    # missed the reply that came)
+    t.sh(f"cfg {t.card_path('t_wake.cfg')}")
 
     def shot() -> Image.Image:
         return screenshot(lambda line: t.reply(line, 60), t.target.lcd)[0]

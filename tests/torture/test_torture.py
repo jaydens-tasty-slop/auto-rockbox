@@ -572,8 +572,8 @@ def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True
 def test_rockgpt() -> None:
     """rockgpt: the last chip found on the screen, tapped there on a
     touchscreen, or one reached with Ups and Select on keys; the bot's
-    sparkle, then out by the player's keys. No chips, or no sparkle, is a
-    failure."""
+    sparkle, then out by the player's keys, with the torture's own LCD
+    timeouts loaded first. No chips, or no sparkle, is a failure."""
     for touch in (False, True):
         problems, cmds = rockgpt_case(touch)
         assert problems == [], (touch, problems)
@@ -581,6 +581,8 @@ def test_rockgpt() -> None:
         want = ["keys @64:106"] if touch else ["keys U"] * 5 + ["keys S"]
         assert keys[:len(want)] == want and len(keys) > len(want), keys     # then the exits
         assert "stop" in cmds and f"run {rt.ROCKGPT}" in cmds
+        wake = [i for i, c in enumerate(cmds) if c.startswith("cfg ") and c.endswith("t_wake.cfg")]
+        assert wake and wake[0] < cmds.index(f"run {rt.ROCKGPT}"), cmds     # awake while it answers
     problems, _ = rockgpt_case(True, replies=False)
     assert any("no reply within" in q for q in problems), problems
     problems, cmds = rockgpt_case(False, chips=False)
