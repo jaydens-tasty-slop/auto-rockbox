@@ -173,7 +173,13 @@ Each Rockbox run must show all of these:
 - [ ] **A code quality audit** of all target code against the list below,
       by a reviewer who did not write the code under review (a person, or a
       fresh agent given the code and this list). Every finding is fixed, or
-      it gets a backlog entry saying why it waits.
+      it gets a backlog entry saying why it waits. Where ports share code,
+      one audit covers them all. Split the findings by who owns each file,
+      and offer a file another target ships to its owner first, then copy
+      the fix so the shared files stay identical. Fix in batches (bugs,
+      must-fixes, nits), and build every player that shares the code after
+      each batch. Before you re-test a `GUESS`, read the backlog and the
+      checklist evidence: a hand test may already have settled it.
   - [ ] No magic numbers in drivers. Every address, mask, pad, IRQ number,
         priority and clock rate is named and defined in its one home
         ([bring-up.md](bring-up.md), "One home for every constant").
@@ -188,6 +194,9 @@ Each Rockbox run must show all of these:
         two files, or two copies of a routine.
   - [ ] No dead code, no diagnostic scaffolding and no `TODO(cleanup)` on
         a path the release build compiles.
+  - [ ] Comments say what was found, not where: no host tools, test-run
+        ids, dated status or outside documents, none of which ship with
+        the tree.
   - [ ] Shared Rockbox code changes only behind the target's own define.
         The simulator and at least one other target still build unchanged
         (`arb tree compare` of the tag against its base: bring-up.md,
