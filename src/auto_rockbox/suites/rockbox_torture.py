@@ -2383,10 +2383,8 @@ def video(t: RockboxTorture) -> str | None:
         return t.skip(f"no {VIDEO_PLAYER}: not built for this player")
     v = t.rng.choice(vids)
     t.ready_to_play()
-    # Its settings at their defaults: the keys follow the picture as "Turn
-    # video" holds it, and the quit below knows the clockwise turn only
-    # (torture 30 step 116: an earlier run's keys left it anticlockwise,
-    # where Left is Up, and Right picked an option that kept the menu)
+    # Its settings at their defaults, so its stats compare across steps (the
+    # keys below can change them in its menu)
     t.sh(f"rm {VIDEO_CFG}")
     h = t.health()
     # Home first: leaving a browser (the last video's) saves its file over
@@ -2408,7 +2406,10 @@ def video(t: RockboxTorture) -> str | None:
         t.fail(f"Select on {v} in the browser opened no plugin")
         return v
     time.sleep(t.rng.uniform(4, 20))
-    t.plugin_keys(t.rng.choices(["U", "D", "L", "R", "S", "200", "1000"], k=10))
+    # now and then Select held: its menu, which the keys after it may leave
+    # open on any item, for the exit to find its way out of
+    t.plugin_keys(t.rng.choices(["U", "D", "L", "R", "S", "S+", "200", "1000"],
+                                weights=[3, 3, 3, 3, 3, 1, 3, 3], k=10))
     time.sleep(2)
     t.plugin_keys(VIDEO_EXIT.split())
     # the screen those left, before the other exits' keys change it
