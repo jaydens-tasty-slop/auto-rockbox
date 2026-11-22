@@ -171,6 +171,7 @@ MAIN_MENU = ("files", "database", "resume", "settings", "recording", "fm",
 # enum current_activity (misc.h), `health` act
 ACT_MAINMENU, ACT_RECORDING, ACT_FM, ACT_DATABASE, ACT_PLUGIN = 1, 3, 4, 8, 14
 ACT_VIEWER = 5
+ACT_FILEBROWSER = 7
 ACT_NAMES = ["?", "main menu", "WPS", "recording", "FM", "playlist viewer",
              "settings", "files", "database", "plugins", "quickscreen", "pitch",
              "option select", "playlists", "plugin", "context menu", "system",
@@ -2370,7 +2371,10 @@ def video(t: RockboxTorture) -> str | None:
     # where Left is Up, and Right picked an option that kept the menu)
     t.sh(f"rm {VIDEO_CFG}")
     h = t.health()
-    t.sh(f"browse {VIDEO_DIR}/{v}")
+    t.sh(f"browse {VIDEO_DIR}/{v}")     # where Files opens next, as Show in Files
+    if t.menu("files") != ACT_FILEBROWSER:
+        t.menu_fail(f"Files did not open for {v}")
+        return v
     sel = t.selection()
     if sel is not None and not (sel.item and v.startswith(sel.item)):
         # the TS28's browser hid every video: the type was the YP3's and

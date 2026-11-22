@@ -420,8 +420,10 @@ def flick(step: StepContext) -> Outcome:
     low, high, mid = h * 3 // 4, h * 22 // 100, h // 2
     up, down = f"@{x}:{low}>{x}:{high}~", f"@{x}:{high + 20}>{x}:{low + 10}~"
     pull = f"@{x}:{high}>{x}:{low}+"       # a second's drag past the top
-    keys = (f"12000 {pull} 2500 {up} 3000 {down} 3000 @{x}:{low}>{x}:{low - h * 3 // 32}~ "
-            f"2000 {up} @{x}:{mid} 2000 {up} {up} 4000")
+    # Select at boot opens Files (the main menu's first item; the default
+    # start screen), on the row `browse` set
+    keys = (f"12000 S 3000 {pull} 2500 {up} 3000 {down} 3000 "
+            f"@{x}:{low}>{x}:{low - h * 3 // 32}~ 2000 {up} @{x}:{mid} 2000 {up} {up} 4000")
     music = step.rng.random() < 0.5 and bool(t.dev_dir)
     settings = {"sh": "browse /flick/Row 01"}
     if music:
