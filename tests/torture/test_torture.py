@@ -1363,6 +1363,23 @@ def test_dac_problems() -> None:
     assert "response" in got[2] and "THD+N" in got[3]
 
 
+def test_dac_crosstalk_floor() -> None:
+    """Crosstalk at the bench's noise varies by a few dB: a change below
+    DAC_XT_FLOOR_DB passes, one above it fails"""
+    path = PORT / "docs/audio/ts17-usb-vol-8.json"
+    if not path.exists():
+        raise Skip(f"no {path}")
+    base = json.loads(path.read_text())
+    i = min(range(len(base["grid"])), key=lambda k: abs(base["grid"][k] - 1000))
+    for worse, fails in ((4.0, False), (25.0, True)):
+        r = json.loads(path.read_text())
+        fr = r["sweeps"]["12"]["R"]["L"]["fr"]
+        for k in range(i - 2, i + 3):
+            fr[k] += worse
+        got = rt.dac_problems(base, r)
+        assert any(p.startswith("crosstalk R->L") for p in got) == fails, (worse, got)
+
+
 def test_stack_peaks_keep_the_runs_highest() -> None:
     """`mem` after each step: each thread's highest mark over the run (a
     boot starts them again), names with spaces, and one problem per thread

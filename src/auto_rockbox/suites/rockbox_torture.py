@@ -255,6 +255,9 @@ WAKE_BACK_S = 420               # ...and back on the host within this: the alarm
 DAC_GAIN_DB = 1.0               # dac: gain at 1 kHz against the saved result
 DAC_FR_DB = 0.5                 # ...the response 50 Hz-15 kHz, re 1 kHz
 DAC_WORSE_DB = 3.0              # ...THD+N at -20..-6 dBFS, noise (A), crosstalk: no worse by more
+# ...crosstalk below this is the bench's noise, not a channel's leak (TS17:
+# -60 dB at 1 kHz is ~-89 dBFS under -69 dBFS(A) of noise, and read -57)
+DAC_XT_FLOOR_DB = -50.0
 DAC_THDN_STEPS = (-20.0, -10.0, -6.0)
 DAC_FR_BAND = (50.0, 15000.0)
 FOLDER_BUDGET_S = 3             # next/previous folder plays within this
@@ -2024,7 +2027,7 @@ def dac_problems(base: dict[str, Any], r: dict[str, Any]) -> list[str]:
                        f"saved {fr0[i]:+.2f}")
         for f in (1000, 10000):
             x, x0 = analyze.at(r, xt, f), analyze.at(base, xt0, f)
-            if x > x0 + DAC_WORSE_DB:
+            if x > max(x0, DAC_XT_FLOOR_DB) + DAC_WORSE_DB:
                 out.append(f"crosstalk {c}->{o} {x:.0f} dB at {f} Hz, saved {x0:.0f}")
     steps = {s["dbfs_in"]: s for s in base["steps"]}
     for s in r["steps"]:
