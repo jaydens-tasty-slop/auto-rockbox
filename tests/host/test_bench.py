@@ -176,7 +176,7 @@ class TestLevelTone(unittest.TestCase):
     @unittest.skipUnless(TS17_SA1.exists() and TS17_RA1.exists(),
                          "the TS17 S-A 1 and R-A 1 level logs are not in this checkout")
     def test_ts17_logs(self) -> None:
-        """docs/ts17-battery.md: stock's level setting played the tone at steps
+        """docs/ts17/battery.md: stock's level setting played the tone at steps
         31, 22 and 20 (-24.8, -34.0, -36.0 dBFS); a day of music has none"""
         found = bench.tones(TS17_SA1, datetime(2026, 11, 11, 18, tzinfo=UTC))
         assert sorted({round(t.db[0], 1) for t in found}) == [-36.0, -34.0, -24.8], found
