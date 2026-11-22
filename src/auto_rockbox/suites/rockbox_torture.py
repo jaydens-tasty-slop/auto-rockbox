@@ -1341,14 +1341,20 @@ class RockboxTorture(TortureSuite):
         exits only picked options; a later exit's Select resumed the game,
         which the pause exit then left: TS17 sweep, amazeab, ardubloxx). The
         Video Player's own exit first, when it runs."""
-        if self.health().text("plugin") == PurePosixPath(VIDEO_PLAYER).name:
-            for _ in range(2):          # a video that ends meanwhile can undo one
-                if not self.plugin_keys(VIDEO_EXIT.split()):
-                    return True
+        if self.leave_video_player():
+            return True
         for script in PLUGIN_EXITS * 2:
             if not self.plugin_keys(script.split()):
                 return True
         return not self.in_plugin()
+
+    def leave_video_player(self) -> bool:
+        """Out of the Video Player by its own exit (VIDEO_EXIT), when it
+        runs: whether it quit"""
+        if self.health().text("plugin") != PurePosixPath(VIDEO_PLAYER).name:
+            return False
+        # twice: a video that ends meanwhile can undo one pass
+        return any(not self.plugin_keys(VIDEO_EXIT.split()) for _ in range(2))
 
     def ready_to_play(self) -> None:
         """Before a playback check: a plugin left open, or the recording or
@@ -1428,7 +1434,11 @@ class RockboxTorture(TortureSuite):
         again: where they leave a menu or a yes/no, the next keys' Select
         would open an item (TS28 long1 371: Backs out of a plugin left its
         "Save Changes?", whose answer reached Database's Import
-        Modifications). If nothing works, boot again and return False."""
+        Modifications). The Video Player gets its own exit first: those
+        exits wander in its menu (TS17 torture ac-t1 step 263: random keys
+        in Files opened a video). If nothing works, boot again and return
+        False."""
+        self.leave_video_player()
         for first in HOME_FIRST_KEYS:
             for keys in (first, "") if first else ("",):
                 self.ui_idle()

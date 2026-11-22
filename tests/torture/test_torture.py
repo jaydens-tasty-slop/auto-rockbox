@@ -352,6 +352,30 @@ def test_home_after_escape() -> None:
                         "keys UL 500 UL 500"], keys
 
 
+def test_home_leaves_the_video_player_by_its_exit() -> None:
+    """Home from the Video Player (random keys in Files opened a video):
+    its own exit first, Home after; the Backs and exits of HOME_FIRST_KEYS
+    wander in its menu"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        answer = p.dev.answer
+        p.dev.act, p.dev.plugin = rt.ACT_PLUGIN, "videoplayer.rock"
+        turned = {"up": False}
+
+        def reply(line: str) -> list[str]:
+            if p.dev.act == rt.ACT_PLUGIN and line.startswith("keys "):
+                if line == "keys S" and turned["up"]:
+                    p.dev.act, p.dev.plugin = rt.ACT_FILEBROWSER, "-"   # Quit
+                turned["up"] = line == "keys R"     # Up, as a clockwise turn has it
+                return []
+            return answer(line)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply):
+            assert s.home()
+        keys = [c[5:] for c in p.dev.sent[sent:] if c.startswith("keys ")]
+        word = rt.VIDEO_EXIT.split()
+        assert keys == word[:word.index("R") + 2] + ["UL 500 UL 500"], keys
+
+
 def homeonce_case(opened: int, home_works: bool) -> tuple[list[str], list[str]]:
     """homeonce's problems and commands: the walk opens activity OPENED,
     where one Home works or is ignored"""
