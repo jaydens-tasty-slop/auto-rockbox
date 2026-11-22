@@ -215,7 +215,7 @@ class Ts17(Target):
     def battery(self) -> Battery:
         with gadget.connect(self.ws) as s:
             st = power.guard(s)
-        return Battery(st.millivolts, st.charging, st.note)
+        return Battery(st.millivolts, True, st.describe())
 
     def shell(self) -> Shell:
         return Shell(self.name, SHELL_VID, self.usb_product or "",
