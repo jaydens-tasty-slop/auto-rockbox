@@ -181,6 +181,11 @@ def test_message_judging() -> None:
     dict_rock = [("splash", "Failed to open index"),
                  ("plugin", "/.rockbox/rocks/apps/dict.rock returned error")]
     assert rt.message_problems(dict_rock) == []
+    # Alarm Clock with no track to resume (TS17 torture ts17-ak-t2 step 84)
+    alarm = [("splash", "No track to resume! Play or pause one first."),
+             ("plugin", "/.rockbox/rocks/apps/alarmclock.rock returned error"),
+             ("splash", "Plugin returned error")]
+    assert rt.message_problems(alarm) == []
     other = [("plugin", "/.rockbox/rocks/games/rockblox.rock returned error")]
     assert rt.message_problems(other) == [f'plugin "{other[0][1]}"']
     leak = [("plugin", "/.rockbox/rocks/apps/foo.rock leaks file handles")]

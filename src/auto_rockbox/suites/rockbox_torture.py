@@ -212,6 +212,7 @@ KNOWN_PLUGIN_ERRORS: dict[str, str | None] = {
     "imageviewer.rock": r"No supported files|No file|Unsupported file",
     "random_folder_advance_config.rock": r"folder_advance_list",
     "xrick.rock": r'unable to open "filelist\.dat"',           # no game data
+    "alarmclock.rock": r"No track to resume",                   # nothing played yet
 }
 # Plugins that refuse every way out in a state random keys can leave them in
 # (upstream behaviour), and the splash that says so: Sudoku keeps a board
