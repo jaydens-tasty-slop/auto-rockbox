@@ -303,6 +303,19 @@ PLUGIN_EXITS = ["SU* 800 U S", "U S", "4000 SU* 800 U S", "U S", "U S L S+ U S L
                 "S+ 300 D 300 D 300 S", "S+ 300 S+ 300 L 300 D++ S",
                 "SL 300 SL 300 SL", "UL 500 U S", "UL 300 UL", "L 300 U S 300 U+",
                 "SD 800 SU* 800 U S"]
+# The Video Player's way out of any of its screens. First the menu's Quit
+# from a playing video (Select held opens the menu on its first item, Up
+# wraps to Quit), with Up as each of the turns of a landscape picture sees
+# it. The rest is a word that quits from every state of a model of its keys
+# (tests/torture/test_video_exit.py: playing, its menu at any item or its
+# file info card, turned either way or not, with or without sound, captions
+# and audio tracks), found by a search over that model. The exits above
+# wander once the menu is open part-way down: each Up and Select acts on
+# the next item up, and "Turn video" turns the keys (TS17 torture ac-t1
+# step 65, after the monkey opened a video).
+VIDEO_EXIT: str = ("S+ U S S+ R S S+ L S "
+                   "S S+ L S L L S S+ R S U U S U U S S+ U S S+ U S L L S S+ L S L L S "
+                   "L L S S+ L S")
 # Before Home: Back presses, then plugin exits, for screens that ignore Home
 HOME_FIRST_KEYS = ["", "L 300 L 300 L 300 ", "SU* 800 U S ", "U S L S+ U S L L ", "L+ S+ ",
                    "U+ S "]
@@ -1294,7 +1307,12 @@ class RockboxTorture(TortureSuite):
         twice: one can move the plugin to a screen an earlier one leaves
         (random keys left an Arduboy game in its Settings, where the pause
         exits only picked options; a later exit's Select resumed the game,
-        which the pause exit then left: TS17 sweep, amazeab, ardubloxx)"""
+        which the pause exit then left: TS17 sweep, amazeab, ardubloxx). The
+        Video Player's own exit first, when it runs."""
+        if self.health().text("plugin") == PurePosixPath(VIDEO_PLAYER).name:
+            for _ in range(2):          # a video that ends meanwhile can undo one
+                if not self.plugin_keys(VIDEO_EXIT.split()):
+                    return True
         for script in PLUGIN_EXITS * 2:
             if not self.plugin_keys(script.split()):
                 return True
@@ -2392,13 +2410,7 @@ def video(t: RockboxTorture) -> str | None:
     time.sleep(t.rng.uniform(4, 20))
     t.plugin_keys(t.rng.choices(["U", "D", "L", "R", "S", "200", "1000"], k=10))
     time.sleep(2)
-    # Quit is the menu's last item (Up wraps to it), but a landscape video
-    # turns the keys with the picture: Up is Right then, or Left when random
-    # keys turned it anticlockwise (YP3 gate torture step 89, paused there)
-    for up in ("U", "R", "L", "D"):
-        if t.in_plugin():
-            t.keys(f"S+ 300 {up} 300 S")
-            time.sleep(1)
+    t.plugin_keys(VIDEO_EXIT.split())
     # the screen those left, before the other exits' keys change it
     # (torture 18 step 39: was the menu open?)
     shot = t.screen("video") if t.in_plugin() else ""
