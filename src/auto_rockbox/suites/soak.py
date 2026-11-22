@@ -260,8 +260,8 @@ def udelay(step: StepContext) -> Outcome:
 
 def backlight_curve(frames: dict[int, np.ndarray], steps: list[tuple[int, float]],
                     hold: float = BACKLIGHT_HOLD_S) -> tuple[list[tuple[int, float | None]], int]:
-    """Each backlight step's brightness on camera, from FRAMES (grey, by
-    their second in the run) and STEPS (level, its start in seconds): the
+    """Each backlight step's brightness on camera, from FRAMES (each pixel's
+    brightest channel, by their second in the run) and STEPS (level, its start in seconds): the
     mean over the panel, the pixels lit by more than BACKLIGHT_LIT between
     the first (off) step and the last, of the frames wholly inside the step
     (a frame shows the panel up to 2 s before its second); None where no
@@ -305,7 +305,10 @@ def backlight(step: StepContext) -> Outcome:
     if len(steps) < 3:
         out.problems.append(f"{len(steps)} backlight steps logged")
         return out
-    frames = {int(p.stem[1:]): np.asarray(Image.open(p).convert("L").reduce(4), np.float32)
+    # each pixel's brightest channel, not its grey: a panel tinted blue at a
+    # low backlight (the TS17's) reads as nearly off in grey
+    frames = {int(p.stem[1:]):
+              np.asarray(Image.open(p).convert("RGB").reduce(4), np.float32).max(axis=2)
               for p in sorted(b.shots.glob("t[0-9]*.png"))}
     curve, panel = backlight_curve(frames, steps)
     if panel < BACKLIGHT_PANEL:
