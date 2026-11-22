@@ -266,6 +266,9 @@ RTC_RATE_S = 120                # rtc: the clock read twice this far apart...
 RTC_RATE_SLACK_S = 3.0          # ...gains no more on this PC's (`date`: whole seconds,
                                 # the RTC read once a second)
 DATE_LINE = re.compile(r"(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d) wday")
+# `mem`'s per-thread line (apps/dev_shell.c); a thread name may hold spaces
+STACK_LINE = re.compile(r"thread \d+ (.+?)\s+prio \S+ stack peak (\d+)%")
+STACK_FULL_PCT = 90             # a stack this full is one deep call from overflowing
 # Keys (`keys`): + held 1 s, * held 1.2 s from the live key state; UL = Home
 MONKEY_KEYS = ["U", "D", "L", "R", "S", "U+", "D+", "L+", "R+", "S+", "100", "400"]
 MONKEY_WEIGHTS = [5, 5, 5, 5, 4, 1, 1, 1, 1, 1, 2, 2]
@@ -596,6 +599,32 @@ class ClockWatch:
         return f"Clock against this PC: {off - base:+.0f} s over {(t1 - t0) / 3600:.1f} h{sets}"
 
 
+class StackPeaks:
+    """Each thread's stack high-water mark (`mem`: % of its stack), the
+    highest over the run. Read after every step, since a boot starts them
+    afresh; a thread that reaches STACK_FULL_PCT is a problem once."""
+
+    def __init__(self) -> None:
+        self.peak: dict[str, int] = {}
+
+    def add(self, lines: list[str]) -> list[str]:
+        problems = []
+        for m in (m for x in lines if (m := STACK_LINE.search(x))):
+            name, pct = m[1], int(m[2])
+            old = self.peak.get(name, 0)
+            if pct > old:
+                self.peak[name] = pct
+                if pct >= STACK_FULL_PCT > old:
+                    problems.append(f"thread {name}'s stack {pct}% used")
+        return problems
+
+    def line(self) -> str | None:
+        if not self.peak:
+            return None
+        return "Stack peaks (% used, the run's highest): " + ", ".join(
+            f"{n} {p}" for n, p in sorted(self.peak.items(), key=lambda kv: -kv[1]))
+
+
 class VideoStats:
     """The Video Player's messages (apps/plugins/videoplayer/stats.c): at a
     play's end (`end=`), sound underruns or too many dropped pictures fail
@@ -876,6 +905,7 @@ class RockboxTorture(TortureSuite):
         self.decodes = DecodeHashes()
         self.videos = VideoStats()
         self.clock = ClockWatch()
+        self.stacks = StackPeaks()
         self.booted = False             # a boot since the last clock reading
         self.linein_db: list[float] = []
         self.battery: list[tuple[float, int, int, bool]] = []
@@ -1020,7 +1050,7 @@ class RockboxTorture(TortureSuite):
 
     def after_step(self) -> list[str]:
         return (self.take_messages() + self.charge_check() + self.sink_check()
-                + self.clock_check())
+                + self.clock_check() + self.stacks.add(self.sh("mem")))
 
     def clock_offset(self) -> float | None:
         """The player's clock (`date`) less this PC's local time, s; None
@@ -1075,6 +1105,8 @@ class RockboxTorture(TortureSuite):
             lines.append(video)
         if clock := self.clock.line():
             lines.append(clock)
+        if stacks := self.stacks.line():
+            lines.append(stacks)
         if self.linein_db:
             lines.append(f"Line In tone: {min(self.linein_db):.1f}..{max(self.linein_db):.1f} "
                          f"dBFS over {len(self.linein_db)} steps")

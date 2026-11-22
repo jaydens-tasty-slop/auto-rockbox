@@ -1333,3 +1333,20 @@ def test_dac_problems() -> None:
     got = rt.dac_problems(base, r)
     assert [p.split(" ")[0] for p in got] == ["polarity", "L", "L", "R"], got
     assert "response" in got[2] and "THD+N" in got[3]
+
+
+def test_stack_peaks_keep_the_runs_highest() -> None:
+    """`mem` after each step: each thread's highest mark over the run (a
+    boot starts them again), names with spaces, and one problem per thread
+    once it nears full"""
+    s = rt.StackPeaks()
+    mem = ["core_alloc: available 1000, largest allocatable 900",
+           "  thread 0 main           prio 4/4 stack peak 41%",
+           "  thread 3 dev shell      prio 10/10 stack peak 60%"]
+    assert s.add(mem) == []
+    assert s.add(["  thread 0 main           prio 4/4 stack peak 12%",     # after a boot
+                  "  thread 3 dev shell      prio 10/10 stack peak 91%"]) == [
+        "thread dev shell's stack 91% used"]
+    assert s.add(["  thread 3 dev shell      prio 10/10 stack peak 95%"]) == []
+    assert s.line() == "Stack peaks (% used, the run's highest): dev shell 95, main 41"
+    assert rt.StackPeaks().line() is None
