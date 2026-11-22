@@ -106,13 +106,15 @@ class Bench:
     folder: str             # on the card, e.g. "/ts17test"
     row: int
     tone: str
+    tone_row: int           # the tone's row in the folder: after codecs/, video/ and any
+                            # settings files a torture left there (t_*.cfg)
 
     @classmethod
     def load(cls, ws: Workspace) -> Bench:
         conf = ws.section("targets", "ts17", "soak")
         directory = conf.opt_path("media") or ws.build_dir / "ts17-media"
         return cls(tuple(media.load(directory)), "/" + conf.string("folder").strip("/"),
-                   conf.integer("row"), conf.string("tone"))
+                   conf.integer("row"), conf.string("tone"), conf.integer("tone_row", TONE))
 
     def clips(self, sub: str) -> list[media.Entry]:
         """SUB's files in the browser's order"""
@@ -186,7 +188,7 @@ def _heard(step: StepContext, b: Boot, label: str, *, need: int = 6, stereo: boo
 def tone(step: StepContext) -> Outcome:
     """The tone file from the browser plays whole on Line In"""
     bench = Bench.load(step.target.ws)
-    b = boot(step, 40, _keys(bench.open_folder(), _pick(TONE)))
+    b = boot(step, 40, _keys(bench.open_folder(), _pick(bench.tone_row)))
     if b.outcome.lost:
         return b.outcome
     b.outcome.problems += track_problems(b.log, bench.card_path(bench.tone))
@@ -250,7 +252,7 @@ def wps(step: StepContext) -> Outcome:
     """The tone file, then random Left, Right and Select on the playback
     screen; no Up or Down: the volume is saved and would carry over"""
     bench = Bench.load(step.target.ws)
-    head = _keys(bench.open_folder(), _pick(TONE), 3000)
+    head = _keys(bench.open_folder(), _pick(bench.tone_row), 3000)
     keys = keys_random(step.rng, step.rng.randint(15, 30), "RLSRLRL", (300, 2500), head=head,
                        limit=step.target.keys_max)
     b = boot(step, 75, keys)
