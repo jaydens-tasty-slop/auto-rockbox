@@ -11,7 +11,7 @@ from auto_rockbox import fb, registry, shot
 from auto_rockbox.elf import Elf, Symbolizer
 from auto_rockbox.keys import KeyScriptError
 from auto_rockbox.shell import Reply
-from auto_rockbox.targets.ts17 import FB_SYMBOL, Ts17, adfu, devblock
+from auto_rockbox.targets.ts17 import FB_SYMBOL, Ts17, devblock, gadget
 from auto_rockbox.workspace import Workspace
 
 from . import Skip
@@ -90,7 +90,7 @@ def test_framebuffer_symbol_in_build() -> None:
 
 
 class _Link:
-    """adfu.Adfu over a dev block: the log ring and the last tick's record"""
+    """gadget.link() over a dev block: the log ring and the last tick's record"""
 
     def __init__(self, log: bytes, crumb: bytes) -> None:
         size = devblock.RING_BYTES
@@ -112,9 +112,9 @@ def test_read_log_after_a_hang() -> None:
     crumb = struct.pack("<IIIII", devblock.CRUMB_MAGIC, 4712, 0x10002344, 0x10001001, 0)
     t = Ts17(Workspace(Path("/nonexistent")))
     names = mock.patch.object(Symbolizer, "names", lambda _s, a: [f"f{x:x}" for x in a])
-    with names, mock.patch.object(adfu, "Adfu", lambda: _Link(b"track: /a.ac3\n", crumb)):
+    with names, mock.patch.object(gadget, "link", lambda: _Link(b"track: /a.ac3\n", crumb)):
         log = t.read_log(Path("x.elf"))
     assert log.endswith("last tick 4712: pc 10002344 f10002344, lr 10001001 f10001000\n"), log
     done = f"{devblock.RETURN_LINE} 5000\n".encode()
-    with names, mock.patch.object(adfu, "Adfu", lambda: _Link(done, crumb)):
+    with names, mock.patch.object(gadget, "link", lambda: _Link(done, crumb)):
         assert "last tick" not in t.read_log(Path("x.elf"))      # it returned: no hang

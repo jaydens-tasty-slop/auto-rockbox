@@ -4,12 +4,14 @@ check that keeps one Lark player's image out of the other."""
 from __future__ import annotations
 
 import importlib
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
 from auto_rockbox import registry
 from auto_rockbox.keys import KeyScriptError
-from auto_rockbox.targets.ts17 import Ts17, Ts17Error, nor
+from auto_rockbox.targets.ts17 import Ts17, Ts17Error, gadget, nor, power
 from auto_rockbox.targets.ts28 import Ts28
 from auto_rockbox.workspace import Workspace
 
@@ -57,3 +59,26 @@ def test_unit_check() -> None:
     other = Ts28(Workspace(Path("/w"), {"targets": {"ts28": {"model_tag": "xlx_TS28_B"}}}))
     with mock.patch.object(nor, "model_tag", return_value="xlx_TS28_B"):
         other.check_unit(session)
+
+
+def test_session_checks_first() -> None:
+    """A session on another Lark player refuses before anything else runs on
+    it (2026-11-21: a TS28 run read a TS17's battery, then refused)"""
+    session = mock.Mock()
+
+    @contextmanager
+    def connect(*_a: object, **_k: object) -> Generator[mock.Mock]:
+        yield session
+
+    guard = mock.Mock()
+    with (mock.patch.object(gadget, "connect", connect),
+          mock.patch.object(nor, "model_tag", return_value=Ts17.model_tag),
+          mock.patch.object(power, "guard", guard)):
+        try:
+            Ts28(Workspace(Path("/w"))).battery()
+        except Ts17Error as e:
+            assert "Nothing written" in str(e)
+        else:
+            raise AssertionError("the TS28 target used a TS17")
+    guard.assert_not_called()
+    session.run.assert_not_called()

@@ -78,7 +78,7 @@ class Ts28(Ts17):
         if PSRAM_BASE <= addr < PSRAM_BASE + PSRAM_SIZE:
             addr += PSRAM_UNCACHED - PSRAM_BASE
         out = bytearray()
-        with gadget.connect(self.ws) as s:
+        with self.session() as s:
             ops = gadget.Ops()
             for reg, val in PSRAM_MAP:
                 ops.w32(reg, val)

@@ -70,9 +70,9 @@ class Ts17(Target):
                      download mode: every Actions player's boot ROM is
                      10d6:10d6, and with two on the bus an unpinned target
                      refuses to pick one (default: none)
-        model_tag    the model text at NOR 0x1338 that every write checks first,
-                     so the tools never write one Lark player's image into
-                     another (default: the class's, from the player's backup)
+        model_tag    the model text at NOR 0x1338 that every gadget session
+                     checks first, so the tools never work on one Lark player
+                     as another (default: the class's, from the player's backup)
         bt_address   the player's BD_ADDR: torture's bt-* scenarios (with
                      [bluetooth] sink and adapter); default none
         menu_coverage = "<paths.build>/menu-coverage-ts17.json"
@@ -123,10 +123,18 @@ class Ts17(Target):
             raise Ts17Error(f"the player in download mode is {got!r}, not the {self.name} "
                             f"({want!r}): another Lark player on USB? Nothing written")
 
+    @contextmanager
+    def session(self, wait_s: float = 5.0, keep: int = 0) -> Generator[gadget.Session]:
+        """A gadget session (gadget.connect) on this target's player only:
+        the model is checked before anything else runs"""
+        with gadget.connect(self.ws, wait_s, keep) as s:
+            self.check_unit(s)
+            yield s
+
     def before_run(self, req: RunRequest) -> None:
         devblock.check_settings(req.settings)   # bad settings fail before any device call
         devblock.run_config(self.run_config(req))
-        with gadget.connect(self.ws) as s:
+        with self.session() as s:
             _note(power.guard(s).describe())
 
     def launch(self, req: RunRequest) -> None:
@@ -138,8 +146,7 @@ class Ts17(Target):
         if len(cells) > nor.FW0_SYS_SIZE:
             raise Ts17Error(f"{req.image.name}: {len(cells):#x} bytes do not fit fw0_sys "
                             f"({nor.FW0_SYS_SIZE:#x})")
-        with gadget.connect(self.ws) as s:
-            self.check_unit(s)
+        with self.session() as s:
             n = nor.write_cells(s, nor.FW0_SYS, cells, progress=_note)
             _note(f"{n} of {len(cells) // nor.SECTOR} sectors rewritten")
             s.link.write(devblock.CFG, config)
@@ -176,10 +183,10 @@ class Ts17(Target):
         """The dev log; after a fault the image logged, where it was; without
         its return line (a hang the recovery watchdog reset), a last line with
         where the image's last tick found the CPU"""
-        with adfu.Adfu() as link:
-            total, size = devblock.ring_size(link.read(devblock.LOG, 12))
-            ring = link.read(devblock.LOG + devblock.LOG_HEADER, size)
-            last = devblock.crumb(link.read(devblock.CRUMB, devblock.CRUMB_SIZE))
+        with gadget.link() as rom:
+            total, size = devblock.ring_size(rom.read(devblock.LOG, 12))
+            ring = rom.read(devblock.LOG + devblock.LOG_HEADER, size)
+            last = devblock.crumb(rom.read(devblock.CRUMB, devblock.CRUMB_SIZE))
         text = devblock.log_text(total, ring)
         names = Symbolizer(elf or self.image(), self.ws.tool("addr2line")).names
         text += devblock.fault_notes(text, names)
@@ -204,16 +211,16 @@ class Ts17(Target):
     def _framebuffer_bytes(self, addr: int, size: int) -> bytes:
         """Plain ROM reads of SRAM; a gadget run (the charger guard, `nor`)
         overwrites the buffer's start, which after_run puts back"""
-        with adfu.Adfu() as link:
-            return link.read(addr, size)
+        with gadget.link() as rom:
+            return rom.read(addr, size)
 
     def after_run(self, req: RunRequest, returned: bool) -> None:
         if returned:
-            with gadget.connect(self.ws, keep=FB_KEEP) as s:
+            with self.session(keep=FB_KEEP) as s:
                 _note(power.guard(s).describe())
 
     def battery(self) -> Battery:
-        with gadget.connect(self.ws) as s:
+        with self.session() as s:
             st = power.guard(s)
         return Battery(st.millivolts, True, st.describe())
 

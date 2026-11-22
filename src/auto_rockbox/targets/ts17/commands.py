@@ -7,7 +7,7 @@ import sys
 import time
 from argparse import Namespace
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -18,9 +18,9 @@ from .gadget import Ops, Session
 
 @runtime_checkable
 class Unit(Protocol):
-    """A Lark target that can tell whether the player on USB is its own"""
+    """A Lark target, whose sessions refuse a player on USB not its own"""
 
-    def check_unit(self, s: Session) -> None: ...
+    def session(self, wait_s: float = 5.0, keep: int = 0) -> AbstractContextManager[Session]: ...
 
 
 WAIT_S = 30.0                   # a command may be typed while the player is coming back
@@ -41,8 +41,11 @@ def number(s: str) -> int:
 
 @contextmanager
 def _session(ctx: Context) -> Generator[Session]:
-    """The device lock and a gadget session, with the charger guarded first"""
-    with ctx.t.lock(), gadget.connect(ctx.ws, WAIT_S) as s:
+    """The device lock and a gadget session on the target's own player, with
+    the charger guarded first"""
+    if not isinstance(ctx.t, Unit):
+        raise TypeError(f"{ctx.t.name}: not a Lark target")
+    with ctx.t.lock(), ctx.t.session(WAIT_S) as s:
         print(power.guard(s).describe(), file=sys.stderr)
         yield s
 
@@ -54,9 +57,6 @@ def _progress(msg: str) -> None:
 def _write(ctx: Context, start: int, cells: bytes, args: Namespace,
            rescue: bool | None = None) -> None:
     with _session(ctx) as s:
-        if not isinstance(ctx.t, Unit):
-            raise TypeError(f"{ctx.t.name}: not a Lark target")
-        ctx.t.check_unit(s)
         n = nor.write_cells(s, start, cells, boot=args.boot,
                             rescue=args.rescue if rescue is None else rescue,
                             stock_data=args.stock_data, progress=print)
@@ -199,8 +199,8 @@ def reboot(ctx: Context, args: Namespace) -> int:
 def mem(ctx: Context, args: Namespace) -> int:
     """Plain ROM reads: no gadget runs, so RAM is as the last run left it
     (the framebuffer at 0x01040000, the dev block at 0x01143000)."""
-    with ctx.t.lock(), adfu.Adfu(WAIT_S) as link:
-        data = link.read(args.addr, args.size)
+    with ctx.t.lock(), gadget.link(WAIT_S) as rom:
+        data = rom.read(args.addr, args.size)
     args.file.write_bytes(data)
     print(f"read {args.size:#x} bytes from {args.addr:#010x} into {args.file}")
     return 0

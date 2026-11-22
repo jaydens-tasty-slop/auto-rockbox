@@ -33,6 +33,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Self
 
+from ...lock import DeviceLock
 from ...workspace import Workspace
 from .adfu import Adfu, Ts17Error, present
 
@@ -260,12 +261,25 @@ class Session:
                 time.sleep(0.2)
 
 
+# Every Lark player's download mode is 10d6:10d6 and each target locks only
+# its own name: one lock for the boot ROM's link, whichever player answers
+DOWNLOAD_LOCK = "lark-download"
+
+
+@contextmanager
+def link(wait_s: float = 5.0) -> Generator[Adfu]:
+    """The boot ROM's link, one process at a time; never nested"""
+    with DeviceLock(DOWNLOAD_LOCK), Adfu(wait_s) as rom:
+        yield rom
+
+
 @contextmanager
 def connect(ws: Workspace, wait_s: float = 5.0, keep: int = 0) -> Generator[Session]:
     """A session; KEEP bytes of the gadget's output block are put back
-    afterwards (Rockbox's framebuffer starts there)"""
-    with Adfu(wait_s) as link:
-        saved = link.read(GADGET_OUT, keep) if keep else b""
-        yield Session(link, Gadgets(ws))
+    afterwards (Rockbox's framebuffer starts there). Targets use their
+    session(), which checks the player's model first."""
+    with link(wait_s) as rom:
+        saved = rom.read(GADGET_OUT, keep) if keep else b""
+        yield Session(rom, Gadgets(ws))
         if saved:
-            link.write(GADGET_OUT, saved)
+            rom.write(GADGET_OUT, saved)
