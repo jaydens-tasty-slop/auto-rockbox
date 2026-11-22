@@ -373,7 +373,7 @@ def test_home_leaves_the_video_player_by_its_exit() -> None:
             assert s.home()
         keys = [c[5:] for c in p.dev.sent[sent:] if c.startswith("keys ")]
         word = rt.VIDEO_EXIT.split()
-        assert keys == word[:word.index("R") + 2] + ["UL 500 UL 500"], keys
+        assert keys == [*word[:word.index("R") + 2], "UL 500 UL 500"], keys
 
 
 def homeonce_case(opened: int, home_works: bool) -> tuple[list[str], list[str]]:
