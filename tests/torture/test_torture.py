@@ -275,10 +275,11 @@ def test_skips_what_the_player_lacks() -> None:
 
 
 def test_video_opens_from_the_browser() -> None:
-    """the clip opened as a user does: `browse` sets where Files opens, Files
-    from the main menu; Files that doesn't open, or a browser that doesn't
-    list it (its type not the Video Player's), fails the step and opens
-    nothing; listed, Select opens it, and the menu's Quit leaves it"""
+    """the clip opened as a user does: home (leaving a browser would save its
+    file over it), `browse` sets where Files opens, Files from the main menu;
+    Files that doesn't open, or a browser that doesn't list it (its type not
+    the Video Player's), fails the step and opens nothing; listed, Select
+    opens it, and the menu's Quit leaves it"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         answer = p.dev.answer
         shown = {"item": "other clip", "files": False}
@@ -316,7 +317,8 @@ def test_video_opens_from_the_browser() -> None:
             out = step_outcome(s, "video")
         assert out.problems == [], out.problems
         cmds = p.dev.sent[sent:]
-        assert cmds.index(f"browse {rt.VIDEO_DIR}/clip.avi") < cmds.index("keys S 2500")
+        browse = cmds.index(f"browse {rt.VIDEO_DIR}/clip.avi")
+        assert cmds.index("keys UL 500 UL 500") < browse < cmds.index("keys S 2500")
         assert "keys S" in cmds
         assert not any(c.startswith("run ") for c in cmds)
 

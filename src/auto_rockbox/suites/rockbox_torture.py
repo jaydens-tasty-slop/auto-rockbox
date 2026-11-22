@@ -2371,6 +2371,9 @@ def video(t: RockboxTorture) -> str | None:
     # where Left is Up, and Right picked an option that kept the menu)
     t.sh(f"rm {VIDEO_CFG}")
     h = t.health()
+    # Home first: leaving a browser (the last video's) saves its file over
+    # where Files opens (TS17 ac video steps 2-18 opened on the last clip)
+    t.home()
     t.sh(f"browse {VIDEO_DIR}/{v}")     # where Files opens next, as Show in Files
     if t.menu("files") != ACT_FILEBROWSER:
         t.menu_fail(f"Files did not open for {v}")
