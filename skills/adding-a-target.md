@@ -164,6 +164,11 @@ the workspace's `[plugins] modules`.
 - **Locks**: `Target.lock()` serialises device access across processes.
   Hold it around every transfer, never across a whole run that another tool
   might need to interrupt.
+- **Players that share USB IDs** (one SoC family's boot ROM, as the TS17's
+  and TS28's 10d6:10d6): lock the transport, not only the target's name
+  (`gadget.link()`), and check the unit's identity (a model string in flash)
+  when a session opens, before any other command: even a battery read
+  writes registers on whichever player answered.
 
 Check with `uv run ruff check src`, `uv run ty check`, the target's tests
 under `tests/<name>/`, and then one real `arb <name> run` with `--shots`,
