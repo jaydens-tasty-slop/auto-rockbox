@@ -14,7 +14,7 @@ no fault record or thread snapshot).
 from __future__ import annotations
 
 from ...elf import Elf
-from ...suites.rockbox_torture import BT_PC, FM_MONITOR, RockboxTorture
+from ...suites.rockbox_torture import ALARM_WAKE, BT_PC, FM_MONITOR, RockboxTorture
 from ...suites.torture import player_suite
 
 COLD_RETURN = "lark_dev_default_return_s"   # dev-lark.c: LARK_DEFAULT_RETURN_S
@@ -25,7 +25,7 @@ class Ts17Torture(RockboxTorture):
     """The torture run on the TS17. Config: as RockboxTorture's ([targets.ts17]
     bt_address, menu_coverage)."""
 
-    features = RockboxTorture.features | {FM_MONITOR}
+    features = RockboxTorture.features | {FM_MONITOR, ALARM_WAKE}
 
     def boot_settings(self) -> dict[str, str]:
         # The TS17 connects to this PC at boot when its Bluetooth is on, and
