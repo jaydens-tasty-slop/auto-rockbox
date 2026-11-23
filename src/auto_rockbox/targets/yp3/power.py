@@ -23,7 +23,8 @@ from .rom import DeviceError, Rom, wait_rom
 
 PMU_CHARGE = 0x17           # bit 2 (CHARGE_ON): the charger on
 CHARGE_ON = 0x04
-PMU_ADC = 0x47              # bit 4 (ADC_SAMPLE) set: sample the battery into PMU_BATTERY
+PMU_ADC = 0x47              # bit 0 (ADC_ON): measurement on; bit 4 (ADC_SAMPLE): sample
+ADC_ON = 0x01               # the battery into PMU_BATTERY
 ADC_SAMPLE = 0x10
 PMU_BATTERY = 0x2E          # the battery sample, low 7 bits
 PMU_POWER = 0x2A            # bit 2 (EXT_POWER): external (USB) power present
@@ -38,7 +39,13 @@ def millivolts(raw: int) -> int:
 
 
 def read_millivolts(rom: Rom) -> int:
+    # A PMU that lost power (flat cell, a power switch off) comes back with
+    # ADC_ON clear and samples 0. Set it in a write of its own (with
+    # ADC_SAMPLE, nothing converts) and leave it set, as stock does.
     r47 = rom.pmu_read(PMU_ADC)
+    if not r47 & ADC_ON:
+        r47 |= ADC_ON
+        rom.pmu_write(PMU_ADC, r47)
     rom.pmu_write(PMU_ADC, r47 | ADC_SAMPLE)
     time.sleep(0.05)
     raw = rom.pmu_read(PMU_BATTERY)
