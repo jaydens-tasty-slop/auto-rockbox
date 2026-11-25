@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import sys
+import time
 from argparse import Namespace
 from pathlib import Path
 
 from .. import fb, registry
 from ..errors import UsageError
+from ..recovery_request import RecoveryRequestError, request_recovery
 from ..registry import Context, arg, command
 from ..run import parse_settings, report, run
 from ..shot import screenshot
@@ -84,6 +86,25 @@ def sh(ctx: Context, args: Namespace) -> int:
     if reply.timed_out:
         print("timeout", file=sys.stderr)
     return 0 if reply.ok else 1
+
+
+@command("recovery", help="ask the running build over USB to restart in the player's recovery "
+         "mode (builds with HAVE_REBOOT_RECOVERY; in disk mode unmount the card first)",
+         needs={"usb"})
+def recovery(ctx: Context, args: Namespace) -> int:
+    t = ctx.t
+    if t.usb_product is None:
+        print(f"{t.name}: no USB product ID for the dev build", file=sys.stderr)
+        return 1
+    try:
+        request_recovery(t.usb_product)
+    except RecoveryRequestError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print("recovery requested")
+    back = t.wait_return(time.monotonic() + 30, lambda: None)
+    print("back in recovery" if back else "did not return")
+    return 0 if back else 1
 
 
 @command("shot", help="screenshot of the running player through the dev shell",

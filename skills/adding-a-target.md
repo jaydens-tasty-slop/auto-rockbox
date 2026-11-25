@@ -88,6 +88,14 @@ bring-up. The firmware arms it at its earliest entry, with the reason that
 makes the ROM wait for USB. Then any hang comes back to the host without a
 hand on the player.
 
+**Recovery request.** Define `HAVE_REBOOT_RECOVERY` and implement
+`system_reboot_recovery()`, the reset into the loader's USB mode the host
+flashes in. Rockbox then answers a vendor request in any USB mode
+(`firmware/usbstack/usb_core.c`): `arb TARGET recovery` brings a running
+build back in seconds, and the soak's `recovery` scenario checks it (it
+skips builds without the function). A reset that clears RAM takes the dev
+log with it.
+
 ## Host side: the Target
 
 ```python

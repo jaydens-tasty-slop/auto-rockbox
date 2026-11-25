@@ -19,6 +19,7 @@ import itertools
 import re
 import shutil
 import sys
+import threading
 import time
 import wave
 from argparse import Namespace
@@ -32,8 +33,10 @@ import numpy as np
 from PIL import Image
 
 from .. import camera, card, engine, fmcheck, linein, webcam
+from ..elf import Elf
 from ..engine import Outcome, StepContext, Suite, scenario
 from ..errors import ArbError
+from ..recovery_request import RecoveryRequestError, answers_request, present, request_recovery
 from ..registry import Context, arg, command
 from ..run import parse_settings, run
 from ..target import RunRequest, Target
@@ -52,6 +55,9 @@ CRASH_PANIC = "dev crash test 42"
 POWEROFF = ("poweroff test: posting SYS_POWEROFF", "power_off() (dry run): back to the host")
 SDTEST = re.compile(r"sdtest \d+ KiB.* errors (-?\d+)")
 STORAGE_S = 120         # the card's time on this PC for its check
+RECOVERY_S = 120        # the recovery step's run time, should the request go unanswered
+RECOVERY_SETTLE_S = 5   # the request this long after the player shows up on USB
+RECOVERY_BACK_S = 45    # request to the step's end (the return, then the log read), at most
 FLICK_ROWS = 60         # the flick step's list: empty folders in /flick
 FLICK_FPS = 30          # a coast's floor (a refresh is 45 to 60 a second)
 FLING = re.compile(r"^fling (-?\d+) px/s( \(boosted\))?", re.M)
@@ -233,6 +239,58 @@ def usb_hash(step: StepContext) -> Outcome:
             "(with the mount)")
     return Outcome([] if got == want else [f"read back sha256 {got[:16]}, wrote {want[:16]}"],
                    note=note, output=f"{note}\nwrote {want}\nread  {got}\n")
+
+
+@scenario("recovery", suite="soak", area="usb", weight=1, needs={"usb"})
+def recovery(step: StepContext) -> Outcome:
+    """The host's recovery request (builds with HAVE_REBOOT_RECOVERY) with
+    the dev shell or the card on USB, at random: acknowledged, and the
+    player back in its recovery mode long before its return time (the
+    reset may take the dev log with it)"""
+    t, image = step.target, suite(step).image
+    product = t.usb_product
+    if product is None or image.suffix != ".elf" or not answers_request(Elf(image)):
+        return Outcome(note="skipped: the build does not answer the recovery request",
+                       skipped=True)
+    mode = step.rng.choice(["1", "storage"])
+    stop = threading.Event()
+    sent: list[datetime] = []
+    failed: list[str] = []
+
+    def request() -> None:
+        while not present(product):
+            if stop.wait(0.5):
+                return
+        if stop.wait(RECOVERY_SETTLE_S):
+            return
+        try:
+            request_recovery(product)
+            sent.append(datetime.now(UTC))
+        except RecoveryRequestError as e:
+            failed.append(str(e))
+
+    sender = threading.Thread(target=request, daemon=True)
+    sender.start()
+    try:
+        b = boot(step, RECOVERY_S, settings={"usb": mode}, ends_early=True)
+    finally:
+        stop.set()
+        sender.join()
+    out = b.outcome
+    out.note = f"usb={mode}"
+    if out.lost:
+        return out
+    if failed:
+        out.problems.append(f"request: {failed[0]}")
+    elif not sent:
+        out.problems.append("the player never showed up on USB")
+    else:
+        back_s = (b.t1 - sent[0]).total_seconds()
+        out.note += f": done {back_s:.0f} s after the request"
+        if back_s > RECOVERY_BACK_S:
+            out.problems.append(f"back {back_s:.0f} s after the request (at most "
+                                f"{RECOVERY_BACK_S} s; the return time is {RECOVERY_S} s)")
+    return out
 
 
 @scenario("udelay", suite="soak", area="boot", weight=1)

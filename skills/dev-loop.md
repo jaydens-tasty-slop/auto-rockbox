@@ -56,7 +56,10 @@ A boot with no return has one way back without a hand: the shell's `rom`
 (`arb TARGET sh rom`) puts the player in its loader again. So check the
 shell answers (`arb TARGET sh uptime`) before a `run IMAGE 0`; a player
 whose tty the host can't open yet (no udev rule) gets a long finite return
-instead, or it waits for someone to reset it.
+instead, or it waits for someone to reset it. A build with
+`HAVE_REBOOT_RECOVERY` also comes back on `arb TARGET recovery`, a USB
+request it answers in disk mode too (unmount the card first); on the YP3
+the reset clears the dev log.
 
 ## Reading results
 
