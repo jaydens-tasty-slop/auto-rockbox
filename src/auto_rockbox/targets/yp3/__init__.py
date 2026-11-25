@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
 from ... import card
-from ...elf import Symbolizer
+from ...elf import Elf, Symbolizer
+from ...recovery_request import RecoveryRequestError, answers_request, request_recovery
 from ...registry import register_target
 from ...shell import Shell, find_tty
 from ...target import Battery, Lcd, RunRequest, Target
@@ -250,7 +251,8 @@ class Yp3(Target):
     @contextmanager
     def mass_storage(self, seconds: int, image: Path | None = None) -> Generator[Path]:
         """Boots IMAGE (default: config `elf`) with usb=storage (speaker off)
-        for SECONDS"""
+        for SECONDS; a build that answers the recovery request comes back
+        as soon as the caller is done (the card unmounted by then)"""
         req = RunRequest(image or self.default_elf, seconds,
                          settings={"usb": "storage", "speaker": "0"})
         self.to_rom()
@@ -263,6 +265,9 @@ class Yp3(Target):
                 yield card.wait(uuid, timeout=240, product=self.usb_product,
                                 alive=lambda: all(d == booted for d in rom_devices()))
             finally:
+                if req.image.suffix == ".elf" and answers_request(Elf(req.image)):
+                    with suppress(RecoveryRequestError):    # not up: its return time
+                        request_recovery(SHELL_PID)
                 returned = self.wait_return(t0 + seconds + self.return_margin, lambda: None)
                 self.after_run(req, returned)
 
