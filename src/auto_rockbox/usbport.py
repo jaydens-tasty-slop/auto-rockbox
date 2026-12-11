@@ -15,7 +15,8 @@ absent; the way-back waits give a pinned player's one a reset and its
 configuration once before they give up (Deadline, unstick, revive).
 
 Everything but open() and revive() reads sysfs (and /dev/disk/by-uuid's
-links) only, so it never disturbs a device; open() hands the one found to
+links and udev's database of filesystem types) only, so it never disturbs
+a device; open() hands the one found to
 pyusb.
 """
 
@@ -43,6 +44,7 @@ SYSFS = Path("/sys/bus/usb/devices")
 TTYS = Path("/sys/class/tty")
 BLOCKS = Path("/sys/block")
 BY_UUID = Path("/dev/disk/by-uuid")
+UDEV_DATA = Path("/run/udev/data")      # udev's probe results, b<major>:<minor>
 PORT_NAME = re.compile(r"\d+-\d+(\.\d+)*")     # a device's sysfs name: bus, then the port path
 METER = "fnb58"                     # the power meter's config section and lease
 USBDEVFS_SETCONFIGURATION = 0x80045505  # _IOR('U', 5, unsigned int), linux/usbdevice_fs.h
@@ -160,6 +162,7 @@ class UsbDevice:
     ttys: tuple[str, ...]               # its serial ports
     disks: tuple[tuple[str, str], ...]  # (block device, filesystem UUID or "")
     configured: bool = True             # False: stuck()
+    filesystems: tuple[tuple[str, str], ...] = ()   # (block device, type) where udev found one
 
 
 def port_key(name: str) -> tuple[int, ...]:
@@ -170,6 +173,17 @@ def port_key(name: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.split(r"[-.]", name))
 
 
+def fstype(block: Path) -> str:
+    """The filesystem type udev found on BLOCK (its sysfs node: vfat,
+    exfat, ...), "" if none or unknown"""
+    try:
+        data = (UDEV_DATA / f"b{(block / 'dev').read_text().strip()}").read_text()
+    except OSError:
+        return ""
+    m = re.search(r"^E:ID_FS_TYPE=(.*)$", data, re.M)
+    return m[1] if m else ""
+
+
 def devices() -> list[UsbDevice]:
     """Every USB device the PC sees (not the root hubs), by port"""
     ttys: dict[str, list[str]] = {}
@@ -177,11 +191,15 @@ def devices() -> list[UsbDevice]:
         ttys.setdefault(name, []).append(dev)
     uuids = {link.readlink().name: link.name for link in BY_UUID.glob("*")}
     disks: dict[str, list[tuple[str, str]]] = {}
+    filesystems: dict[str, list[tuple[str, str]]] = {}
     for b in sorted(BLOCKS.glob("*")):
         if name := owner(b):
             parts = sorted(p.name for p in b.glob(f"{b.name}*") if (p / "partition").is_file())
             disks.setdefault(name, []).extend((f"/dev/{n}", uuids.get(n, ""))
                                               for n in (b.name, *parts))
+            filesystems.setdefault(name, []).extend(
+                (f"/dev/{n}", fs) for n in (b.name, *parts)
+                if (fs := fstype(b if n == b.name else b / n)))
     out = []
     for d in sorted((d for d in SYSFS.glob("*") if PORT_NAME.fullmatch(d.name)),
                     key=lambda d: port_key(d.name)):
@@ -192,7 +210,7 @@ def devices() -> list[UsbDevice]:
             _attr(d, "bDeviceClass") == "09",
             frozenset(_attr(i, "bInterfaceClass") for i in d.glob(f"{d.name}:*")),
             tuple(ttys.get(d.name, ())), tuple(disks.get(d.name, ())),
-            bool(_attr(d, "bConfigurationValue"))))
+            bool(_attr(d, "bConfigurationValue")), tuple(filesystems.get(d.name, ()))))
     return out
 
 

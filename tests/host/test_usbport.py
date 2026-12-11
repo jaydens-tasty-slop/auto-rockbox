@@ -87,12 +87,17 @@ class Bench(unittest.TestCase):
             / "sdb" / "sdb1"
         part.mkdir()
         (part / "partition").write_text("1\n")
+        (part / "dev").write_text("8:17\n")
+        udev = root.parent / "udev"
+        udev.mkdir()
+        (udev / "b8:17").write_text("S:disk/by-uuid/BBE0-E65F\nE:ID_FS_TYPE=vfat\n")
         node(blocks / "nvme0n1", base / "pci" / "nvme0n1")
         (uuids / "BBE0-E65F").symlink_to("../../sdb1")
         for patch in (mock.patch.object(usbport, "SYSFS", root),
                       mock.patch.object(usbport, "TTYS", ttys),
                       mock.patch.object(usbport, "BLOCKS", blocks),
                       mock.patch.object(usbport, "BY_UUID", uuids),
+                      mock.patch.object(usbport, "UDEV_DATA", udev),
                       mock.patch.object(tempfile, "tempdir", str(locks))):
             patch.start()
             self.addCleanup(patch.stop)
@@ -187,6 +192,7 @@ class Bench(unittest.TestCase):
         assert player == UsbDevice("5-3.4", "1209:0001", "Rockbox media player", "", False,
                                    frozenset({"02", "0a"}), ("/dev/ttyACM1",), ())
         assert disk.disks == (("/dev/sdb", ""), ("/dev/sdb1", "BBE0-E65F")), disk
+        assert disk.filesystems == (("/dev/sdb1", "vfat"),), "the whole disk has no filesystem"
         assert got[2].product == "USB Boot" and got[2].serial == SL6806
 
     def test_meter(self) -> None:

@@ -24,8 +24,10 @@ from auto_rockbox.workspace import ConfigError, Workspace
 
 def dev(name: str, ids: str, product: str = "", serial: str = "", *,
         classes: tuple[str, ...] = ("ff",), ttys: tuple[str, ...] = (),
-        disks: tuple[tuple[str, str], ...] = (), hub: bool = False) -> UsbDevice:
-    return UsbDevice(name, ids, product, serial, hub, frozenset(classes), ttys, disks)
+        disks: tuple[tuple[str, str], ...] = (), hub: bool = False,
+        filesystems: tuple[tuple[str, str], ...] = ()) -> UsbDevice:
+    return UsbDevice(name, ids, product, serial, hub, frozenset(classes), ttys, disks,
+                     filesystems=filesystems)
 
 
 DEVICES = [
@@ -106,11 +108,14 @@ CARDS = {"4A21-0000": {"label": "M7", "player": "m7", "note": "stock, exFAT"},
          "0C47-FBCA": {"label": "TS17"}}
 CARD_DEVICES = [
     dev("5-3.4", "14cd:1212", "Mass Storage Device", classes=("08",),
-        disks=(("/dev/sdd", ""), ("/dev/sdd1", "4A21-0000"))),
+        disks=(("/dev/sdd", ""), ("/dev/sdd1", "4A21-0000")),
+        filesystems=(("/dev/sdd1", "exfat"),)),
     dev("5-3.5", "14cd:1212", "Mass Storage Device", classes=("08",),
-        disks=(("/dev/sde", ""), ("/dev/sde1", "1234-ABCD"))),
+        disks=(("/dev/sde", ""), ("/dev/sde1", "1234-ABCD")),
+        filesystems=(("/dev/sde1", "vfat"),)),
     dev("5-3.10", "1209:0002", "Rockbox media player", classes=("08",),
-        disks=(("/dev/sdb", ""), ("/dev/sdb1", "BBE0-E65F"))),
+        disks=(("/dev/sdb", ""), ("/dev/sdb1", "BBE0-E65F")),
+        filesystems=(("/dev/sdb1", "vfat"),)),
 ]
 
 
@@ -144,11 +149,12 @@ class Cards(unittest.TestCase):
         assert bench.conflicts == [], bench.conflicts
         got = ports.lines(CARD_DEVICES, bench)
         assert got == [
-            '5-3.4        [H1]  14cd:1212  USB disk: /dev/sdd, /dev/sdd1 4A21-0000 [card M7]  '
+            '5-3.4        [H1]  14cd:1212  USB disk: /dev/sdd, /dev/sdd1 4A21-0000 exfat '
+            "[card M7] (exfat: Rockbox can't mount it; back it up and format FAT32)  "
             '"Mass Storage Device"',
-            '5-3.5        14cd:1212  USB disk: /dev/sde, /dev/sde1 1234-ABCD (unknown card)  '
+            '5-3.5        14cd:1212  USB disk: /dev/sde, /dev/sde1 1234-ABCD vfat (unknown card)  '
             '"Mass Storage Device"',
-            '5-3.10       1209:0002  USB disk: /dev/sdb, /dev/sdb1 BBE0-E65F [card YP3] '
+            '5-3.10       1209:0002  USB disk: /dev/sdb, /dev/sdb1 BBE0-E65F vfat [card YP3] '
             '(card of yp3)  "Rockbox media player"',
         ], "\n".join(got)
 
@@ -157,14 +163,17 @@ class Cards(unittest.TestCase):
         pinned and unknown UUIDs [cards] lacks"""
         got = ports.card_lines(CARD_DEVICES, card_bench())
         assert got == [
-            'LABEL  UUID       PLAYER  NOTE          WHERE',
-            'M7     4A21-0000  m7      stock, exFAT  5-3.4 [H1] /dev/sdd1 "Mass Storage Device"',
-            'TS17   0C47-FBCA                        not on USB',
-            'YP3    bbe0-e65f  yp3                   5-3.10 /dev/sdb1 "Rockbox media player"',
-            'YP3-S  D7F3-0677  yp3s                  not on USB',
+            'LABEL  UUID       FS     PLAYER  NOTE          WHERE',
+            'M7     4A21-0000  exfat  m7      stock, exFAT  5-3.4 [H1] /dev/sdd1 '
+            '"Mass Storage Device" '
+            "(exfat: Rockbox can't mount it; back it up and format FAT32)",
+            'TS17   0C47-FBCA                               not on USB',
+            'YP3    bbe0-e65f  vfat   yp3                   5-3.10 /dev/sdb1 '
+            '"Rockbox media player"',
+            'YP3-S  D7F3-0677         yp3s                  not on USB',
             'not in [cards]:',
             '  0035-EA7D  (card of ts28)  not on USB',
-            '  1234-ABCD  (unknown card)  5-3.5 /dev/sde1 "Mass Storage Device"',
+            '  1234-ABCD  vfat  (unknown card)  5-3.5 /dev/sde1 "Mass Storage Device"',
         ], "\n".join(got)
         assert ports.card_lines([], ports.Bench()) == ["no [cards] in the workspace"]
 
@@ -188,10 +197,11 @@ class Cards(unittest.TestCase):
         with mock.patch.object(ports.usbport, "devices", return_value=CARD_DEVICES[:1]):
             out = arb(ws, "ports").splitlines()
             assert out[0].startswith("5-3.4        14cd:1212  USB disk: /dev/sdd, "
-                                     "/dev/sdd1 4A21-0000 [card M7]"), out
+                                     "/dev/sdd1 4A21-0000 exfat [card M7]"), out
             assert out[-1] == conflict, out
             out = arb(ws, "cards").splitlines()
-            assert out[1].endswith('5-3.4 /dev/sdd1 "Mass Storage Device"'), out
+            assert out[1].endswith('5-3.4 /dev/sdd1 "Mass Storage Device" (exfat: Rockbox '
+                                   "can't mount it; back it up and format FAT32)"), out
             assert out[-1] == conflict, out
 
     def test_bad_table(self) -> None:

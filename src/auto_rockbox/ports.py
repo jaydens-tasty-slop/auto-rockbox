@@ -122,6 +122,22 @@ class Bench:
                         + ([f"(card of {', '.join(pins)})"] if pins else [])) or "(unknown card)"
 
 
+ROCKBOX_FS = "vfat"              # Rockbox mounts FAT (12/16/32) only
+
+
+def fs_warning(fs: str) -> str:
+    """What a card's filesystem FS means for Rockbox, "" when it can mount it"""
+    if not fs or fs == ROCKBOX_FS:
+        return ""
+    return f"({fs}: Rockbox can't mount it; back it up and format FAT32)"
+
+
+def disk_text(dev: str, uuid: str, fs: str, bench: Bench) -> str:
+    """A disk as `arb ports` and `arb cards` show it"""
+    return " ".join(f for f in (dev, uuid, fs, bench.card(uuid) if uuid else "",
+                                fs_warning(fs) if uuid else "") if f)
+
+
 def what(d: UsbDevice, bench: Bench) -> list[str]:
     """What D is, as far as its IDs, interfaces and the bench tell"""
     out = []
@@ -137,7 +153,8 @@ def what(d: UsbDevice, bench: Bench) -> list[str]:
     if int(vid, 16) == fnb58.VID and (model := fnb58.MODELS.get(int(pid, 16))):
         out.append(model)
     if MASS_STORAGE in d.classes:
-        disks = [dev + (f" {uuid} {bench.card(uuid)}" if uuid else "") for dev, uuid in d.disks]
+        fss = dict(d.filesystems)
+        disks = [disk_text(dev, uuid, fss.get(dev, ""), bench) for dev, uuid in d.disks]
         out.append(f"USB disk: {', '.join(disks)}" if disks else "mass storage, no disk")
     if d.hub:
         out.append("hub")
@@ -176,19 +193,23 @@ def card_lines(devices: list[UsbDevice], bench: Bench) -> list[str]:
     lacks and every USB disk with a UUID neither names"""
     where: dict[str, list[str]] = {}            # UUID (lower case): where it is
     uuids: dict[str, str] = {}                  # UUID (lower case): as the disk gives it
+    fss: dict[str, str] = {}                    # UUID (lower case): its filesystem type
     for d in devices:
+        types = dict(d.filesystems)
         for dev, uuid in d.disks:
             if uuid:
+                fss[uuid.lower()] = types.get(dev, "")
                 label = f" [{bench.labels[d.name]}]" if d.name in bench.labels else ""
                 where.setdefault(uuid.lower(), []).append(
                     f"{d.name}{label} {dev}" + (f' "{d.product}"' if d.product else ""))
                 uuids.setdefault(uuid.lower(), uuid)
 
     def place(key: str) -> str:
-        return ", ".join(where.get(key, ["not on USB"]))
+        return " ".join(f for f in (", ".join(where.get(key, ["not on USB"])),
+                                    fs_warning(fss.get(key, ""))) if f)
 
-    rows = [["LABEL", "UUID", "PLAYER", "NOTE", "WHERE"]] + [
-        [c.label, c.uuid, c.player, c.note, place(key)]
+    rows = [["LABEL", "UUID", "FS", "PLAYER", "NOTE", "WHERE"]] + [
+        [c.label, c.uuid, fss.get(key, ""), c.player, c.note, place(key)]
         for key, c in sorted(bench.cards.items(), key=lambda kc: kc[1].label.lower())]
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)]
     out = ["  ".join([*(f.ljust(w) for f, w in zip(r, widths, strict=False)), r[-1]])
@@ -196,6 +217,7 @@ def card_lines(devices: list[UsbDevice], bench: Bench) -> list[str]:
     rest = sorted((bench.card_pins.keys() | where.keys()) - bench.cards.keys())
     if rest:
         out.append("not in [cards]:")
-        out += [f"  {uuids.get(key, key.upper())}  {bench.card(key)}  {place(key)}"
+        out += ["  ".join(f for f in (f"  {uuids.get(key, key.upper())}", fss.get(key, ""),
+                                       bench.card(key), place(key)) if f)
                 for key in rest]
     return out
