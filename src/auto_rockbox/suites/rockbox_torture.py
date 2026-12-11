@@ -1082,6 +1082,11 @@ class RockboxTorture(TortureSuite):
             self.sh("date " + time.strftime("%Y-%m-%d %H:%M:%S"))   # this PC's local time
 
     def after_step(self) -> list[str]:
+        # a video still playing reports when it quits: quit it here, so the
+        # report is this step's (random keys opened it) and not the next
+        # step's (TS17 torture 2026-12-10, codecs and shuffle failed on a
+        # video the step before had left playing)
+        self.leave_video_player()
         return (self.take_messages() + self.charge_check() + self.sink_check()
                 + self.clock_check() + self.stacks.add(self.sh("mem")))
 
