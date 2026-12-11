@@ -65,6 +65,10 @@ paired with this PC (`arb bt-peer pcsink`) and a Bluetooth build:
     [bluetooth]
     sink = "arb_null"               # the null sink its stream goes to (made if missing)
     adapter = "usb:VID:PID"         # this PC's adapter for Bumble (bt-headset, bt-hid)
+    btmon = "/usr/local/bin/btmon-bench"    # optional: a btmon with CAP_NET_RAW
+
+With btmon set, each bt-* step records BlueZ's HCI traffic and keeps it as
+NNN-bt-CASE-hci.btsnoop when the step failed (bt.hcitrace).
 
 `bt-pcpower` (this PC's adapter off and on: it once wedged until bluetoothd
 restarted) is off unless --weights gives it a weight. bt-headset and bt-hid
@@ -101,7 +105,7 @@ from ..audioq import analyze, signal
 from ..audioq import slips as slip_finder
 from ..audioq.audiofile import load_capture
 from ..audioq.dsp import arr
-from ..bt import bluez
+from ..bt import bluez, hcitrace
 from ..btpeer import analysis, have_bumble, pcsink
 from ..btpeer.options import HeadsetOptions, HidOptions
 from ..errors import ArbError
@@ -933,6 +937,7 @@ class RockboxTorture(TortureSuite):
         self.coverage = Coverage(coverage_file(target))
         conf, bt = target.conf, target.ws.section("bluetooth")
         self.volume_db = conf.integer("volume_db", VOLUME_DB)
+        self.btmon = bt.string("btmon", "")     # bt-* steps' HCI trace (bt.hcitrace)
         address = conf.string("bt_address") if "bt_address" in conf.data else None
         self.pc = (PcLink(address, bt.string("sink", "arb_null"), bt.string("adapter", ""))
                    if address else None)
@@ -1961,21 +1966,26 @@ class RockboxTorture(TortureSuite):
         self.sh("repeat 1")
         self.bt_lost = 0
         self.bt_ignore = set()
-        try:
-            self.music()
-            h = self.health()
-            what = case(self)
-            self.sh(f"vol {self.volume_db}")   # after AVRCP volume keys
-            if self.bt_off:
+        with hcitrace.trace(self.btmon, self.step.path("-hci.btsnoop"),
+                            keep=lambda: bool(self.problems)) as hci:
+            if hci.error:               # said once; the run goes on without
+                self.note(f"no HCI trace: {hci.error}")
+                self.btmon = ""
+            try:
+                self.music()
+                h = self.health()
+                what = case(self)
+                self.sh(f"vol {self.volume_db}")   # after AVRCP volume keys
+                if self.bt_off:
+                    return what
+                self.bt_settled(what)
+                if self.bt_status().status == BT_STREAMING:
+                    self.bt_bitpool(what)
+                # a link that vanishes stalls playback until its supervision timeout
+                self.check_health(h, self.bt_ignore, allow={"stalls": self.bt_lost})
                 return what
-            self.bt_settled(what)
-            if self.bt_status().status == BT_STREAMING:
-                self.bt_bitpool(what)
-            # a link that vanishes stalls playback until its supervision timeout
-            self.check_health(h, self.bt_ignore, allow={"stalls": self.bt_lost})
-            return what
-        finally:
-            self.sh("repeat 0")
+            finally:
+                self.sh("repeat 0")
 
 
 def rockbox_scenario(name: str, *, area: str, weight: int, needs: Iterable[str] = ()) -> Register:

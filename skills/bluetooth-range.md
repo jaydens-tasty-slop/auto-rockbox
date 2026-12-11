@@ -79,6 +79,25 @@ The report merges the gap log, RSSI, media flow, connection log and player
 log. It gives the seconds silent, the gaps by size, the drops, the time from
 drop to link and to audio, and the RSSI range.
 
+## HCI traces
+
+When a link fails, the PC's side of it is in BlueZ's HCI traffic: did the
+player's request arrive, what did the controller answer. btmon records it,
+but needs CAP_NET_RAW. A bench gives arb a copy that has it, runnable by the
+bluetooth group only (the user types this once per PC):
+
+    sudo install -o root -g bluetooth -m 0750 /usr/bin/btmon /usr/local/bin/btmon-bench
+    sudo setcap cap_net_raw+ep /usr/local/bin/btmon-bench
+
+and names it in the workspace's `[bluetooth] btmon`. The torture's bt-*
+steps then each record a trace and keep it as `NNN-bt-CASE-hci.btsnoop`
+only when the step failed (A2DP is ~150 MB an hour, so a night of passes
+would fill a disk). Read one with `btmon -r FILE` or Wireshark. It sees
+only adapters BlueZ owns; a Bumble peer writes its own btsnoop. The copy
+lets the group read every HCI packet, link keys included: fine on a bench
+PC, not on a shared one. It is not updated with BlueZ; repeat the install
+after an upgrade, and `sudo rm /usr/local/bin/btmon-bench` removes it.
+
 ## Reading the numbers
 
 - **RSSI is relative** (BlueZ reports it against its golden range) and
