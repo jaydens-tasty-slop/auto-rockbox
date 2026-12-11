@@ -124,6 +124,7 @@ class Op(IntEnum):
     PMU_WRITE = 4       # a0 = PMU index, a1 = value (verified by reading back)
     BOOT = 5            # clear the boot reason, reset: the boot loader runs the firmware
     RESET_TO_ROM = 6    # boot reason 7, reset: the boot loader enters download mode
+    PMU_POKE = 7        # a0 = PMU index, a1 = value, not read back (write-1-to-clear flags)
     CALL = 10           # a0 = Thumb function, a1..a3 = arguments; reply: its r0
 
 
@@ -424,22 +425,29 @@ class Rom:
             return Reply(w[2], w)
 
     def payload_resident(self, dev: Port) -> bool:
-        """The payload is in SRAM: loaded on this device (RESIDENT "on N"),
-        or there before a watchdog reset, which keeps SRAM, and so on the
-        device after it ("carried N": on N and on the next one). Nothing
-        else counts: a boot of FIRM lost it (2026-12-11)."""
+        """This build of the payload is in SRAM: loaded on this device
+        (RESIDENT "on N ID"), or there before a watchdog reset, which keeps
+        SRAM, and so on the device after it ("carried N ID": on N and on the
+        next one). Nothing else counts: a PMU reset from FIRM lost it
+        (2026-12-11)."""
         try:
-            how, devnum = self.resident.read_text().split()
+            how, devnum, build = self.resident.read_text().split()
         except (OSError, ValueError):
+            return False
+        if build != self._payload_id:
             return False
         if how == "carried" and devnum != dev.devnum:
             self._note_resident("on", dev)
             return True
         return how in ("on", "carried") and devnum == dev.devnum
 
+    @cached_property
+    def _payload_id(self) -> str:
+        return hashlib.sha256(self.payload.read_bytes()).hexdigest()[:12]
+
     def _note_resident(self, how: str, dev: Port) -> None:
         self.resident.parent.mkdir(parents=True, exist_ok=True)
-        self.resident.write_text(f"{how} {dev.devnum}\n")
+        self.resident.write_text(f"{how} {dev.devnum} {self._payload_id}\n")
 
     def forget_resident(self) -> None:
         self.resident.unlink(missing_ok=True)
@@ -472,6 +480,9 @@ class Rom:
 
     def pmu_write(self, index: int, value: int) -> None:
         self.ok(Op.PMU_WRITE, index, value & 0xFF)
+
+    def pmu_poke(self, index: int, value: int) -> None:
+        self.ok(Op.PMU_POKE, index, value & 0xFF)
 
     def rom_call(self, fn: int, a1: int = 0, a2: int = 0, a3: int = 0) -> int:
         """FN(a1, a2, a3). A resident request carries one argument, so with

@@ -18,11 +18,12 @@ from pathlib import Path
 
 from ...elf import Symbolizer
 from ...registry import register_target
-from ...target import Lcd, RunRequest, Target
+from ...target import Battery, Lcd, RunRequest, Target
 from ...usbport import Port
 from ...workspace import ConfigError, Workspace
 from ..yp3.retained import Names, decode_log
 from .image import DEV_CONFIG, FIRM, dev_image
+from .power import CHARGE_LIMIT_MV, guard
 from .rom import ROM_SERIAL, Op, Rom, build_payload, guard_code, wait_rom
 
 
@@ -40,10 +41,14 @@ class Yp4(Target):
                        serial (and the SL6801's is 301a:2800 too), so the tools
                        talk only to the device there (default: none: the one
                        SL6806 ROM on the bus)
+        charge_limit_mv = 4180   the run guard turns the charger off at this cell
+                       voltage (power.py; download mode leaves it on)
+        battery_log    the guard's log (default build/battery.log)
     """
 
     name = "yp4"
     summary = "SL6806, 4 MiB NOR, 2\" panel; boot ROM download mode 301a:2800 (bring-up)"
+    capabilities = frozenset({"battery"})
     lcd = Lcd(240, 296)             # the manual's figure; to be read from the panel
     key_letters = "UDLRS"
     rom_serial = ROM_SERIAL
@@ -80,6 +85,10 @@ class Yp4(Target):
     def default_elf(self) -> Path:
         return self.conf.opt_path("elf") or self.ws.build_dir / "yp4" / "rockbox.elf"
 
+    @property
+    def battery_log(self) -> Path:
+        return self.conf.path("battery_log", str(self.ws.build_dir / "battery.log"))
+
     def symbolizer(self, elf: Path | None = None) -> Symbolizer:
         return Symbolizer(elf or self._elf or self.default_elf, self.ws.tool("addr2line"))
 
@@ -110,11 +119,30 @@ class Yp4(Target):
             self._transport.mark_boot_loader_mode(back)
         return back is not None
 
+    def before_run(self, req: RunRequest) -> None:
+        print(_describe(self._guard(stop=False)))
+
+    def after_run(self, req: RunRequest, returned: bool) -> None:
+        if returned:
+            print(_describe(self._guard(stop=True)))
+
+    def battery(self) -> Battery:
+        return self._guard(stop=False)
+
+    def _guard(self, stop: bool) -> Battery:
+        return guard(self._transport, self.conf.integer("charge_limit_mv", CHARGE_LIMIT_MV),
+                     self.battery_log, stop)
+
     def read_log(self, elf: Path | None = None) -> str:
         retained = self._retained
         if retained is None or elf not in (None, self._elf):
             retained = dev_image(elf or self.default_elf, {}).retained
         return decode_log(self._transport.read_ram(*retained), self.function_names(elf))
+
+
+def _describe(b: Battery) -> str:
+    return (f"battery {b.millivolts} mV, {'charging' if b.charging else 'not charging'}"
+            + (f"; {b.note}" if b.note else ""))
 
 
 from . import commands  # noqa: E402, F401  (it registers, and uses Yp4)

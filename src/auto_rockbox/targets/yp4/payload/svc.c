@@ -39,7 +39,8 @@
 
 enum op {
     OP_INFO = 0, OP_READ32 = 1, OP_WRITE32 = 2, OP_PMU_READ = 3,
-    OP_PMU_WRITE = 4, OP_BOOT = 5, OP_RESET_TO_ROM = 6, OP_CALL = 10,
+    OP_PMU_WRITE = 4, OP_BOOT = 5, OP_RESET_TO_ROM = 6, OP_PMU_POKE = 7,
+    OP_CALL = 10,
 };
 
 struct svc_args { uint32_t magic, op, a0, a1, a2, a3; };
@@ -104,6 +105,7 @@ void svc_main(uint32_t caller_msp, uint32_t descriptor)
     case OP_WRITE32: W32(a0, a1); __asm volatile("dsb"); reply[3] = R32(a0); break;
     case OP_PMU_READ: st = pmu_xfer(a0 & 0xffu, 0, &reply[3]); break;
     case OP_PMU_WRITE: st = pmu_write_verify(a0 & 0xffu, a1 & 0xffu); break;
+    case OP_PMU_POKE: reply[3] = a1 & 0xffu; st = pmu_xfer(a0 & 0xffu, 1, &reply[3]); break;
     case OP_BOOT:         st = op_reset(0); break;
     case OP_RESET_TO_ROM: st = op_reset(1); break;
     case OP_CALL: {
