@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import ClassVar
 
-from ...suites.rockbox_torture import ALARM_WAKE, AMP, HOME_ANYWHERE, r32_words
+from ...suites.rockbox_torture import ALARM_WAKE, AMP, HOME_ANYWHERE, TOUCH_GESTURES, r32_words
 from ...suites.torture import player_suite
 from ..ts17.torture import Ts17Torture
 
@@ -30,8 +30,18 @@ class Ts28Torture(Ts17Torture):
     menu_coverage)."""
 
     # the alarm's wake from power-off proven with USB in (2026-11-19);
-    # Home from any screen a menu opens (HAVE_UI_TRANSITIONS, ts28 b4e0a85e)
-    features = Ts17Torture.features | {AMP, ALARM_WAKE, HOME_ANYWHERE}
+    # Home from any screen a menu opens (HAVE_UI_TRANSITIONS, ts28 b4e0a85e);
+    # the edges' swipes (ts28 3bbefd7a)
+    features = Ts17Torture.features | {AMP, ALARM_WAKE, HOME_ANYWHERE, TOUCH_GESTURES}
+    # The swipes as key-script drags (150 ms, ~1400 px/s), each starting in
+    # its edge's zone (apps/gui/transition.c: the scroll threshold, 16 px at
+    # 160 dpi; edge_zone() two of them, back_zone() two and a half): Home up
+    # from the bottom strip (y >= 288), Back rightwards from x < 40 outside
+    # that strip's corners. Let go, each is taken past 24 px or flung over
+    # 500 px/s (swipe_taken()); a Back drawn along past a quarter of the
+    # panel or over 250 px/s (transition_swipe_back()).
+    home_swipe: ClassVar[str] = "@120:310>120:120"
+    back_swipe: ClassVar[str] = "@10:160>200:160"
     key_map: ClassVar[Mapping[str, str]] = {
         "UL": "B+",                     # Home: Back held, the main menu
         "S+": "M", "S*": "M",           # the context menu

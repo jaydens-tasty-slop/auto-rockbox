@@ -45,6 +45,11 @@ card by the target, Target.dev_dir):
                    alarm-wake    the alarm wakes a real power-off (wake)
                    bt-hid        Bluetooth game controllers and keyboards
                                  (HAVE_BLUETOOTH_HID)
+                   touch-gestures  the edges' swipes go Home and Back, drawn
+                                 along with Screen Transitions on
+                                 (HAVE_UI_TRANSITIONS; homeswipe, backswipe)
+    home_swipe     with touch-gestures: the key-script stroke that goes Home
+    back_swipe     ...and the one that goes Back, in the panel's pixels
 
 and hooks: boot_settings, put_card_files, prepare, gate_on, fm_tune,
 bt_link_table, bt_fail_details, and TortureSuite's records, wait_host and
@@ -116,6 +121,7 @@ BT_PC = "bt-pc"                 # this PC can be the player's headset
 BT_BUMBLE = "bt-bumble"         # and its adapter can be lent to a Bumble peer
 BT_HID = "bt-hid"               # the build takes Bluetooth input devices
 HOME_ANYWHERE = "home-anywhere" # one Home from any screen a menu opens gives the main menu
+TOUCH_GESTURES = "touch-gestures"   # the edges' swipes: home_swipe, back_swipe
 
 # The card (the dev folder's files are the suite's: card_path())
 CFGS = {
@@ -143,6 +149,11 @@ CFGS = {
                      "lang: /.rockbox/langs/english.lng\nroot menu order: -\n"
                      "speaker mode: auto\n",   # amp's "on" must not outlive a lost run
 }
+# homeswipe, backswipe (TOUCH_GESTURES): Screen Transitions on, the swipes
+# drawn along with the finger, or off, undrawn (settings_list.c "screen
+# transitions"; `set` would save it unapplied)
+GESTURE_CFGS = {"t_anim.cfg": "screen transitions: slide\n",
+                "t_noanim.cfg": "screen transitions: off\n"}
 THEMES = ("/.rockbox/themes/cabbiev2.cfg", "/.rockbox/themes/rockbox_failsafe.cfg")
 CODECTEST = f"/{media.CODECTEST_DIR}"            # `arb media-codectest`
 CODEC_EXT = re.compile(r"\.(mp3|flac|m4a|tta|aiff|au|wav|wv|ac3|spx|ape|ogg|opus)$")
@@ -172,6 +183,7 @@ MAIN_MENU = ("files", "database", "resume", "settings", "recording", "fm",
              "playlists", "plugins", "system", "shortcuts")    # root_menu.c's order
 # enum current_activity (misc.h), `health` act
 ACT_MAINMENU, ACT_RECORDING, ACT_FM, ACT_DATABASE, ACT_PLUGIN = 1, 3, 4, 8, 14
+ACT_WPS = 2
 ACT_VIEWER = 5
 ACT_FILEBROWSER = 7
 ACT_NAMES = ["?", "main menu", "WPS", "recording", "FM", "playlist viewer",
@@ -422,13 +434,14 @@ class Sel:
     count: int
     draws: int      # lists drawn so far
     item: str       # the selected item's text (SEL_ITEM_MAX characters)
+    title: str = ""     # the list's title (31 characters)
 
 
 def parse_sel(lines: Iterable[str]) -> Sel | None:
     """`sel` "sel N/COUNT draw D | TITLE | ITEM" (None: a build without it)"""
     for ln in lines:
-        if m := re.match(r"sel (-?\d+)/(\d+) draw (\d+) \|.*\|(.*)$", ln):
-            return Sel(int(m[1]), int(m[2]), int(m[3]), m[4].strip())
+        if m := re.match(r"sel (-?\d+)/(\d+) draw (\d+) \|(.*)\|(.*)$", ln):
+            return Sel(int(m[1]), int(m[2]), int(m[3]), m[5].strip(), m[4].strip())
     return None
 
 
@@ -895,6 +908,8 @@ class RockboxTorture(TortureSuite):
     charge_limit: ClassVar[int | None] = None
     health_words: ClassVar[tuple[str, ...]] = ("plugin",)
     line_max: ClassVar[int] = SHELL_LINE
+    home_swipe: ClassVar[str] = ""      # TOUCH_GESTURES: the stroke that goes Home
+    back_swipe: ClassVar[str] = ""      # ...and the one that goes Back
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:
         super().__init__(target, image, **kw)
@@ -958,7 +973,7 @@ class RockboxTorture(TortureSuite):
 
     def cfgs(self) -> dict[str, str]:
         """The settings files the steps load, by name in card_dir"""
-        files = dict(CFGS)
+        files = dict(CFGS) | (GESTURE_CFGS if TOUCH_GESTURES in self.features else {})
         if self.charge_limit is not None:
             # in t_default.cfg, not a .cfg of its own: the dev shell's `cfg`
             # waits 5 s for the UI thread, and the boot's database update can
@@ -1472,11 +1487,17 @@ class RockboxTorture(TortureSuite):
     def walk_to(self, path: str, last_wait: int) -> None:
         """Down and Select down a `menutree` PATH from the main menu, each
         Select on the item the path names (select_named)"""
+        self.walk_onto(path)
+        self.keys(f"S {last_wait}")
+
+    def walk_onto(self, path: str) -> None:
+        """walk_to but the last Select: PATH's item selected in its list"""
         steps = path.split(".")
         for i, k in enumerate(steps):
+            if i:
+                self.keys("S 1500")
             self.keys("D 150 " * int(k))
             self.select_named(".".join(steps[:i + 1]))
-            self.keys(f"S {last_wait if i == len(steps) - 1 else 1500}")
 
     def select_named(self, path: str) -> None:
         """The item at menu tree PATH selected (its last level's index), and
@@ -2916,6 +2937,23 @@ def db(t: RockboxTorture) -> str:
     return "browse during playback, db update"
 
 
+def save_settings(t: RockboxTorture) -> None:
+    """The settings saved once a run (t_base.cfg), for the steps whose keys
+    may change them to put back after (restore)"""
+    if not t.cfg_saved:
+        t.sh(f"cfgsave {t.card_path('t_base.cfg')}")
+        t.cfg_saved = True
+
+
+def restore(t: RockboxTorture) -> None:
+    """Home, and the settings saved (save_settings) loaded again: a value
+    the step's keys selected undone"""
+    if not t.home():
+        t.fail("Home did not get back")
+    t.sh(f"cfg {t.card_path('t_base.cfg')}")
+    time.sleep(3)
+
+
 @rockbox_scenario("crawl", area="ui", weight=16)
 def crawl(t: RockboxTorture) -> str | None:
     """One step of exploring the UI graph (Coverage): to the node whose keys
@@ -2931,9 +2969,7 @@ def crawl(t: RockboxTorture) -> str | None:
     least = min(cov.tried(f"{n.path} {n.name}") for n in nodes)
     n = t.rng.choice([n for n in nodes if cov.tried(f"{n.path} {n.name}") == least])
     node = cov.node(f"{n.path} {n.name}", n.kind)
-    if not t.cfg_saved:                 # restored after every step
-        t.sh(f"cfgsave {t.card_path('t_base.cfg')}")
-        t.cfg_saved = True
+    save_settings(t)                    # restored after every step
     t.music()
     h = t.health()
     if n.path == "wps":
@@ -2979,9 +3015,7 @@ def homeonce(t: RockboxTorture) -> str | None:
         t.fail("no menu tree")
         return None
     n = t.rng.choice(nodes)
-    if not t.cfg_saved:                 # restored after every step
-        t.sh(f"cfgsave {t.card_path('t_base.cfg')}")
-        t.cfg_saved = True
+    save_settings(t)
     t.music()
     if not t.home():
         t.fail(f"{n.name}: Home did not reach the main menu first")
@@ -2995,10 +3029,7 @@ def homeonce(t: RockboxTorture) -> str | None:
         t.keys("UL 1500")
         if (after := t.health().num("act")) != ACT_MAINMENU:
             t.fail(f"{what}: one Home left act {after} ({t.screen('home')})")
-    if not t.home():
-        t.fail("Home did not get back")
-    t.sh(f"cfg {t.card_path('t_base.cfg')}")      # undo a value the walk selected
-    time.sleep(3)
+    restore(t)                          # and a value the walk selected undone
     return what
 
 
@@ -3226,6 +3257,256 @@ def homedeep(t: RockboxTorture) -> str | None:
     # the recording screen drops the health thread's UI ping: no hang
     t.check_health(h, ignore=("ui_late",))
     return where
+
+
+# ---------------------------------------------------------------- Back, and the edges' swipes
+
+BACKDEEP_LEVELS = 2         # backdeep's tree items: this many levels down or more
+SWIPE_WAIT_MS = 2500        # a swipe let go: the rest of its slide (a spring, up to
+                            # 1 s; transition.c) and the screen it gave drawn
+
+
+@dataclass(frozen=True)
+class Opened:
+    """What a Select opened from the list on screen (open_selected)"""
+    act: int                # the activity after
+    parent: Sel | None      # the list it was selected in (None: a build without `sel`)
+    shown: Sel | None       # the list drawn last after it
+
+    @property
+    def own_screen(self) -> bool:
+        """It drew no list: a screen of its own (the EQ, a keyboard, the
+        radio), with `sel` still on the list it was opened from"""
+        p, s = self.parent, self.shown
+        return p is not None and s is not None and s.draws == p.draws
+
+    @property
+    def nothing(self) -> bool:
+        """Its list drawn again, the item still selected: it opened nothing
+        to go back from (a splash, a value changed in place: "Bluetooth:
+        On" for Off, items shown or hidden by it)"""
+        p, s = self.parent, self.shown
+        return (p is not None and s is not None and s.draws != p.draws
+                and (s.title, s.index) == (p.title, p.index) and same_item(s.item, p.item))
+
+
+def open_selected(t: RockboxTorture) -> Opened:
+    """Select on the list's selected item: what it opened"""
+    parent = t.selection()
+    t.keys("S 3000")
+    act = t.health().num("act")
+    return Opened(act, parent, t.selection())
+
+
+def open_item(t: RockboxTorture, n: MenuNode) -> Opened | None:
+    """N opened from the main menu as homeonce opens it, music playing and
+    the settings saved first (restore() puts them back); None if Home did
+    not reach the main menu first"""
+    save_settings(t)
+    t.music()
+    if not t.home():
+        t.fail(f"{n.name}: Home did not reach the main menu first")
+        return None
+    t.walk_onto(n.path)
+    return open_selected(t)
+
+
+def left_out(t: RockboxTorture, o: Opened, *, own: bool, nothing: bool) -> str:
+    """Why the step judges no Back or Home from O ("": it judges): a
+    plugin's screens (its keys are its own) and a question, as homeonce;
+    Now Playing and the radio (a pad's Left skips or tunes there, and the
+    swipe up leaves them); unless OWN, a screen of its own, and unless
+    NOTHING, an item that opened nothing"""
+    if o.act == ACT_PLUGIN:
+        return "a plugin"
+    if any(kind == "yesno" for kind, _ in t.msgs()):
+        return "a question"
+    if o.act in (ACT_WPS, ACT_FM):
+        return f"{ACT_NAMES[o.act]}, a playing screen"
+    if not own and o.own_screen:
+        return "a screen of its own"
+    if not nothing and o.nothing:
+        return "it opened nothing"
+    return ""
+
+
+def press_back(t: RockboxTorture, o: Opened) -> str:
+    """One Back from O's screen, by Left: the presses, for the step's text.
+    A screen of its own that drew nothing for the tap gets a held Left: on
+    the pads (keymap-yp3.c) a tap steps a value down in the EQ, the colour
+    chooser, the recording screen and the keyboard, and the hold is Back. A
+    player whose held Left is its tap has one Back."""
+    t.keys("L 1500")
+    if not o.own_screen or t.player_keys("L*") == t.player_keys("L"):
+        return "Left"
+    if (s := t.selection()) is None or (o.shown is not None and s.draws != o.shown.draws):
+        return "Left"
+    t.keys("L* 1500")
+    return "Left, then Left held"
+
+
+def back_landed(t: RockboxTorture, name: str, kind: str, since: Sel | None,
+                what: str) -> Sel | None:
+    """After a Back, the list on screen must have NAME selected and be drawn
+    since SINCE (the list as read before the Back: a screen of its own
+    leaves its opener's in `sel`). The list as read; None when the step
+    failed, or on a build without `sel` (trusted, with a note)."""
+    s = t.selection()
+    if s is None:
+        t.note("a build without `sel`: trusted")
+        return None
+    if since is not None and s.draws == since.draws:
+        t.fail(f"{what}: no list drawn after it ({t.screen('back')})")
+        return None
+    if not same_item(s.item, name[:SEL_ITEM_MAX], kind):
+        t.fail(f"{what}: {s.item!r} selected after it, not {name!r} ({t.screen('back')})")
+        return None
+    return s
+
+
+@rockbox_scenario("backonce", area="ui", weight=6)
+def backonce(t: RockboxTorture) -> str | None:
+    """A random menu tree item opened as homeonce opens it, then one Back
+    must give the list it was opened from with that item selected: a Back
+    that went two levels up, stayed put or lost the selection fails. Left
+    out: what homeonce leaves out (a plugin, a question), Now Playing and
+    the radio, and an item that opened nothing. Settings put back after."""
+    nodes = [n for n in t.menu_tree() if not CRAWL_SKIP.search(n.name)]
+    if not nodes:
+        t.fail("no menu tree")
+        return None
+    n = t.rng.choice(nodes)
+    if (o := open_item(t, n)) is None:
+        return None
+    what = f"{n.path} {n.kind} {n.name}: act {o.act}"
+    if why := left_out(t, o, own=True, nothing=False):
+        what += f", left out: {why}"
+    else:
+        what += f", Back by {press_back(t, o)}"
+        back_landed(t, n.name, n.kind, o.shown, what)
+    restore(t)
+    return what
+
+
+@rockbox_scenario("backdeep", area="ui", weight=4)
+def backdeep(t: RockboxTorture) -> str | None:
+    """A menu tree item BACKDEEP_LEVELS or more down, or one of Debug's
+    screens with loops of their own (homedeep's), opened; then Back after
+    Back to the main menu, each landing exactly one level up: the list it
+    was opened from on screen with the item that opened it selected. A Back
+    that skipped a level, stayed put or lost the selection fails. Left out
+    as in backonce, but an item that opened nothing starts from its list."""
+    tree = t.menu_tree()
+    paths = {n.path: n for n in tree}
+
+    def ancestors(n: MenuNode) -> list[MenuNode | None]:
+        steps = n.path.split(".")
+        return [paths.get(".".join(steps[:i])) for i in range(len(steps) - 1, 0, -1)]
+
+    nodes = [n for n in tree if n.path.count(".") >= BACKDEEP_LEVELS - 1
+             and not CRAWL_SKIP.search(n.name) and None not in ancestors(n)]
+    if not nodes:
+        return t.skip(f"no menu tree item {BACKDEEP_LEVELS} levels down")
+    debug = next((n for n in nodes if n.name.startswith(HOMEDEEP_DEBUG_MENU)), None)
+    where = t.rng.choice(("tree", "tree", *HOMEDEEP_DEBUG) if debug else ("tree",))
+    if where == "tree" or not debug:
+        n = t.rng.choice(nodes)
+        if (o := open_item(t, n)) is None:
+            return None
+        label, chain = f"{n.path} {n.kind} {n.name}", [(n.name, n.kind)]
+    else:
+        n, item = debug, HOMEDEEP_DEBUG[where]
+        if open_item(t, n) is None:
+            return None
+        if (s := t.selection()) is None or not t.down_to(s, item):
+            restore(t)
+            return t.skip(f"no {item} in Debug's list")
+        o = open_selected(t)
+        label, chain = f"{n.path} {n.kind} {n.name} > {item}", [(item, ""), (n.name, n.kind)]
+    chain += [(m.name, m.kind) for m in ancestors(n) if m]
+    what = f"{label}: act {o.act}"
+    if why := left_out(t, o, own=True, nothing=True):
+        restore(t)
+        return f"{what}, left out: {why}"
+    if o.nothing:
+        chain = chain[1:]               # still in its list: the first Back leaves that
+        what += ", it opened nothing"
+    since = o.shown
+    for i, (name, kind) in enumerate(chain, 1):
+        if i == 1 and not o.nothing:
+            keys = press_back(t, o)
+        else:
+            t.keys("L 1500")
+            keys = "Left"
+        if (since := back_landed(t, name, kind, since, f"{what}: Back {i} ({keys})")) is None:
+            break
+    else:
+        if (act := t.health().num("act")) != ACT_MAINMENU:
+            t.fail(f"{what}: {len(chain)} Backs left act {act}, not the main menu "
+                   f"({t.screen('back')})")
+    restore(t)
+    return f"{what}, {len(chain)} Backs"
+
+
+def gesture_transitions(t: RockboxTorture) -> str:
+    """Screen Transitions on or off for the step, at random (the settings
+    saved first: restore() puts the run's back): the step's text"""
+    save_settings(t)
+    drawn = t.rng.random() < 0.5
+    t.sh(f"cfg {t.card_path('t_anim.cfg' if drawn else 't_noanim.cfg')}")
+    return "drawn (Screen Transitions on)" if drawn else "undrawn (Screen Transitions off)"
+
+
+@rockbox_scenario("homeswipe", area="ui", weight=4, needs={TOUCH_GESTURES, HOME_ANYWHERE})
+def homeswipe(t: RockboxTorture) -> str | None:
+    """homeonce with the swipe up from the bottom edge (home_swipe) for its
+    Home, drawn along with the finger or not (Screen Transitions on or off,
+    at random). Left out too: Now Playing and the radio (the swipe leaves
+    them) and screens of their own, whose edges are theirs (the keyboard,
+    the recording screen)."""
+    nodes = [n for n in t.menu_tree() if not CRAWL_SKIP.search(n.name)]
+    if not nodes:
+        t.fail("no menu tree")
+        return None
+    n = t.rng.choice(nodes)
+    how = gesture_transitions(t)
+    if (o := open_item(t, n)) is None:
+        restore(t)
+        return how
+    what = f"{how}; {n.path} {n.kind} {n.name}: act {o.act}"
+    if why := left_out(t, o, own=False, nothing=True):
+        what += f", left out: {why}"
+    else:
+        t.keys(f"{t.home_swipe} {SWIPE_WAIT_MS}")
+        if (after := t.health().num("act")) != ACT_MAINMENU:
+            t.fail(f"{what}: the swipe up left act {after} ({t.screen('home')})")
+    restore(t)
+    return what
+
+
+@rockbox_scenario("backswipe", area="ui", weight=4, needs={TOUCH_GESTURES})
+def backswipe(t: RockboxTorture) -> str | None:
+    """backonce with the swipe in from the left edge (back_swipe) for its
+    Back, drawn along with the finger or not (Screen Transitions on or off,
+    at random; on, it is drawn when the screen beneath was kept). Lists take
+    the swipe: screens of their own are left out too."""
+    nodes = [n for n in t.menu_tree() if not CRAWL_SKIP.search(n.name)]
+    if not nodes:
+        t.fail("no menu tree")
+        return None
+    n = t.rng.choice(nodes)
+    how = gesture_transitions(t)
+    if (o := open_item(t, n)) is None:
+        restore(t)
+        return how
+    what = f"{how}; {n.path} {n.kind} {n.name}: act {o.act}"
+    if why := left_out(t, o, own=False, nothing=False):
+        what += f", left out: {why}"
+    else:
+        t.keys(f"{t.back_swipe} {SWIPE_WAIT_MS}")
+        back_landed(t, n.name, n.kind, o.shown, f"{what}, swiped back")
+    restore(t)
+    return what
 
 
 # ---------------------------------------------------------------- the card and USB

@@ -7,6 +7,7 @@ RockboxTorture's defaults. No device is touched; sleeps take no time."""
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import random
@@ -14,7 +15,9 @@ import re
 import tempfile
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from PIL import Image, ImageDraw
@@ -31,6 +34,7 @@ from .fakes import (
     PC,
     PLAYER,
     STATUS_STOPPED,
+    DevShell,
     FakePcLink,
     FakePlayer,
     FakeTorture,
@@ -50,7 +54,7 @@ LEDGER = PORT / "docs/torture-runs.csv"
 SHARED_WEIGHTS = {"codecs": 12, "skips": 6, "plugins": 6, "fs": 4, "db": 4, "usb": 2,
                   "pluginsweep": 0, "linein-hour": 0, "endseek": 4,
                   "monkey": 8, "menus": 6, "dbdeep": 4, "crawl": 16, "recui": 4,
-                  "fmui": 4, "rockgpt": 2,
+                  "fmui": 4, "rockgpt": 2, "backonce": 6, "backdeep": 4,
                   "longplay": 4, "record": 8, "sdodd": 4, "meta": 4, "theme": 4, "codecmix": 8,
                   "shuffle": 8, "folders": 4, "decode": 10, "linein": 4, "video": 4, "missing": 2,
                   "volume": 2, "lcdfill": 2, "hang": 1, "dac": 1, "rtc": 1}
@@ -241,8 +245,8 @@ def test_other_replies() -> None:
         ("8.2", "F", "Running Time"), ("8.3", "F", "Legal Notices"),
         ("8.4", "F", "Debug (Keep Out!)"), ("9", "V", "Shortcuts")]
     assert rt.parse_sel(["sel 5/10 draw 166 | Rockbox | FM Radio"]) == \
-        rt.Sel(5, 10, 166, "FM Radio")
-    assert rt.parse_sel(["sel 2/10 draw 9 | Rockbox |"]) == rt.Sel(2, 10, 9, "")
+        rt.Sel(5, 10, 166, "FM Radio", "Rockbox")
+    assert rt.parse_sel(["sel 2/10 draw 9 | Rockbox |"]) == rt.Sel(2, 10, 9, "", "Rockbox")
     assert rt.parse_sel(["err unknown command"]) is None
     assert rt.parse_bt_status(BT_STATUS) == rt.BtState(3, 1, 968, 2048, "AA:BB:CC:DD:EE:10")
     off = rt.parse_bt_status(["bt stack: status 1 sink 0, irq stack used 1208 of 2048"])
@@ -553,6 +557,229 @@ def test_homedeep() -> None:
     # a player without the screen: skipped, nothing opened in Debug
     problems, cmds = homedeep_case("battery", True, debug=("View OS stacks", "Screendump"))
     assert problems == [] and cmds.count("keys S 3000") == 1, (problems, cmds)
+
+
+@dataclass
+class Item:
+    """A menu item in MenuUI: what its Select opens (a list of ITEMS, a
+    screen of its own that draws no list, nothing, a plugin, or "toggle":
+    its value changed in place, an item shown after it)"""
+    name: str
+    opens: str = "list"
+    items: list[Item] = field(default_factory=list)
+
+
+MENUS = Item("Rockbox", items=[
+    Item("Files", items=[Item("Music", "nothing")]),
+    Item("Settings", items=[
+        Item("Sound Settings", items=[Item("Graphical EQ", "own"),
+                                      Item("Precut", items=[Item("0 dB", "nothing")])]),
+        Item("General Settings", items=[Item("Display", items=[Item("Brightness", items=[
+            Item("10", "nothing")])])]),
+        Item("Shuffle Now", "nothing"),
+        Item("Bluetooth: Off", "toggle")]),
+    Item("System", items=[
+        Item("Rockbox Info", items=[Item("Version", "nothing")]),
+        Item("Credits", "plugin"),
+        Item("Debug (Keep Out!)", items=[
+            Item("View OS stacks", "own"),
+            Item("View battery", items=[Item("3.9 V", "nothing")])])])])
+# MENUS as `menutree` names it (a setting's config name after its own)
+MENUS_TREE = {"0": "V Files", "1": "V Settings", "1.0": "M Sound Settings",
+              "1.0.0": "F Graphical EQ", "1.0.1": "S Precut eq precut",
+              "1.1": "M General Settings", "1.1.0": "M Display",
+              "1.1.0.0": "S Brightness brightness", "1.2": "F Shuffle Now",
+              "1.3": "F Bluetooth: Off", "2": "V System", "2.0": "F Rockbox Info",
+              "2.1": "F Credits", "2.2": "F Debug (Keep Out!)"}
+STROKES = ("@64:150>64:20", "@5:80>120:80")     # home and back on the fake's 128x160 panel
+
+
+def menus_tree(*paths: str) -> list[rt.MenuNode]:
+    """The menu tree with PATHS only (a scenario picks among them)"""
+    return rt.parse_menutree([f"mt {p} {MENUS_TREE[p]}" for p in paths])
+
+
+class MenuUI:
+    """MENUS as `keys`, `sel` and `health` see them: Down moves the
+    selection, Select opens the selected item, Back (Left, Left held, the
+    back stroke) closes the top screen and Home (UL, the home stroke) gives
+    the main menu, its first item selected. A Back in a list goes one level
+    up (BACK "up"), two ("skip") or nowhere ("stay"); a screen of its own
+    takes a Left tap as a value step with OWN_TAP (a pad's EQ). `sel` names
+    the list on top; a screen of its own leaves its opener's there."""
+
+    def __init__(self, dev: DevShell, back: str = "up", own_tap: bool = False,
+                 strokes: tuple[str, str] = STROKES) -> None:
+        self.dev, self.back, self.own_tap = dev, back, own_tap
+        self.home_stroke, self.back_stroke = strokes
+        self.root = copy.deepcopy(MENUS)
+        self.stack: list[list[Any]] = [[self.root, 0]]     # [list, selected index]
+        self.own: Item | None = None
+        self.plugin = False
+        self.draws = 0
+
+    def press(self, k: str) -> None:
+        lst, at = self.stack[-1]
+        if k in ("UL", self.home_stroke):
+            self.stack, self.own, self.plugin = [[self.root, 0]], None, False
+            self.draws += 1
+        elif k in ("L", "L*", self.back_stroke):
+            if self.own and not (k == "L" and self.own_tap):
+                self.own = None
+                self.draws += 1
+            elif not self.own and self.back != "stay":
+                del self.stack[max(1, len(self.stack) - (2 if self.back == "skip" else 1)):]
+                self.draws += 1
+        elif self.own or self.plugin:
+            pass
+        elif k in ("D", "U"):
+            self.stack[-1][1] = (at + (1 if k == "D" else -1)) % len(lst.items)
+            self.draws += 1
+        elif k == "S":
+            item = lst.items[at]
+            if item.opens == "list":
+                self.stack.append([item, 0])
+            elif item.opens == "own":
+                self.own = item
+            elif item.opens == "toggle":
+                item.name = item.name.replace("Off", "On")
+                lst.items.insert(at + 1, Item("Bluetooth Devices", "nothing"))
+            self.plugin = item.opens == "plugin"
+            self.draws += item.opens in ("list", "nothing", "toggle")
+
+    def reply(self, line: str) -> list[str]:
+        if line.startswith("keys "):
+            for k in line.split()[1:]:
+                if not k.isdigit():
+                    self.press(k)
+            return []
+        if line == "sel":
+            lst, at = self.stack[-1]
+            return [f"sel {at}/{len(lst.items)} draw {self.draws} | {lst.name} | "
+                    f"{lst.items[at].name}"]
+        self.dev.act = (rt.ACT_PLUGIN if self.plugin else 6 if self.own or len(self.stack) > 1
+                        else rt.ACT_MAINMENU)
+        return DevShell.answer(self.dev, line)
+
+
+def menu_step(name: str, tree: list[rt.MenuNode], seed: int = 1,
+              features: frozenset[str] = frozenset(), *, back: str = "up",
+              own_tap: bool = False, strokes: tuple[str, str] = STROKES
+              ) -> tuple[list[str], str, list[str]]:
+    """Scenario NAME's problems, note and commands, with the menu tree TREE
+    over MenuUI (BACK, OWN_TAP, STROKES: its options) on a player with
+    FEATURES too and the strokes STROKES"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        s.features |= features
+        s.tree = tree
+        model = MenuUI(p.dev, back, own_tap, strokes)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", model.reply), \
+                mock.patch.object(FakeTorture, "home_swipe", STROKES[0]), \
+                mock.patch.object(FakeTorture, "back_swipe", STROKES[1]), \
+                mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
+            out = step_outcome(s, name, seed)
+        return out.problems, out.note, p.dev.sent[sent:]
+
+
+def test_back_and_swipe_scenarios_registered() -> None:
+    """backonce and backdeep for every player; the swipes only for a build
+    with the edges' swipes (homeswipe with HOME_ANYWHERE too), whose card
+    gets the Screen Transitions .cfgs"""
+    ws = Workspace(Path("/nonexistent"))
+    plain = FakeTorture(FakePlayer(ws), Path("x.elf"))
+    assert {"backonce", "backdeep"} <= set(engine.scenarios_for(plain))
+    assert not {"homeswipe", "backswipe"} & set(engine.scenarios_for(plain))
+    assert not set(rt.GESTURE_CFGS) & set(plain.cfgs())
+    for have, swipes in (({rt.TOUCH_GESTURES}, {"backswipe"}),
+                         ({rt.TOUCH_GESTURES, rt.HOME_ANYWHERE}, {"homeswipe", "backswipe"})):
+        with mock.patch.object(FakeTorture, "features", frozenset(have)):
+            s = FakeTorture(FakePlayer(ws), Path("x.elf"))
+        assert {"homeswipe", "backswipe"} & set(engine.scenarios_for(s)) == swipes
+        assert set(rt.GESTURE_CFGS) <= set(s.cfgs())
+
+
+def test_backonce() -> None:
+    """backonce: the item opened, one Back must give its list with it
+    selected; a Back that skipped a level or did nothing fails; a screen of
+    its own that takes a Left tap as a value step gets a held Left, unless
+    the player's hold is its tap; a plugin and an item that opened nothing
+    are left out; the settings are put back every time"""
+    precut, eq = menus_tree("1.0.1"), menus_tree("1.0.0")
+    cases = [(precut, "up", False, "", "Back by Left"),
+             (precut, "skip", False, "'Sound Settings' selected after it, not 'Precut", ""),
+             (precut, "stay", False, "no list drawn after it", ""),
+             (eq, "up", False, "", "Back by Left"),
+             (eq, "up", True, "", "Back by Left, then Left held"),
+             (menus_tree("1.2"), "up", False, "", "left out: it opened nothing"),
+             (menus_tree("1.3"), "up", False, "", "left out: it opened nothing"),
+             (menus_tree("2.1"), "up", False, "", "left out: a plugin")]
+    for tree, back, own_tap, problem, note in cases:
+        problems, text, cmds = menu_step("backonce", tree, back=back, own_tap=own_tap)
+        assert any(problem in q for q in problems) if problem else problems == [], (back, problems)
+        assert note in text, (text, note)
+        assert ("keys L 1500" in cmds) == ("left out" not in text), cmds
+        assert ("keys L* 1500" in cmds) == text.endswith("Left held"), cmds
+        assert [c for c in cmds if c.startswith("cfg ")][-1] == "cfg /rbtest/t_base.cfg", cmds
+    # a player whose held Left is its tap has one Back: the EQ ignored it
+    with mock.patch.object(FakeTorture, "key_map", {"L*": "L"}):
+        problems, _, cmds = menu_step("backonce", eq, own_tap=True)
+    assert "keys L 1500" in cmds and "keys L* 1500" not in cmds
+    assert any("no list drawn after it" in q for q in problems), problems
+
+
+def test_backdeep() -> None:
+    """backdeep: Back after Back to the main menu, each one level up with
+    the item it was opened from selected; a skipped level fails; an item
+    that opened nothing starts from its own list; Debug's screens are
+    opened from Debug's list"""
+    sound = menus_tree("1", "1.0")
+    problems, text, cmds = menu_step("backdeep", sound)
+    assert problems == [] and text.endswith(", 2 Backs"), (problems, text)
+    assert cmds.count("keys L 1500") == 2
+    problems, _, _ = menu_step("backdeep", sound, back="skip")
+    assert any("Back 1 (Left): 'Settings' selected after it, not 'Sound Settings'" in q
+               for q in problems), problems
+    problems, text, cmds = menu_step("backdeep", menus_tree("1", "1.2"))
+    assert problems == [] and "it opened nothing, 1 Backs" in text, (problems, text)
+    # a Debug screen (the seed's first choice), three levels down
+    picks = ("tree", "tree", "battery")
+    seed = next(i for i in range(50) if random.Random(i).choice(picks) == "battery")
+    with mock.patch.object(rt, "HOMEDEEP_DEBUG", {"battery": "View battery"}):
+        problems, text, cmds = menu_step("backdeep", menus_tree("2", "2.2"), seed)
+    assert problems == [] and "Debug (Keep Out!) > View battery" in text, (problems, text)
+    assert text.endswith(", 3 Backs") and cmds.count("keys L 1500") == 3, (text, cmds)
+
+
+def test_swipes() -> None:
+    """homeswipe and backswipe: the target's stroke for Home or Back, with
+    Screen Transitions on or off at random (the step says which, the
+    settings put back after); a stroke the screen ignored fails; a screen
+    of its own is left out"""
+    gestures = frozenset({rt.TOUCH_GESTURES, rt.HOME_ANYWHERE})
+    modes = set()
+    for seed in range(1, 9):
+        problems, text, cmds = menu_step("homeswipe", menus_tree("1.0.1"), seed, gestures)
+        drawn = text.startswith("drawn (Screen Transitions on)")
+        modes.add(drawn)
+        assert problems == [] and f"keys {STROKES[0]} {rt.SWIPE_WAIT_MS}" in cmds, (problems, cmds)
+        anim = [c for c in cmds if c.endswith(("t_anim.cfg", "t_noanim.cfg"))]
+        assert anim == [f"cfg /rbtest/{'t_anim' if drawn else 't_noanim'}.cfg"], anim
+        assert [c for c in cmds if c.startswith("cfg ")][-1] == "cfg /rbtest/t_base.cfg", cmds
+    assert modes == {True, False}
+    problems, _, _ = menu_step("homeswipe", menus_tree("1.0.1"), features=gestures,
+                               strokes=("", STROKES[1]))
+    assert any("the swipe up left act 6" in q for q in problems), problems
+    problems, text, cmds = menu_step("homeswipe", menus_tree("1.0.0"), features=gestures)
+    assert problems == [] and "left out: a screen of its own" in text, text
+    assert not any(STROKES[0] in c for c in cmds)
+    problems, text, cmds = menu_step("backswipe", menus_tree("1.0.1"), features=gestures)
+    assert problems == [] and f"keys {STROKES[1]} {rt.SWIPE_WAIT_MS}" in cmds, (problems, cmds)
+    problems, _, _ = menu_step("backswipe", menus_tree("1.0.1"), features=gestures,
+                               strokes=(STROKES[0], ""))
+    assert any("swiped back: no list drawn after it" in q for q in problems), problems
+    problems, text, _ = menu_step("backswipe", menus_tree("1.0.0"), features=gestures)
+    assert problems == [] and "left out: a screen of its own" in text, text
 
 
 def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True
