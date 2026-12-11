@@ -1,10 +1,12 @@
 """The YP4: an SL6806 MP3 player (Cortex-M4, 1 MiB SRAM, 4 MiB SPI NOR,
 SD card, a 2" colour panel). The M7 and the D30 share the chip.
 
-Bring-up stage: the host reaches it through the boot ROM's download mode
-(rom.py, payload/) for SRAM, PMU registers, ROM routines and resets. Runs,
-flashing and the dev log come with the firmware's way back to download mode
-(clean-room work item Y1).
+The host reaches it through the boot ROM's download mode (rom.py,
+payload/) for the NOR, SRAM, PMU registers, ROM routines and resets. A run
+writes a YP3_DEV build as FIRM (image.py) with its run config, boots it and
+waits for it to come back to download mode through the watchdog (boot
+reason 7, which it arms at its first instruction), then reads its dev log
+from SRAM.
 """
 
 from __future__ import annotations
@@ -14,10 +16,14 @@ from contextlib import contextmanager
 from functools import cached_property
 from pathlib import Path
 
+from ...elf import Symbolizer
 from ...registry import register_target
-from ...target import Lcd, RunRequest, Target, Unsupported
-from ...workspace import ConfigError
-from .rom import ROM_SERIAL, Rom, build_payload
+from ...target import Lcd, RunRequest, Target
+from ...usbport import Port
+from ...workspace import ConfigError, Workspace
+from ..yp3.retained import Names, decode_log
+from .image import DEV_CONFIG, FIRM, dev_image
+from .rom import ROM_SERIAL, Op, Rom, build_payload, guard_code, wait_rom
 
 
 @register_target
@@ -63,14 +69,52 @@ class Yp4(Target):
             rom.device()
             yield rom
 
+    def __init__(self, ws: Workspace) -> None:
+        super().__init__(ws)
+        self._previous: Port | None = None      # the ROM device the last boot left
+        self._elf: Path | None = None           # the ELF the last launch ran
+        self._retained: tuple[int, int] | None = None   # its dev log in SRAM
+        self._stays_up = False
+
+    @property
+    def default_elf(self) -> Path:
+        return self.conf.opt_path("elf") or self.ws.build_dir / "yp4" / "rockbox.elf"
+
+    def symbolizer(self, elf: Path | None = None) -> Symbolizer:
+        return Symbolizer(elf or self._elf or self.default_elf, self.ws.tool("addr2line"))
+
+    def function_names(self, elf: Path | None = None) -> Names:
+        names = self.symbolizer(elf).names
+        return lambda addrs: [n.split(" ", 1)[0] for n in names(addrs)]
+
     def launch(self, req: RunRequest) -> None:
-        raise Unsupported("yp4: no runs before the firmware's way back to download mode")
+        img = dev_image(req.image, self.run_config(req))
+        rom = self._transport
+        rom.device()
+        # A write that wedges the ROM's USB comes back by itself
+        rom.arm_watchdog(guard_code(len(img.firm)))
+        rom.write_flash(FIRM, img.firm, init=True)
+        rom.write_flash(DEV_CONFIG, img.config, init=True)
+        rom.disarm_watchdog()
+        self._previous = rom.reset(Op.BOOT)
+        self._elf, self._retained = req.image, img.retained
+        self._stays_up = req.seconds == 0
+        print(f"FIRM {len(img.firm) // 1024} KiB written; booted"
+              + ("" if self._stays_up else "; waiting for the return to download mode"))
 
     def wait_return(self, deadline: float, tick: Callable[[], None]) -> bool:
-        raise Unsupported("yp4: no runs yet")
+        if self._stays_up:
+            return False
+        back = wait_rom(deadline, self._previous, tick, port=self.usb_port)
+        if back is not None:
+            self._transport.mark_boot_loader_mode(back)
+        return back is not None
 
     def read_log(self, elf: Path | None = None) -> str:
-        raise Unsupported("yp4: no dev log yet")
+        retained = self._retained
+        if retained is None or elf not in (None, self._elf):
+            retained = dev_image(elf or self.default_elf, {}).retained
+        return decode_log(self._transport.read_ram(*retained), self.function_names(elf))
 
 
 from . import commands  # noqa: E402, F401  (it registers, and uses Yp4)

@@ -84,6 +84,17 @@ PMU_SEL_LO = 0x400F7088
 PMU_D8 = 0x400F70D8
 
 
+def guard_code(nbytes: int) -> int:
+    """The watchdog code for a guard over a flash write of NBYTES: twice the
+    write's time, at most (smtlink reads, maybe erases, writes and checks
+    each 4 KiB block)"""
+    need = 2 * (10 + nbytes / 10000)
+    code = 0x20
+    while wdt_seconds(code) < need and code < 0xF0:
+        code += 0x10
+    return code
+
+
 def wdt_seconds(code: int) -> float:
     return 2.0 ** (code >> 4) / 8
 
@@ -148,14 +159,15 @@ def _storage_settled(p: Port) -> bool:
     return any(iface.glob("host*/target*/*/block/*"))
 
 
-def wait_rom(deadline: float, previous: Port | None = None, *,
+def wait_rom(deadline: float, previous: Port | None = None,
+             tick: Callable[[], None] | None = None, *,
              port: str | None = None) -> Port | None:
     """Until the ROM device other than PREVIOUS is present, accessible,
     stable for three polls and settled with the kernel (a fresh device can
     vanish while the ROM re-enumerates, udev grants access a moment after it
     appears, and usb-storage probes it for about a second: _storage_settled).
     Pinned, a device stuck on the port gets one reset at the DEADLINE
-    (usbport.Deadline)."""
+    (usbport.Deadline). TICK, if given, runs each poll."""
     stable, last = 0, None
     end = usbport.Deadline(deadline, port)
     while not end.passed():
@@ -168,6 +180,8 @@ def wait_rom(deadline: float, previous: Port | None = None, *,
         else:
             stable = 0
         last = cur
+        if tick:
+            tick()
         time.sleep(0.1)
     return None
 
