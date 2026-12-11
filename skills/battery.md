@@ -175,7 +175,8 @@ arb fnb58 log --label m7-stock --until 13:00      # CSV a row a second + .json s
   a new USB address; `--reopen 0` makes a drop end the run. Keep the meter's
   own on-device recording as the backup for a run that matters.
 - One user at a time: the command holds the `fnb58` lease. `--player NAME`
-  records which player is on the meter. While the lease holds, that target's
+  records which player is on the meter: a target's `player` (default its
+  name; boards that share a target, like the SL6801s, set their own). While the lease holds, that target's
   USB port is `[fnb58] port` (the hub port the meter's inline side plugs
   into), so nobody repins it per swap. Don't move the meter under a running
   tool: its lock stays on the port it started on.
