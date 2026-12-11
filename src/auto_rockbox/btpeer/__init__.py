@@ -14,13 +14,25 @@ Bumble over raw USB, a headset that pages the player cycle after cycle
 
 The Bumble modules need the optional dependency (`uv sync --extra bt`);
 options.py, hidkeys.py, sbc.py, media.py, analysis.py and pcsink.py do not.
+
+One PC has one adapter, and lending it to Bumble cuts every link BlueZ has
+on it, other runs' too. Two locks share it: RADIO, a lease, the right to
+lend it (one torture run holds it for its run, or a bt-peer command); and
+RADIO_USE, a SharedLock that every run with links through BlueZ holds
+shared, and the lender takes exclusive for the lend.
 """
 
 from __future__ import annotations
 
 import importlib.util
+from collections.abc import Generator
+from contextlib import ExitStack, contextmanager
 
-from ..errors import ArbError
+from ..errors import ArbError, UsageError
+from ..lock import DeviceBusy, SharedLock, lease, leased_to
+
+RADIO = "bt-radio"              # the lease of this PC's adapter: the right to lend it
+RADIO_USE = "bt-radio-use"      # shared while BlueZ links use it, exclusive while lent
 
 
 class BumbleMissing(ArbError):
@@ -35,3 +47,23 @@ def need_bumble() -> None:
     """Raises BumbleMissing unless Bumble is installed"""
     if not have_bumble():
         raise BumbleMissing("the Bluetooth peers need Bumble: uv sync --extra bt")
+
+
+@contextmanager
+def adapter_lent(player: str | None) -> Generator[None]:
+    """This PC's adapter for a command's Bumble peer: its lease (naming
+    PLAYER) and its use lock exclusive, neither waited for; UsageError if a
+    torture run or another command has either"""
+    with ExitStack() as held:
+        try:
+            held.enter_context(lease(RADIO, 0, player=player))
+        except DeviceBusy:
+            who = leased_to(RADIO)
+            raise UsageError(f"this PC's adapter is leased to {who} (its torture or a bt-peer)"
+                             if who else "this PC's adapter is leased to another run") from None
+        use = SharedLock(RADIO_USE)
+        held.callback(use.release)
+        if not use.take(exclusive=True):
+            raise UsageError("this PC's adapter carries another run's links through BlueZ "
+                             "(a torture's bt-* steps): lending it would cut them")
+        yield

@@ -313,6 +313,18 @@ with its area), gated by a feature when a player may lack what they need.
 - **`pcsink`** and **`pcheadset`** use this PC's adapter against the
   player: the PC as an A2DP sink, or as a headset paging the player cycle
   after cycle. `arb yp3 bt-peer hid` is the HID device over the air.
+- A PC has one adapter, and lending it to Bumble (`pcheadset`, `yp3
+  bt-peer hid`, torture's bt-headset and bt-hid) cuts every link BlueZ has
+  on it, other runs' too. Two locks let several tortures share it. The
+  `bt-radio` lease is the right to lend it: a torture with `[bluetooth]
+  adapter` tries it once as it starts and keeps it for the run; a run
+  without it leaves bt-headset and bt-hid out ("Bumble steps left out:
+  this PC's adapter is leased to PLAYER" in report.md). The `bt-radio-use`
+  lock is held shared by every run with bt-* scenarios, and exclusive for
+  a lend, taken without waiting: while another run's links use the
+  adapter, a Bumble step skips. A run whose start finds the adapter lent
+  waits up to 20 min, then skips its bt-* steps. The commands take both
+  without waiting and refuse while a torture holds either.
 - Each run writes its btsnoop, keys and log to its output directory. When
   a result differs from what you expect, diff two runs' HCI traffic
   packet by packet before suspecting the peer. In this port, a sink

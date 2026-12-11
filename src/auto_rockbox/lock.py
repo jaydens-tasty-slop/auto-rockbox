@@ -32,17 +32,10 @@ class DeviceLock:
 
     def __enter__(self) -> DeviceLock:
         self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
-        end = time.monotonic() + self.timeout
-        while True:
-            try:
-                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > end:
-                    os.close(self.fd)
-                    self.fd = None
-                    raise DeviceBusy(f"{self.path} is held by another process") from None
-                time.sleep(0.2)
+        if not _flock(self.fd, fcntl.LOCK_EX, self.timeout):
+            os.close(self.fd)
+            self.fd = None
+            raise DeviceBusy(f"{self.path} is held by another process")
         os.ftruncate(self.fd, 0)
         os.write(self.fd, (f"{os.getpid()}\n" + (f"{self.note}\n" if self.note else "")).encode())
         return self
@@ -52,6 +45,41 @@ class DeviceLock:
         if self.fd is not None:
             fcntl.flock(self.fd, fcntl.LOCK_UN)
             os.close(self.fd)
+            self.fd = None
+
+
+def _flock(fd: int, mode: int, timeout: float) -> bool:
+    """FD flocked in MODE (LOCK_SH or LOCK_EX) within TIMEOUT s (0: one try)"""
+    end = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.2)
+
+
+class SharedLock:
+    """A reader/writer flock on NAME's file beside DeviceLock's: any number of
+    processes hold it shared, or one holds it exclusive. take() converts a
+    hold already taken; flock converts by letting go first, so a conversion
+    that fails may leave no hold at all."""
+
+    def __init__(self, name: str) -> None:
+        self.path = DeviceLock(name).path
+        self.fd: int | None = None
+
+    def take(self, exclusive: bool, timeout: float = 0.0) -> bool:
+        """Whether it got the lock shared or EXCLUSIVE within TIMEOUT s"""
+        if self.fd is None:
+            self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
+        return _flock(self.fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH, timeout)
+
+    def release(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)           # and with it the flock
             self.fd = None
 
 

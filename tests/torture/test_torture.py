@@ -23,8 +23,9 @@ from unittest import mock
 from PIL import Image, ImageDraw
 
 from auto_rockbox import engine
-from auto_rockbox.btpeer import analysis
+from auto_rockbox.btpeer import RADIO, RADIO_USE, analysis
 from auto_rockbox.btpeer.hidkeys import keys_for
+from auto_rockbox.lock import SharedLock, lease, leased_to
 from auto_rockbox.suites import rockbox_torture as rt
 from auto_rockbox.suites import torture as gen
 from auto_rockbox.workspace import Workspace
@@ -40,6 +41,7 @@ from .fakes import (
     FakeTorture,
     SimPlayer,
     SimSuite,
+    lock_dir,
     rockbox_run,
     sim_run,
     step,
@@ -114,19 +116,28 @@ def test_registered_for_every_rockbox_player() -> None:
     assert all(table[n].needs == {rt.ROCKBOX, rt.BT_PC} for n in BT_WEIGHTS)
     assert suite.pc and suite.pc.player == "AA:BB:CC:DD:EE:FF" and suite.pc.sink == "arb_null"
     # and the adapter lent to a Bumble peer, with Bumble and the adapter's transport
+    # (the adapter's lease, which each takes, in a lock directory of the test's)
     bt = Workspace(Path("/nonexistent"), {"targets": {"rbfake": {"bt_address": PLAYER}},
                                           "bluetooth": {"adapter": "usb:10d7:b012"}})
-    for have, extra in ((False, {}), (True, BUMBLE_WEIGHTS)):
-        with mock.patch.object(rt, "have_bumble", return_value=have):
+    with tempfile.TemporaryDirectory() as locks, lock_dir(Path(locks)):
+        for have, extra in ((False, {}), (True, BUMBLE_WEIGHTS)):
+            with mock.patch.object(rt, "have_bumble", return_value=have):
+                suite = FakeTorture(FakePlayer(bt), Path("x.elf"))
+            table = engine.scenarios_for(suite)
+            assert {n: s.weight for n, s in table.items()} == SHARED_WEIGHTS | BT_WEIGHTS | extra
+            assert (suite.radio is not None) == have
+            if suite.radio:
+                suite.radio.__exit__(None, None, None)
+        assert all(table[n].needs == {rt.ROCKBOX, rt.BT_PC, rt.BT_BUMBLE}
+                   for n in BUMBLE_WEIGHTS)
+        with mock.patch.object(rt, "have_bumble", return_value=True), \
+                mock.patch.object(FakeTorture, "features", frozenset({rt.BT_HID})):
             suite = FakeTorture(FakePlayer(bt), Path("x.elf"))
         table = engine.scenarios_for(suite)
-        assert {n: s.weight for n, s in table.items()} == SHARED_WEIGHTS | BT_WEIGHTS | extra
-    assert all(table[n].needs == {rt.ROCKBOX, rt.BT_PC, rt.BT_BUMBLE} for n in BUMBLE_WEIGHTS)
-    with mock.patch.object(rt, "have_bumble", return_value=True), \
-            mock.patch.object(FakeTorture, "features", frozenset({rt.BT_HID})):
-        table = engine.scenarios_for(FakeTorture(FakePlayer(bt), Path("x.elf")))
-    assert {n: s.weight for n, s in table.items()} == \
-        SHARED_WEIGHTS | BT_WEIGHTS | BUMBLE_WEIGHTS | HID_WEIGHTS
+        assert {n: s.weight for n, s in table.items()} == \
+            SHARED_WEIGHTS | BT_WEIGHTS | BUMBLE_WEIGHTS | HID_WEIGHTS
+        assert suite.radio is not None
+        suite.radio.__exit__(None, None, None)
     assert table["bt-hid"].needs == {rt.ROCKBOX, rt.BT_PC, rt.BT_BUMBLE, rt.BT_HID}
     # an address in [bluetooth] is the host commands' default, not a player's
     host = Workspace(Path("/nonexistent"), {"bluetooth": {"player": PLAYER}})
@@ -1784,6 +1795,102 @@ def test_bt_headset_adapter_lost() -> None:
                                  "the cycles end there"), out.note
         assert re.search(r": 2 of \d ok", out.note), out.note
         assert link.usb_resets == 1 and p.dev.bt_paired
+
+
+def use_lock_free(exclusive: bool) -> bool:
+    """Whether another process could take the adapter's use lock now"""
+    probe = SharedLock(RADIO_USE)
+    try:
+        return probe.take(exclusive)
+    finally:
+        probe.release()
+
+
+def test_adapter_lease() -> None:
+    """One run per PC may lend its adapter to Bumble: the one that gets the
+    lease keeps bt-headset and bt-hid and names its player until it ends;
+    one made meanwhile leaves them out, keeps the other bt-* scenarios and
+    says whose the adapter is"""
+    def suite(root: Path, player: str) -> FakeTorture:
+        conf = {"targets": {"rbfake": {"bt_address": PLAYER, "player": player}},
+                "bluetooth": {"adapter": "usb:10d7:b012"}}
+        return FakeTorture(FakePlayer(Workspace(root, conf)), Path("x.elf"))
+
+    with (tempfile.TemporaryDirectory() as tmp, lock_dir(Path(tmp)),
+          mock.patch.object(rt, "have_bumble", return_value=True),
+          mock.patch.object(FakeTorture, "features", frozenset({rt.BT_HID})),
+          mock.patch.object(rt.PcLink, "power"), mock.patch.object(rt.PcLink, "stop_routing")):
+        first = suite(Path(tmp), "yp3-s")
+        assert {"bt-headset", "bt-hid"} <= set(engine.scenarios_for(first))
+        assert leased_to(RADIO) == "yp3-s"
+        assert not any("Bumble" in x for x in first.report_lines())
+        second = suite(Path(tmp), "yp3-a")
+        table = engine.scenarios_for(second)
+        assert not {"bt-headset", "bt-hid"} & set(table) and set(BT_WEIGHTS) <= set(table)
+        assert rt.BT_BUMBLE not in second.features and second.radio is None
+        assert ("Bumble steps left out: this PC's adapter is leased to yp3-s"
+                in second.report_lines())
+        first.release()                 # the run's end
+        assert leased_to(RADIO) is None
+        # a lease that names no player
+        with lease(RADIO):
+            third = suite(Path(tmp), "yp3-a")
+        assert ("Bumble steps left out: this PC's adapter is leased to another run"
+                in third.report_lines())
+
+
+def test_bt_lend_spares_other_runs() -> None:
+    """Every run with bt-* scenarios holds the adapter's use lock shared; a
+    Bumble step takes it exclusive, without waiting: while another run's
+    links use the adapter the step skips (no failure, the player's link to
+    this PC untouched); with none it lends, and holds it shared again once
+    BlueZ has the adapter back"""
+    if importlib.util.find_spec("bumble") is None:
+        raise Skip("needs Bumble (uv sync --extra bt)")
+    from auto_rockbox.btpeer import pcheadset  # noqa: PLC0415 (Bumble)
+    lent: list[bool] = []
+
+    def cycles(opts: rt.HeadsetOptions, *, limit: float, echo: bool) -> None:
+        lent.append(not use_lock_free(exclusive=False))     # exclusive meanwhile
+        opts.out.mkdir()
+        (opts.out / "cycles.txt").write_text("".join(
+            f"2026-12-11 00:3{i}:00 cycle {i}: ok; connected:3.1 media:7.3\n"
+            for i in range(1, opts.cycles + 1)))
+
+    with (tempfile.TemporaryDirectory() as tmp,
+          rockbox_run(Path(tmp), "usb:10d7:b012") as (p, s, link),
+          mock.patch.object(pcheadset, "main", cycles)):
+        assert link is not None
+        assert use_lock_free(exclusive=False) and not use_lock_free(exclusive=True)
+        other = SharedLock(RADIO_USE)
+        assert other.take(exclusive=False)          # another run's links
+        out = step_outcome(s, "bt-headset")
+        assert out.skipped and out.problems == [] and not lent, out
+        assert out.note == "skipped: another run's links use this PC's adapter (BlueZ)"
+        assert p.dev.bt_addr == PC and link.knows   # the link left alone
+        other.release()
+        assert not use_lock_free(exclusive=True)    # the failed conversion's hold, again
+        out = step_outcome(s, "bt-headset")
+        assert lent == [True] and out.problems == [] and not out.skipped, out
+        assert use_lock_free(exclusive=False) and not use_lock_free(exclusive=True)
+        assert p.dev.bt_addr == PC and p.dev.bt_paired
+
+
+def test_bt_waits_out_another_runs_lend() -> None:
+    """A run whose start finds the adapter lent by another run waits for it;
+    still lent BT_USE_WAIT_S later, its bt-* steps skip for the run"""
+    with tempfile.TemporaryDirectory() as tmp:
+        with lock_dir(Path(tmp)):
+            lender = SharedLock(RADIO_USE)
+            assert lender.take(exclusive=True)
+        try:
+            with rockbox_run(Path(tmp), "") as (_, s, _):
+                reason = "this PC's adapter is lent to a Bumble peer of another run"
+                assert s.bt_off == reason
+                out = step_outcome(s, "bt-onoff")
+                assert out.skipped and out.note == f"skipped: {reason}" and out.problems == []
+        finally:
+            lender.release()
 
 
 def test_linein_waits_out_the_auto_connect() -> None:

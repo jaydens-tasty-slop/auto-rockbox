@@ -22,7 +22,9 @@ shell.
     pad_shift = 13                  # BUTTON_PAD_SHIFT
 
 The Bumble peers need the optional dependency (`uv sync --extra bt`);
-pcsink does not.
+pcsink does not. pcheadset and yp3 bt-peer hid take the adapter's lease and
+its use lock (btpeer.adapter_lent): they refuse while a torture run has
+either.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ from contextlib import suppress
 from dataclasses import fields
 from pathlib import Path
 
-from ..btpeer import need_bumble
+from ..btpeer import adapter_lent, need_bumble
 from ..btpeer.hidkeys import KINDS, SimButtons, keys_for
 from ..btpeer.options import (
     HCI,
@@ -179,7 +181,8 @@ def hid_air_cmd(ctx: Context, args: Namespace) -> int:
                           "(its BD_ADDR)")
     opts = _hid_options(ctx, args)
     opts.stay, opts.play = args.stay, args.play
-    return hid.main_air(opts, ctx.t.shell(), adapter, player)
+    with adapter_lent(ctx.t.player):
+        return hid.main_air(opts, ctx.t.shell(), adapter, player)
 
 
 def pcsink_cmd(ctx: Context, args: Namespace) -> int:
@@ -232,7 +235,7 @@ def pcheadset_cmd(ctx: Context, args: Namespace) -> int:
         switch_share=args.switch_share, deadline=args.deadline, min_packets=args.min_packets,
         play=args.play, gap=args.gap, repage_wait=args.repage_wait,
         lose_share=args.lose_share, relose_share=args.relose_share, seed=args.seed)
-    with suppress(KeyboardInterrupt):      # Ctrl-C ends the cycles
+    with adapter_lent(None), suppress(KeyboardInterrupt):     # Ctrl-C ends the cycles
         pcheadset.main(opts)
     return 0
 

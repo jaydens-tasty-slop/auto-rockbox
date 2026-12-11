@@ -21,7 +21,7 @@ from auto_rockbox.target import RunRequest
 from auto_rockbox.targets.yp3 import Yp3
 from auto_rockbox.targets.yp3 import torture as yt
 from auto_rockbox.workspace import Workspace
-from tests.torture.fakes import PC, PLAYER, DevShell, FakePcLink, fast, step
+from tests.torture.fakes import PC, PLAYER, DevShell, FakePcLink, fast, lock_dir, step
 
 YP3_WEIGHTS = {"codecs": 12, "skips": 6, "monkey": 8, "plugins": 6, "fs": 4, "db": 4, "usb": 2,
                "usbconfig": 1,
@@ -74,13 +74,14 @@ def yp3_run(root: Path, pc: FakePcLink | None = None
     with PC, linked to that fake PC"""
     conf = {"targets": {"yp3": {"bt_address": PLAYER}}} if pc else {}
     p = FakeYp3(Workspace(root, conf))
-    s = yt.Yp3Torture(p, root / "rockbox.elf", seed=1)
+    with lock_dir(root):
+        s = yt.Yp3Torture(p, root / "rockbox.elf", seed=1)
     if pc:
         s.pc = p.dev.pc = pc
         p.dev.bt_addr = PC
     with (fast(p.dev.clock), mock.patch.object(yt, "wait_rom",
                                                lambda *a, **k: None if p.dev.up else object()),
-          mock.patch.object(rt.bluez, "trust")):
+          mock.patch.object(rt.bluez, "trust"), lock_dir(root)):
         s.start(root)
         try:
             yield p, s
@@ -103,8 +104,11 @@ def test_registered_for_yp3() -> None:
     assert suite.pc and suite.pc.player == "AA:BB:CC:DD:EE:FF"
     bt = Workspace(Path("/nonexistent"), {"targets": {"yp3": {"bt_address": PLAYER}},
                                           "bluetooth": {"adapter": "usb:10d7:b012"}})
-    with mock.patch.object(rt, "have_bumble", return_value=True):
+    with (tempfile.TemporaryDirectory() as locks, lock_dir(Path(locks)),
+          mock.patch.object(rt, "have_bumble", return_value=True)):
         suite = yt.Yp3Torture(Yp3(bt), Path("x.elf"))
+        assert suite.radio is not None      # the adapter's lease
+        suite.radio.__exit__(None, None, None)
     table = engine.scenarios_for(suite)
     assert {n: s.weight for n, s in table.items()} == YP3_WEIGHTS | BT_WEIGHTS | BUMBLE_WEIGHTS
     assert gen.suite_class("yp3") is yt.Yp3Torture

@@ -8,11 +8,15 @@ whose sleeps take no time:
                  players do; FakePlayer is a Rockbox player around it, the
                  players' own fakes (tests/yp3, tests/ts17) put it in theirs
     FakePcLink   this PC's Bluetooth side
+
+Their lock files (the adapter's lease and use lock among them) go to a
+temporary directory (lock_dir): a torture running on this PC keeps its own.
 """
 
 from __future__ import annotations
 
 import random
+import tempfile
 import threading
 import wave
 from collections.abc import Callable, Generator
@@ -584,6 +588,11 @@ class FakePlayer(Target):
             yield Path("/dev/null")
 
 
+def lock_dir(path: Path) -> Any:
+    """The temp dir, where DeviceLock's files go, as PATH"""
+    return mock.patch.object(tempfile, "tempdir", str(path))
+
+
 def mounted_at(path: Path) -> Any:
     """card.mounted for a player whose card is PATH"""
     return mock.patch.object(card, "mounted", lambda dev: nullcontext(path))
@@ -597,14 +606,16 @@ def rockbox_run(root: Path, bt_transport: str | None = None
     is that ("" for none)"""
     conf = {} if bt_transport is None else {"targets": {"rbfake": {"bt_address": PLAYER}}}
     p = FakePlayer(Workspace(root, conf))
-    s = FakeTorture(p, root / "rockbox.elf", seed=1)
+    with lock_dir(root):
+        s = FakeTorture(p, root / "rockbox.elf", seed=1)
     pc = None
     if bt_transport is not None:
         pc = FakePcLink(bt_transport)
         s.pc = p.dev.pc = pc
         s.features |= {rt.BT_BUMBLE} if bt_transport else set()
         p.dev.bt_addr, p.dev.sink = PC, 1
-    with fast(p.dev.clock), mounted_at(p.card), mock.patch.object(rt.bluez, "trust"):
+    with (fast(p.dev.clock), mounted_at(p.card), mock.patch.object(rt.bluez, "trust"),
+          lock_dir(root)):
         s.start(root)
         try:
             yield p, s, pc

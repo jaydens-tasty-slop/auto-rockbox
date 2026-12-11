@@ -5,15 +5,18 @@ a missing Bumble or setting is an error before anything runs."""
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import tempfile
 from pathlib import Path
 from unittest import mock
 
 from auto_rockbox import cli, registry
-from auto_rockbox.btpeer import BumbleMissing, need_bumble
+from auto_rockbox.btpeer import RADIO, RADIO_USE, BumbleMissing, adapter_lent, need_bumble
 from auto_rockbox.btpeer.hidkeys import SimButtons
 from auto_rockbox.commands import btpeer
+from auto_rockbox.errors import UsageError
+from auto_rockbox.lock import SharedLock, lease, leased_to
 from auto_rockbox.registry import Context
 from auto_rockbox.workspace import Workspace
 
@@ -74,3 +77,39 @@ def test_errors_before_anything_runs() -> None:
         rc, err = _arb(root, "bt-peer", "pcheadset")
         if "uv sync" not in err:                # with Bumble: no adapter configured
             assert rc == 2 and "[bluetooth] adapter" in err, err
+
+
+def test_adapter_lent_only_when_free() -> None:
+    """The commands that lend this PC's adapter to Bumble hold its lease and
+    its use lock exclusive, neither waited for: they refuse while a torture
+    run (or another command) has the lease, naming its player, or links
+    through BlueZ (lock files in a temporary directory, not the bench's)"""
+    tmp, root = _workspace('[bluetooth]\nadapter = "usb:10d7:b012"\n'
+                           'player = "AA:BB:CC:DD:EE:FF"\n')
+    with tmp, mock.patch.object(tempfile, "tempdir", str(root)):
+        if importlib.util.find_spec("bumble") is not None:
+            from auto_rockbox.btpeer import pcheadset  # noqa: PLC0415 (Bumble)
+            with (lease(RADIO, player="yp3-s"),
+                  mock.patch.object(pcheadset, "main", side_effect=AssertionError("lent"))):
+                rc, err = _arb(root, "bt-peer", "pcheadset")
+            assert rc == 1 and "this PC's adapter is leased to yp3-s (its torture or a bt-peer)" \
+                in err, err
+        try:
+            with lease(RADIO), adapter_lent(None):
+                raise AssertionError("lent while leased")
+        except UsageError as e:
+            assert str(e) == "this PC's adapter is leased to another run", e
+        links = SharedLock(RADIO_USE)
+        assert links.take(exclusive=False)          # a torture's bt-* links
+        try:
+            with adapter_lent("yp3"):
+                raise AssertionError("lent under another run's links")
+        except UsageError as e:
+            assert "another run's links through BlueZ" in str(e), e
+        assert leased_to(RADIO) is None             # let go again
+        links.release()
+        with adapter_lent("yp3"):
+            assert leased_to(RADIO) == "yp3"
+            assert not links.take(exclusive=False)  # exclusive meanwhile
+        assert links.take(exclusive=True)
+        links.release()

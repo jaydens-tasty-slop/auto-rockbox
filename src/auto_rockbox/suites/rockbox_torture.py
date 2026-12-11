@@ -82,6 +82,16 @@ lend the adapter to a Bumble peer (`arb bt-peer pcheadset`, `arb yp3
 bt-peer hid`; `uv sync --extra bt`) with keys of its own: both sides forget
 theirs first, and the next step pairs the player with this PC again
 through a bluetoothctl agent.
+
+Several runs on one PC share its one adapter (btpeer.RADIO, RADIO_USE). A
+run with [bluetooth] adapter tries the adapter's lease once as it is made,
+naming its player, and holds it for the run; without it, bt-headset and
+bt-hid are left out (report.md: "Bumble steps left out: this PC's adapter
+is leased to PLAYER"). Every run with bt-* scenarios holds the use lock
+shared for the run, waiting up to BT_USE_WAIT_S at the start while another
+run's Bumble step has the adapter (without it this run's bt-* steps skip).
+A lend takes the use lock exclusive without waiting: while another run's
+links use the adapter, the Bumble step skips instead of cutting them.
 """
 
 from __future__ import annotations
@@ -112,10 +122,11 @@ from ..audioq import slips as slip_finder
 from ..audioq.audiofile import load_capture
 from ..audioq.dsp import arr
 from ..bt import bluez, hcitrace
-from ..btpeer import analysis, have_bumble, pcsink
+from ..btpeer import RADIO, RADIO_USE, analysis, have_bumble, pcsink
 from ..btpeer.options import HeadsetOptions, HidOptions
 from ..elf import Elf
 from ..errors import ArbError
+from ..lock import DeviceBusy, DeviceLock, SharedLock, lease, leased_to
 from ..registry import Context, arg, command
 from ..shot import missing_runs, parse_rows, screenshot
 from ..target import RunRequest, Target
@@ -388,6 +399,8 @@ TONE_HZ_TOL = 0.02
 HEADSET_CYCLE_S = 120           # a bt-headset cycle's limit (plus HEADSET_SPARE_S)
 HEADSET_SPARE_S = 60
 HID_LIMIT_S = 300
+BT_USE_WAIT_S = 1200            # another run's lend, at the start: bt-headset's 8 cycles (8 *
+                                # HEADSET_CYCLE_S + HEADSET_SPARE_S) and its take-back
 HID_KEYS = ["up", "down", "left", "right", "b", "home"]     # never A: it selects
 HID_DS4_KEYS = ["l1", "r1", "l2", "r2"]
 
@@ -1037,6 +1050,16 @@ class RockboxTorture(TortureSuite):
         self.bt_lost = 0                # links a bt-* case let vanish on purpose
         self.bt_ignore: set[str] = set()    # health counters a bt-* case raises on purpose
         self.warming = False            # prepare()'s screen visit (its Home may boot again)
+        self.bt_use = SharedLock(RADIO_USE)     # held shared from start(), exclusive while lent
+        # the adapter's lease, tried once here: engine.run draws the pool before start()
+        self.radio: DeviceLock | None = None
+        self.radio_to = ""              # who has the lease that this run did not get
+        if BT_BUMBLE in self.features:
+            try:
+                self.radio = lease(RADIO, 0, player=target.player).__enter__()
+            except DeviceBusy:
+                self.radio_to = leased_to(RADIO) or "another run"
+                self.features = self.features - {BT_BUMBLE}
 
     # ---- the card's dev folder
 
@@ -1074,6 +1097,7 @@ class RockboxTorture(TortureSuite):
 
     def start(self, out: Path) -> None:
         if self.pc:         # the player streams to this PC from its boot on
+            self.use_adapter()
             self.pc.start_routing()
         if self.do_boot:    # before the run takes the device lock: mass storage takes it
             self.put_card_files()
@@ -1083,6 +1107,20 @@ class RockboxTorture(TortureSuite):
         if self.pc:
             self.pc.power(True)         # a bt-pcpower step may have died
             self.pc.stop_routing()
+        self.bt_use.release()
+        if self.radio:
+            self.radio.__exit__(None, None, None)
+            self.radio = None
+
+    def use_adapter(self) -> None:
+        """The adapter's use lock shared, for the run: a lend in another run
+        holds it exclusive for a Bumble step's length"""
+        if self.bt_use.take(exclusive=False):
+            return
+        print(f"torture: this PC's adapter is lent to a Bumble peer of another run: waiting up "
+              f"to {BT_USE_WAIT_S // 60} min", flush=True)
+        if not self.bt_use.take(exclusive=False, timeout=BT_USE_WAIT_S):
+            self.bt_off = "this PC's adapter is lent to a Bumble peer of another run"
 
     def boot_settings(self) -> dict[str, str]:
         """The run settings of every boot (apps/dev_shell.c, the target's)"""
@@ -1218,6 +1256,8 @@ class RockboxTorture(TortureSuite):
         if self.on_meter:
             lines.append(f"On the FNB58 (USB port {self.on_meter}): usb and bt-disturb's "
                          "USB cycle left out")
+        if self.radio_to:
+            lines.append(f"Bumble steps left out: this PC's adapter is leased to {self.radio_to}")
         if video := self.videos.line():
             lines.append(video)
         if clock := self.clock.line():
@@ -2037,18 +2077,26 @@ class RockboxTorture(TortureSuite):
         self.fail(f"{what}: bitpool {bp} after {BT_BITPOOL_S} s at the desk "
                   f"(want {BT_BITPOOL_OK})")
 
-    def lend_adapter(self, what: str) -> bool:
+    def lend_adapter(self, what: str) -> str | None:
         """Before a Bumble peer takes this PC's adapter: the link goes and both
         sides forget their keys (the peer has this PC's address but keys of
         its own; BlueZ pages the player as soon as it has the adapter back,
-        and with its old key that link hangs unpaired)"""
+        and with its old key that link hangs unpaired). None once lent; else
+        the step's note, a skip while another run's links use the adapter."""
+        if not self.bt_use.take(exclusive=True):
+            # flock lets go of the shared hold before it tries the exclusive
+            # one, so a failed conversion may have lost it: take it again. It
+            # cannot wait: only the lease holder (this run) asks for it
+            # exclusive, so nothing else can hold it that way
+            self.bt_use.take(exclusive=False)
+            return self.skip("another run's links use this PC's adapter (BlueZ)")
         pc = self.link()
         self.sh("bt stack disconnect")
         if not self.bt_gone(what):
-            return False
+            return what
         self.sh(f"bt stack forget {pc.adapter}")
         pc.remove()
-        return True
+        return None
 
     def take_back_adapter(self, what: str, usb_reset: bool = False) -> None:
         """After the peer: the player forgets its key, BlueZ gets the adapter
@@ -2057,7 +2105,9 @@ class RockboxTorture(TortureSuite):
         streams"""
         pc = self.link()
         self.sh(f"bt stack forget {pc.adapter}")
-        if not (pc.usb_reset() if usb_reset else pc.reclaim()):
+        back = pc.usb_reset() if usb_reset else pc.reclaim()
+        self.bt_use.take(exclusive=False)       # BlueZ's again (or lost): other runs may start
+        if not back:
             self.fail(f"{what}: BlueZ did not get this PC's adapter back: bt off for this run")
             self.bt_off = "BlueZ lost this PC's adapter"
             return
@@ -2118,6 +2168,9 @@ class RockboxTorture(TortureSuite):
                 self.check_health(h, self.bt_ignore, allow={"stalls": self.bt_lost})
                 return what
             finally:
+                # back to shared after a lend cut short before its take-back (the
+                # link would not go, the player was lost): a no-op otherwise
+                self.bt_use.take(exclusive=False)
                 self.sh("repeat 0")
 
 
@@ -4398,8 +4451,8 @@ def bt_headset(t: RockboxTorture) -> str:
     cycles, seed = t.rng.randint(3, 8), t.rng.randrange(1 << 30)
     out = t.step_file("headset", "")
     what = f"headset x{cycles} seed {seed} ({out.name})"
-    if not t.lend_adapter(what):
-        return what
+    if (note := t.lend_adapter(what)) is not None:
+        return note
     from ..btpeer import pcheadset  # noqa: PLC0415 (Bumble)
     opts = HeadsetOptions(out=out, adapter=pc.transport, player=pc.player, cycles=cycles,
                           switch_after=(0.0, 6.0), switch_share=0.8, lose_share=0.4,
@@ -4448,8 +4501,8 @@ def bt_hid(t: RockboxTorture) -> str:
     play = t.library_track() if t.rng.random() < 0.4 else None
     out = t.step_file("hid", "")
     what = f"hid {kind} {' '.join(press)!r}{' playing' if play else ''} ({out.name})"
-    if not t.lend_adapter(what):
-        return what
+    if (note := t.lend_adapter(what)) is not None:
+        return note
     from ..btpeer import hid  # noqa: PLC0415 (Bumble)
     opts = HidOptions(out=out, kind=kind, press=press, just_works=kind == "keyboard",
                       forget=True, play=play, stay=30.0 if play else 0.0)
