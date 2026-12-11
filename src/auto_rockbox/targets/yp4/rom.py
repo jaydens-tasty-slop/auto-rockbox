@@ -49,6 +49,13 @@ PMU_REASON_HI = 0x13                # boot reason bits 2:1 in bits 1:0 (Y4-F-000
 PMU_REASON_LO = 0x14                # boot reason bit 0 in bit 0
 PMU_RESET = 0x20                    # bit 7: software reset
 
+BOOT_MAGIC = b"HLKJ"                # the boot header at NOR 0 (Y4-F-0008)
+BOOT_HEADER = 0x60                  # its length; +0x20 the partition table's offset
+TABLE_ENTRY = 16                    # {name[4], offset, length, u16 0, u16 crc}, after 16 B
+NOR_SIZE = 4 * 1024 * 1024
+SECTOR = 4096
+KEEP_ABOVE = b"PSMP"                # per-unit records (Bluetooth address, device ID): never written
+
 PAYLOAD_SOURCES = ("svc.c", "entry.S", "svc.ld")
 PAYLOAD_CFLAGS = ("--target=arm-none-eabi", "-mcpu=cortex-m4", "-mthumb", "-Os",
                   "-ffreestanding", "-fno-builtin", "-nostdlib", "-Wall", "-Wextra",
@@ -146,6 +153,47 @@ class Reply:
     @property
     def value(self) -> int:
         return self.words[3]
+
+
+@dataclass(frozen=True)
+class Layout:
+    """The NOR as this board's boot header and partition table describe it.
+    The boot loader starts the table's FIRST entry (Y4-F-0008); everything
+    below it (boot header, boot loader, table) and the PSMP records are never
+    written (Y4-F-0009)."""
+
+    table: int                      # the partition table's NOR offset
+    entries: tuple[tuple[str, int, int], ...]   # (name, offset, length)
+
+    @property
+    def firm(self) -> int:
+        return self.entries[0][1]
+
+    @property
+    def writable(self) -> tuple[int, int]:
+        keep = [off for name, off, _ in self.entries if name.encode() == KEEP_ABOVE]
+        if not keep:
+            raise DeviceError("partition table has no PSMP entry: refusing to guess what to keep")
+        return self.firm, min(keep)
+
+
+def parse_layout(header: bytes, table: bytes) -> Layout:
+    """LAYOUT from the boot header (BOOT_HEADER bytes) and the table's first sector"""
+    if header[:4] != BOOT_MAGIC:
+        raise DeviceError(f"NOR 0: no boot header ({header[:4]!r})")
+    off = struct.unpack_from("<I", header, 0x20)[0]
+    count = struct.unpack_from("<I", table, 0)[0]
+    if not 0 < count <= (SECTOR - 16) // TABLE_ENTRY:
+        raise DeviceError(f"partition table at {off:#x}: {count} entries")
+    entries = []
+    for i in range(count):
+        name, start, length = struct.unpack_from("<4sII", table, 16 + i * TABLE_ENTRY)
+        entries.append((name.decode("latin-1"), start, length))
+    layout = Layout(off, tuple(entries))
+    lo, hi = layout.writable
+    if not off + SECTOR <= lo < hi <= NOR_SIZE or lo % SECTOR:
+        raise DeviceError(f"implausible layout: table {off:#x}, writable {lo:#x}..{hi:#x}")
+    return layout
 
 
 class Rom:
@@ -247,6 +295,48 @@ class Rom:
         out.unlink(missing_ok=True)
         self.smtlink("read_mem", hex(addr), n, out, timeout=600.0)
         return out.read_bytes()
+
+    # NOR through the ROM's own commands (stock drives the NOR only through
+    # ROM routines, Y4-F-0018); smtlink_dump's write_flash reads each 4 KiB
+    # block, erases it only if a bit must go 0 -> 1, writes it whole and
+    # checks the ROM's CRC-16 of it.
+
+    def read_flash(self, addr: int, n: int, *, init: bool = False) -> bytes:
+        if addr < 0 or addr + n > NOR_SIZE:
+            raise ValueError(f"flash read {addr:#x}+{n:#x}: outside the NOR")
+        out = self.tmp / "flash.bin"
+        out.unlink(missing_ok=True)
+        self.smtlink(*(["init"] if init else []), "read_flash", hex(addr), hex(n), out,
+                     timeout=60.0 + n / 50000)
+        data = out.read_bytes() if out.exists() else b""
+        if len(data) != n:
+            raise DeviceError(f"flash read {addr:#x}+{n:#x}: {len(data)} bytes")
+        return data
+
+    def flash_crc(self, addr: int, n: int, *, init: bool = False) -> int:
+        """The ROM's CRC-16/CCITT-FALSE of the NOR range"""
+        err = self.smtlink(*(["init"] if init else []), "check_flash", hex(addr), hex(n))
+        for line in err.splitlines():
+            if line.startswith("flash_crc: "):
+                return int(line.split()[1], 16)
+        raise DeviceError(f"check_flash {addr:#x}+{n:#x}: no CRC in {err.strip()[-120:]!r}")
+
+    def layout(self, *, init: bool = False) -> Layout:
+        header = self.read_flash(0, BOOT_HEADER, init=init)
+        off = struct.unpack_from("<I", header, 0x20)[0]
+        if off % SECTOR or not 0 < off < NOR_SIZE:
+            raise DeviceError(f"boot header: table offset {off:#x}")
+        return parse_layout(header, self.read_flash(off, SECTOR))
+
+    def write_flash(self, addr: int, data: bytes, *, init: bool = False) -> None:
+        """DATA at ADDR, inside this board's writable NOR only"""
+        lo, hi = self.layout(init=init).writable
+        if not lo <= addr < addr + len(data) <= hi:
+            raise ValueError(f"flash write {addr:#x}+{len(data):#x}: outside the writable "
+                             f"NOR [{lo:#x}, {hi:#x})")
+        f = self.tmp / "write.bin"
+        f.write_bytes(data)
+        self.smtlink("write_flash", hex(addr), 0, 0, f, timeout=60.0 + len(data) / 5000)
 
     def reset(self, op: Op) -> Port:
         """BOOT or RESET_TO_ROM. The player drops off USB, so no reply is the

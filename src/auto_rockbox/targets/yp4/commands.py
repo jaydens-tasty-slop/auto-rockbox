@@ -113,3 +113,50 @@ def wait(ctx: Context, args: Namespace) -> int:
     print(f"download mode on {back.name} (device {back.devnum}) after "
           f"{time.monotonic() - t0:.1f} s")
     return 0
+
+
+INIT_ARG = arg("--init", action="store_true",
+               help="send the ROM's init first (cold download mode)")
+
+
+@command("layout", help="the boot header's partition table and the writable NOR",
+         target=YP4, args=[INIT_ARG])
+def layout(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        lay = rom.layout(init=args.init)
+    print(f"table at {lay.table:#x}")
+    for name, off, length in lay.entries:
+        print(f"  {name:4} {off:#9x} + {length:#x}")
+    lo, hi = lay.writable
+    print(f"writable {lo:#x}..{hi:#x} (FIRM is the first entry)")
+    return 0
+
+
+@command("read-flash", help="read NOR through the ROM's own reader into a file", target=YP4,
+         args=[arg("addr", type=num), arg("length", type=num), arg("out", type=Path),
+               INIT_ARG])
+def read_flash(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        args.out.write_bytes(rom.read_flash(args.addr, args.length, init=args.init))
+    return 0
+
+
+@command("crc", help="the ROM's CRC-16 of a NOR range", target=YP4,
+         args=[arg("addr", type=num), arg("length", type=num), INIT_ARG])
+def crc(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        print(f"{rom.flash_crc(args.addr, args.length, init=args.init):#06x}")
+    return 0
+
+
+@command("write-flash", help="write a file into the writable NOR (erase, program, CRC check)",
+         target=YP4, args=[arg("blob", metavar="FILE@OFFSET"), INIT_ARG])
+def write_flash(ctx: Context, args: Namespace) -> int:
+    path, _, off = args.blob.rpartition("@")
+    if not path:
+        raise ValueError(f"{args.blob}: FILE@OFFSET")
+    data = Path(path).read_bytes()
+    with _yp4(ctx).session() as rom:
+        rom.write_flash(int(off, 0), data, init=args.init)
+    print(f"{len(data):#x} bytes at {int(off, 0):#x}, verified by the ROM's CRC")
+    return 0
