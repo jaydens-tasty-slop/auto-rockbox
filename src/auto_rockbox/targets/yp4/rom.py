@@ -62,6 +62,11 @@ RESULT = PAYLOAD_BASE + 0xC40       # the 16-word reply, mirrored from the ROM's
 REPLY_BYTES = 64
 SVC_MAGIC = 0x56533459              # "Y4SV": marks a request in ARGS
 REPLY_MAGIC = 0x50523459            # "Y4RP": marks a reply in RESULT
+# Thumb: ldr r0..r3 from the four words after it, bx r3 (Rom.rom_call)
+TRAMPOLINE = PAYLOAD_BASE + 0x2000
+TRAMPOLINE_CODE = (0x49034802,      # ldr r0, [pc, #8]; ldr r1, [pc, #12]
+                   0x4B044A03,      # ldr r2, [pc, #12]; ldr r3, [pc, #16]
+                   0xBF004718)      # bx r3; nop
 
 PMU_REASON_HI = 0x13                # boot reason bits 2:1 in bits 1:0 (Y4-F-0003)
 PMU_REASON_LO = 0x14                # boot reason bit 0 in bit 0
@@ -378,7 +383,14 @@ class Rom:
             return Reply(w[2], w)
 
     def ok(self, op: Op, a0: int = 0, a1: int = 0, a2: int = 0, a3: int = 0) -> Reply:
-        r = self.call(op, a0, a1, a2, a3)
+        """One op: staged in the M-key mode, run resident in the boot loader's
+        (where the payload staged before the reset is still in SRAM)"""
+        if self.marker.exists():
+            if a2 or a3:
+                raise ValueError(f"{op.name.lower()}: a resident request carries a0 and a1 only")
+            r = self.run_resident(op, a0, a1)
+        else:
+            r = self.call(op, a0, a1, a2, a3)
         if r.status != Status.OK:
             st = r.status.name.lower() if isinstance(r.status, Status) else f"status {r.status}"
             raise DeviceError(f"{op.name.lower()} {a0:#x} {a1:#x}: {st}")
@@ -400,7 +412,14 @@ class Rom:
         self.ok(Op.PMU_WRITE, index, value & 0xFF)
 
     def rom_call(self, fn: int, a1: int = 0, a2: int = 0, a3: int = 0) -> int:
-        return self.ok(Op.CALL, fn, a1, a2, a3).value
+        """FN(a1, a2, a3). A resident request carries one argument, so with
+        more it calls a trampoline written into SRAM at TRAMPOLINE that loads
+        all three and branches to FN"""
+        if not (self.marker.exists() and (a2 or a3)):
+            return self.ok(Op.CALL, fn, a1, a2, a3).value
+        for i, w in enumerate((*TRAMPOLINE_CODE, a1, a2, a3, fn | 1)):
+            self.ok(Op.WRITE32, TRAMPOLINE + 4 * i, w)
+        return self.ok(Op.CALL, TRAMPOLINE).value
 
     def mark_boot_loader_mode(self, dev: Port) -> None:
         """From now on the player comes back through the boot loader (a reset
