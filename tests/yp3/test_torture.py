@@ -77,7 +77,7 @@ def yp3_run(root: Path, pc: FakePcLink | None = None
         s.pc = p.dev.pc = pc
         p.dev.bt_addr = PC
     with (fast(p.dev.clock), mock.patch.object(yt, "wait_rom",
-                                               lambda *a: None if p.dev.up else object()),
+                                               lambda *a, **k: None if p.dev.up else object()),
           mock.patch.object(rt.bluez, "trust")):
         s.start(root)
         try:

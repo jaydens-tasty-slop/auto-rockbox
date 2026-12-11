@@ -26,10 +26,14 @@ from enum import IntEnum
 from functools import cached_property
 from pathlib import Path
 
+from ... import usbport
 from ...errors import ArbError
+from ...usbport import Port
 from ...workspace import ConfigError
 
-ROM_VID, ROM_PID = "301a", "2800"   # the boot ROM's USB recovery device
+ROM_VID, ROM_PID = 0x301A, 0x2800   # the boot ROM's USB recovery device
+ROM_ID = f"{ROM_VID:04x}:{ROM_PID:04x}"
+ROM_SERIAL = "20201111000001"       # its iSerial; the SL6806's ROM is 301a:2800 too
 SMTLINK_CHIP = "6801"               # smtlink_dump's chip selector for the SL6801
 
 PAYLOAD_LOAD = 0x806000             # payload code; ROM leaves 0x806000..0x808000 unused
@@ -92,43 +96,31 @@ class DeviceError(ArbError):
     """The player did not answer as expected in ROM USB"""
 
 
-@dataclass(frozen=True)
-class UsbId:
-    """One USB device as sysfs names it; a re-enumeration gets a new devnum"""
-
-    name: str
-    bus: int
-    dev: int
-
-    @property
-    def node(self) -> Path:
-        return Path(f"/dev/bus/usb/{self.bus:03d}/{self.dev:03d}")
-
-
-def rom_devices() -> list[UsbId]:
-    found = []
-    for d in Path("/sys/bus/usb/devices").iterdir():
-        try:
-            if ((d / "idVendor").read_text().strip(), (d / "idProduct").read_text().strip()) \
-                    == (ROM_VID, ROM_PID):
-                found.append(UsbId(d.name, int((d / "busnum").read_text()),
-                                   int((d / "devnum").read_text())))
-        except OSError:
-            continue
-    return found
+def rom_device(port: str | None = None) -> Port | None:
+    """The SL6801's ROM device, None if absent; another chip's ROM is refused
+    (usbport.PortError). PORT: the one on that USB port. Unpinned: the one
+    301a:2800 on the bus, whatever its chip, as smtlink_dump without --port
+    opens the first it finds."""
+    if port is None:
+        only = usbport.find(ROM_VID, ROM_PID)
+        if only is None:
+            return None
+        port = only.name
+    return usbport.find(ROM_VID, ROM_PID, port=port, serial=ROM_SERIAL)
 
 
-def wait_rom(deadline: float, previous: UsbId | None = None,
-             tick: Callable[[], None] | None = None) -> UsbId | None:
-    """Until exactly one ROM device (other than PREVIOUS) is present, accessible
-    and stable for three polls: a fresh device can vanish again while the ROM
-    re-enumerates, and udev grants access a moment after it appears"""
+def wait_rom(deadline: float, previous: Port | None = None,
+             tick: Callable[[], None] | None = None, *, port: str | None = None
+             ) -> Port | None:
+    """Until the ROM device (on PORT, rom_device) other than PREVIOUS is
+    present, accessible and stable for three polls: a fresh device can vanish
+    again while the ROM re-enumerates, and udev grants access a moment after
+    it appears"""
     stable, last = 0, None
     while time.monotonic() < deadline:
         if tick:
             tick()
-        nodes = rom_devices()
-        cur = nodes[0] if len(nodes) == 1 else None
+        cur = rom_device(port)
         if cur and cur != previous:
             ok = cur == last and os.access(cur.node, os.R_OK | os.W_OK)
             stable = stable + 1 if ok else 0
@@ -187,12 +179,16 @@ def sector_crc(data: bytes) -> int:
 
 
 class Rom:
-    """Payload calls through smtlink_dump. Not locked: callers hold the
-    target's device lock around a whole conversation."""
+    """Payload calls through smtlink_dump, to the ROM device on USB port PORT
+    (None: the one on the bus); each call checks first that the device is
+    the SL6801's (rom_device). Not locked: callers hold the target's device
+    lock around a whole conversation."""
 
-    def __init__(self, smtlink: Path, payload: Callable[[], Path]) -> None:
+    def __init__(self, smtlink: Path, payload: Callable[[], Path],
+                 port: str | None = None) -> None:
         self.tool = smtlink
         self._build = payload
+        self.port = port
         self._tmp = tempfile.TemporaryDirectory(prefix="arb-yp3-")
         self.tmp = Path(self._tmp.name)
 
@@ -200,10 +196,20 @@ class Rom:
     def payload(self) -> Path:
         return self._build()
 
+    def check(self) -> None:
+        """Refuses unless the SL6801's ROM device is there"""
+        if rom_device(self.port) is None:
+            raise DeviceError(f"no ROM USB device ({ROM_ID})"
+                              + (f" on USB port {self.port}" if self.port else "")
+                              + ": run a dev build that returns, or hold Down and press RESET")
+
     def smtlink(self, *cmds: str | int | Path, timeout: float = 10.0,
                 usb_timeout_ms: int | None = None) -> str:
-        argv = [str(self.tool), "--id", f"{ROM_VID}:{ROM_PID}", "--wait", "1",
-                "chip", SMTLINK_CHIP]
+        self.check()
+        argv = [str(self.tool), "--id", ROM_ID, "--wait", "1"]
+        if self.port:
+            argv += ["--port", self.port]
+        argv += ["chip", SMTLINK_CHIP]
         if usb_timeout_ms:
             argv += ["timeout", str(usb_timeout_ms)]
         argv += [str(c) for c in cmds]
@@ -329,16 +335,16 @@ class Rom:
             raise DeviceError(f"verify failed: {still}")
         echo(f"flash verified ({time.monotonic() - t0:.1f} s)")
 
-    def reset(self, op: Op) -> UsbId | None:
+    def reset(self, op: Op) -> Port | None:
         """BOOT or RESET_TO_ROM. The player drops off USB, so no reply is the
         good outcome; returns the ROM device it was, to wait for a new one."""
         if op not in (Op.BOOT, Op.RESET_TO_ROM):
             raise ValueError(f"{op.name}: not a reset")
-        before = rom_devices()
+        before = rom_device(self.port)
         try:
             r = self.call(op, usb_timeout_ms=3000)
         except DeviceError:
-            return before[0] if before else None
+            return before
         raise DeviceError(f"{op.name.lower()} returned {_status(r.status)} "
                           f"pmu23/00/20={[hex(x) for x in r.words[3:6]]}")
 

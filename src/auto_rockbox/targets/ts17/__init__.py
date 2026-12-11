@@ -27,6 +27,7 @@ from ...elf import Elf, Symbolizer
 from ...registry import register_target
 from ...shell import Shell
 from ...target import Battery, Lcd, RunRequest, Target
+from ...usbport import Port
 from ...workspace import ConfigError, Workspace
 from . import adfu, commands, devblock, gadget, nor, power, rdm, soak, torture
 from .adfu import Ts17Error
@@ -69,7 +70,8 @@ class Ts17(Target):
         usb_port     the USB port (sysfs name, e.g. "1-8") of this player in
                      download mode: every Actions player's boot ROM is
                      10d6:10d6, and with two on the bus an unpinned target
-                     refuses to pick one (default: none)
+                     refuses to pick one; pinned, the device lock is the
+                     port's (usb-PORT) and `lock` is not used (default: none)
         model_tag    the model text at NOR 0x1338 that every gadget session
                      checks first, so the tools never work on one Lark player
                      as another (default: the class's, from the player's backup)
@@ -101,8 +103,8 @@ class Ts17(Target):
 
     def __init__(self, ws: Workspace) -> None:
         super().__init__(ws)
-        self._before: tuple[str, str] | None = None   # adfu.present() at the launch
-        adfu.use_port(self.conf.get("usb_port") and self.conf.string("usb_port"))
+        self._before: Port | None = None    # adfu.present() at the launch
+        adfu.use_port(self.usb_port)
         self._launched = 0.0
         self._cold = False
 

@@ -17,6 +17,11 @@ The generic `run` (auto_rockbox.run) wraps these with the device lock, key
 script checks, webcam frames and the framebuffer grab, so a port only writes
 its transport.
 
+Players of one chip family look alike on USB, so a target is pinned to its
+player's USB port (`[targets.NAME] usb_port`): usb_device() opens only the
+device there, refusing another chip's ROM by its iSerial (rom_serial), and
+the device lock is then the port's (auto_rockbox.usbport).
+
 Capabilities name optional features; commands that need one are only offered
 to targets that declare it:
     framebuffer  read_framebuffer() works after a return
@@ -37,12 +42,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
+from . import usbport
 from .errors import ArbError
 from .keys import SUFFIXES, KeyScriptError, check_script, duration_ms
 from .lock import DeviceLock
 from .workspace import Section, Workspace
 
 if TYPE_CHECKING:
+    import usb.core
     from PIL.Image import Image
 
     from .shell import Shell
@@ -108,14 +115,37 @@ class Target(ABC):
     # The dev build's folder on the card (its DEV_CARD_DIR): the test tone
     # (tone.mp3) and the settings files the tests load
     dev_dir: ClassVar[str] = ""
+    # The iSerial of the player's ROM (recovery) USB mode, which tells chip
+    # families apart where their IDs do not (usbport); "" = not checked
+    rom_serial: ClassVar[str] = ""
 
     def __init__(self, ws: Workspace) -> None:
         self.ws = ws
         self.conf: Section = ws.target(self.name)
 
+    @property
+    def usb_port(self) -> str | None:
+        """Config `usb_port`: the player's USB port (sysfs name, e.g.
+        "5-3.1.2"), the only one its tools talk to; None: unpinned"""
+        return self.conf.string("usb_port", "") or None
+
+    def usb_device(self, vid: int, pid: int) -> usb.core.Device:
+        """The player's VID:PID device: the one on its port when pinned, and
+        refused if its iSerial is not rom_serial (when set)"""
+        port = self.usb_port
+        p = usbport.find(vid, pid, port=port, serial=self.rom_serial or None)
+        if p is None:
+            where = f"on USB port {port}" if port else "connected"
+            raise usbport.PortError(f"{vid:04x}:{pid:04x} is not {where}")
+        return usbport.open(p)
+
     def lock(self) -> DeviceLock:
-        """The device lock; config `lock` names its file (in the temp dir), so
-        that an older tool for the same player that flocks it is excluded"""
+        """The device lock. Pinned (usb_port), one per USB port (usb-PORT), so
+        players on different ports never wait for each other. Unpinned, config
+        `lock` names its file (in the temp dir), so that an older tool for the
+        same player that flocks it is excluded."""
+        if self.usb_port:
+            return DeviceLock(f"usb-{self.usb_port}")
         return DeviceLock(self.name, file=self.conf.string("lock", "") or None)
 
     def has(self, capability: str) -> bool:

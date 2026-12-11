@@ -19,7 +19,8 @@ from auto_rockbox.shell import NoShell, Reply
 from auto_rockbox.target import RunRequest
 from auto_rockbox.targets.yp3 import Yp3, Yp3Run
 from auto_rockbox.targets.yp3.checks import STEPS, Checks, booted
-from auto_rockbox.targets.yp3.rom import DeviceError, UsbId
+from auto_rockbox.targets.yp3.rom import ROM_SERIAL, DeviceError
+from auto_rockbox.usbport import Port
 from auto_rockbox.workspace import Workspace
 
 REPLIES = {
@@ -143,11 +144,11 @@ class FakeYp3(Yp3):
         self.calls: list[str] = []
         self.rom_fails = rom_fails
 
-    def to_rom(self, timeout: float = 120) -> UsbId:
+    def to_rom(self, timeout: float = 120) -> Port:
         self.calls.append(f"to_rom {timeout:g}")
         if self.rom_fails and len(self.calls) > 1:
             raise DeviceError("the player did not come to ROM USB in 60 s")
-        return UsbId("1-1", 1, 2)
+        return Port("1-1", "2", ROM_SERIAL)
 
     def before_run(self, req: RunRequest) -> None:
         self.calls.append("before_run")

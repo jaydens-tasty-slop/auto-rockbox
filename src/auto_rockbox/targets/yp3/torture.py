@@ -116,7 +116,7 @@ class Yp3Torture(RockboxTorture):
         """Every boot pushes them (boot_request)"""
 
     def wait_host(self, timeout: float) -> bool:
-        return wait_rom(time.monotonic() + timeout) is not None
+        return wait_rom(time.monotonic() + timeout, port=self.yp3.usb_port) is not None
 
     def records(self) -> Records:
         raw = self.yp3.read_retained()

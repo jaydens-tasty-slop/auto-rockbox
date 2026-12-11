@@ -146,7 +146,7 @@ def rom_cmd(ctx: Context, args: Namespace) -> int:
     with _yp3(ctx).session() as rom:
         old = rom.reset(Op.RESET_TO_ROM)
         print("reset sent")
-        ident = wait_rom(time.monotonic() + 30, old)
+        ident = wait_rom(time.monotonic() + 30, old, port=rom.port)
     print(f"rom {ident.name}" if ident else "did not return")
     return 0 if ident else 1
 
@@ -154,11 +154,11 @@ def rom_cmd(ctx: Context, args: Namespace) -> int:
 @command("wait", help="wait for the player in ROM USB", target=YP3,
          args=[arg("seconds", type=float, nargs="?", default=60.0)])
 def wait(ctx: Context, args: Namespace) -> int:
-    ident = wait_rom(time.monotonic() + args.seconds)
+    ident = wait_rom(time.monotonic() + args.seconds, port=_yp3(ctx).usb_port)
     if ident is None:
         print("timeout: no ROM USB", file=sys.stderr)
         return 1
-    print(f"rom {ident.name} (bus {ident.bus} device {ident.dev})")
+    print(f"rom {ident.name} (device {ident.devnum})")
     return 0
 
 
@@ -286,7 +286,9 @@ def charge_log(ctx: Context, args: Namespace) -> int:
     until the PMU's charge-full event, pausing it a minute every 10 minutes
     for a near-rest reading ("rest" rows), then logs 30 minutes of rest.
     The device lock is held only while sampling."""
-    ChargeLog(_yp3(ctx).session, args.out, args.target_mv, args.max_hours).run(args.wait_hours)
+    t = _yp3(ctx)
+    ChargeLog(t.session, args.out, args.target_mv, args.max_hours,
+              port=t.usb_port).run(args.wait_hours)
     return 0
 
 

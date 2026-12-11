@@ -36,8 +36,8 @@ BOUNCE_BYTES = 0x12C00          # up to 0x01053c00, in the 0x01040000..0x0105800
 @register_target
 class Ts28(Ts17):
     """Config ([targets.ts28] in auto-rockbox.toml): the TS17's keys (image,
-    card_uuid, stock_cells, model_tag, lock, shell_lock, bt_address), for
-    this player.
+    card_uuid, stock_cells, model_tag, lock, shell_lock, usb_port,
+    bt_address), for this player.
 
     Keys for key scripts: B back, S play/pause (select), M the "M" key,
     V v volume up and down (skip right and left), P power; touches as

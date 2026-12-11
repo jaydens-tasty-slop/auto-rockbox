@@ -97,10 +97,12 @@ the reset clears the dev log.
 - One process per device. The tools lock each player. Don't kill other
   tools by pattern to free a device: wait, or stop that process by its PID.
 - Players of one chip family share their recovery mode's USB ID (every
-  Actions boot ROM is 10d6:10d6). With two on the bench, pin each target's
-  port (`[targets.NAME] usb_port`, the sysfs name such as "1-8"): an
-  unpinned Lark target refuses to pick one, and a tool that takes the first
-  match talks to the wrong player.
+  Actions boot ROM is 10d6:10d6, every SL6801 and SL6806 one 301a:2800).
+  With two on the bench, pin each target's port (`[targets.NAME] usb_port`,
+  the sysfs name such as "1-8"): an unpinned target refuses to pick one,
+  and a tool that takes the first match talks to the wrong player. A pinned
+  target talks only to its port, refuses another chip's ROM there, and
+  locks the port (`usb-PORT`), so players on different ports run at once.
 - Never leave a player charging unattended in its flashing mode. The guard
   stops the charger after each run, but a player left in the boot ROM for
   hours is not guarded.

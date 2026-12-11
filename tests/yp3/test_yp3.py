@@ -19,12 +19,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from auto_rockbox import registry, shot
+from auto_rockbox import registry, shot, usbport
 from auto_rockbox.elf import Elf, Symbolizer
 from auto_rockbox.run import run
 from auto_rockbox.shell import Reply
 from auto_rockbox.target import RunConfigError
 from auto_rockbox.targets.yp3 import Yp3, Yp3Run, image, power, prof, retained, rom
+from auto_rockbox.usbport import Port
 from auto_rockbox.workspace import Workspace
 from tests import Skip
 
@@ -201,6 +202,48 @@ class FlashSim(rom.Rom):
         return self.stage[:n]
 
 
+def test_rom_port() -> None:
+    """smtlink_dump goes to the pinned port only, after the ROM there proved
+    to be the SL6801's (the SL6806's is 301a:2800 too); unpinned, a second
+    301a:2800 of any chip is refused, as smtlink_dump would take the first"""
+    with tempfile.TemporaryDirectory() as tmp, patch.object(usbport, "SYSFS", Path(tmp)):
+        for name, devnum, serial in (("5-3.1", "11", rom.ROM_SERIAL),
+                                     ("5-3.2", "12", "20220320000001")):
+            d = Path(tmp) / name
+            d.mkdir()
+            for attr, value in (("idVendor", "301a"), ("idProduct", "2800"),
+                                ("devnum", devnum), ("serial", serial)):
+                (d / attr).write_text(value + "\n")
+        argvs: list[list[str]] = []
+
+        def smtlink(argv: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+            argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with patch.object(rom.subprocess, "run", smtlink):
+            rom.Rom(Path("smtlink"), lambda: Path("svc.bin"), "5-3.1").smtlink("read_mem", 0, 4)
+            assert argvs == [["smtlink", "--id", "301a:2800", "--wait", "1", "--port", "5-3.1",
+                              "chip", "6801", "read_mem", "0", "4"]], argvs
+            for port, says in (("5-3.2", "has 301a:2800 serial 20220320000001, not "
+                                "20201111000001: another chip's ROM"),
+                               (None, "on USB ports 5-3.1, 5-3.2"),
+                               ("5-3.9", "no ROM USB device (301a:2800) on USB port 5-3.9")):
+                try:
+                    rom.Rom(Path("smtlink"), lambda: Path("svc.bin"), port).smtlink("read_mem")
+                except (usbport.PortError, rom.DeviceError) as e:
+                    assert says in str(e), e
+                else:
+                    raise AssertionError(f"port {port}: not refused")
+            assert len(argvs) == 1
+        assert rom.rom_device("5-3.1") == Port("5-3.1", "11", rom.ROM_SERIAL)
+        (Path(tmp) / "5-3.2" / "idProduct").write_text("1101\n")     # the SL6806 left
+        assert rom.rom_device() == Port("5-3.1", "11", rom.ROM_SERIAL)
+    t = Yp3(Workspace(Path("/w"), {"targets": {"yp3": {"usb_port": "5-3.1",
+                                                       "lock": "yp3dev.lock"}}}))
+    assert t.lock().path.name == "auto-rockbox-usb-5-3.1.lock"
+    assert t.rom_serial == rom.ROM_SERIAL
+
+
 def test_flash_writes_only_the_writable_changes() -> None:
     old = bytes(rom.IMAGE_SIZE)
     new = bytearray(b"\xaa" * rom.IMAGE_SIZE)
@@ -240,14 +283,13 @@ def test_run_flow() -> None:
         raw = _log_area([0] * 30, b"", text=b"--- boot 1 ---\nkeys: done\n", head=26)
         sim = FlashSim(base.read_bytes(), bytes(raw))
         t.__dict__["_transport"] = sim
-        here, back = rom.UsbId("1-2", 1, 7), rom.UsbId("1-2", 1, 8)
+        here, back = Port("1-2", "7", rom.ROM_SERIAL), Port("1-2", "8", rom.ROM_SERIAL)
 
-        def returned(deadline: float, previous: rom.UsbId | None = None,
-                     tick: object = None) -> rom.UsbId | None:
+        def returned(deadline: float, previous: Port | None = None,
+                     tick: object = None, *, port: str | None = None) -> Port | None:
             return back if previous == here else None
 
-        with (patch.object(pkg, "rom_devices", lambda: [here]),
-              patch.object(rom, "rom_devices", lambda: [here]),
+        with (patch.object(rom, "rom_device", lambda port=None: here),
               patch.object(pkg, "wait_rom", returned)):
             r = run(t, Yp3Run(ELF, 40, "S 1500 D", {"play": "/a.mp3"},
                               pushes=[(push, "/.rockbox/t.cfg")]))

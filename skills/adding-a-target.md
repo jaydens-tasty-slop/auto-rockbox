@@ -173,10 +173,16 @@ the workspace's `[plugins] modules`.
   Hold it around every transfer, never across a whole run that another tool
   might need to interrupt.
 - **Players that share USB IDs** (one SoC family's boot ROM, as the TS17's
-  and TS28's 10d6:10d6): lock the transport, not only the target's name
-  (`gadget.link()`), and check the unit's identity (a model string in flash)
-  when a session opens, before any other command: even a battery read
-  writes registers on whichever player answered.
+  and TS28's 10d6:10d6, or every SL6801 board's 301a:2800): find the device
+  through `auto_rockbox.usbport` (or `Target.usb_device()`), which takes the
+  one on the target's pinned port (`usb_port`) and refuses two unpinned;
+  set `rom_serial` where the ROM's iSerial tells chip families apart (the
+  SL6806's ROM is 301a:2800 too); pass the port on to an external tool
+  (smtlink_dump `--port`). A pinned target's lock is its port's. Unpinned,
+  lock the transport, not only the target's name (`gadget.link()`). Check
+  the unit's identity (a model string in flash) when a session opens,
+  before any other command: even a battery read writes registers on
+  whichever player answered.
 
 Check with `uv run ruff check src`, `uv run ty check`, the target's tests
 under `tests/<name>/`, and then one real `arb <name> run` with `--shots`,

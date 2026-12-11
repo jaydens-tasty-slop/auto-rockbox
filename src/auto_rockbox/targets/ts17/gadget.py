@@ -34,8 +34,9 @@ from pathlib import Path
 from typing import Self
 
 from ...lock import DeviceLock
+from ...usbport import Port
 from ...workspace import Workspace
-from .adfu import Adfu, Ts17Error, present
+from .adfu import Adfu, Ts17Error, pinned, present
 
 HOOK_CODE = 0x010199C0          # resident stub (hook.S, position independent)
 HOOK_CTL = 0x01019980           # ARM, FN, DONE words (hook.S)
@@ -247,7 +248,7 @@ class Session:
             print(f"ts17 gadget: {r.describe_faults()}", file=sys.stderr)
         return r.values
 
-    def hand_over(self, ops: Ops, before: tuple[str, str] | None) -> None:
+    def hand_over(self, ops: Ops, before: Port | None) -> None:
         """Starts OPS that take the CPU from the ROM (a launch or a reset).
         The ROM may never answer the write that arms them; that is fine if
         the device (BEFORE: adfu.present() beforehand) has left the bus."""
@@ -261,15 +262,20 @@ class Session:
                 time.sleep(0.2)
 
 
-# Every Lark player's download mode is 10d6:10d6 and each target locks only
-# its own name: one lock for the boot ROM's link, whichever player answers
+# Every Lark player's download mode is 10d6:10d6 and an unpinned target
+# locks only its own name: one lock for the boot ROM's link, whichever player
+# answers. A pinned one (adfu.use_port) reaches only its port's player, so it
+# locks that port's link alone (not the target's usb-PORT lock, which callers
+# hold around it: a second flock on that file would wait for the first).
 DOWNLOAD_LOCK = "lark-download"
 
 
 @contextmanager
 def link(wait_s: float = 5.0) -> Generator[Adfu]:
-    """The boot ROM's link, one process at a time; never nested"""
-    with DeviceLock(DOWNLOAD_LOCK), Adfu(wait_s) as rom:
+    """The boot ROM's link, one process at a time (per port when pinned);
+    never nested"""
+    port = pinned()
+    with DeviceLock(f"{DOWNLOAD_LOCK}-{port}" if port else DOWNLOAD_LOCK), Adfu(wait_s) as rom:
         yield rom
 
 

@@ -128,8 +128,10 @@ class ChargeLog:
     discharge run to start."""
 
     def __init__(self, session: Session, out: Path, target_mv: int | None = None,
-                 max_hours: float | None = None, echo: Callable[[str], None] = print) -> None:
+                 max_hours: float | None = None, echo: Callable[[str], None] = print, *,
+                 port: str | None = None) -> None:
         self.session = session
+        self.port = port            # the player's USB port (Target.usb_port)
         self.out = out
         self.target_mv = target_mv
         self.max_s = max_hours * 3600 if max_hours else 6 * 3600 if target_mv else MAX_CHARGE_S
@@ -155,7 +157,7 @@ class ChargeLog:
 
     def run(self, wait_hours: float) -> None:
         self.echo(f"waiting up to {wait_hours} h for ROM USB")
-        if not wait_rom(time.monotonic() + wait_hours * 3600):
+        if not wait_rom(time.monotonic() + wait_hours * 3600, port=self.port):
             raise DeviceError("no ROM USB device")
         self.t0 = time.monotonic()
         with self.out.open("a", newline="") as f:

@@ -25,20 +25,19 @@ from ...recovery_request import RecoveryRequestError, answers_request, request_r
 from ...registry import register_target
 from ...shell import Shell, find_tty
 from ...target import Battery, Lcd, RunRequest, Target
+from ...usbport import Port
 from ...workspace import ConfigError, Workspace
 from .image import ImageError, dev_image, parse_push
 from .power import guard
 from .retained import RETAINED, Names, annotate_ticks, decode_log
 from .rom import (
     IMAGE_SIZE,
-    ROM_PID,
-    ROM_VID,
+    ROM_SERIAL,
     DeviceError,
     Op,
     Rom,
-    UsbId,
     build_payload,
-    rom_devices,
+    rom_device,
     wait_rom,
 )
 
@@ -85,6 +84,13 @@ class Yp3(Target):
                        the device and dev-shell lock files in the temp dir
                        (default: auto-rockbox-yp3[-shell].lock); "yp3dev.lock" and
                        "yp3dev-sh.lock" make arb and yp3dev exclude each other
+        usb_port       the USB port (sysfs name, e.g. "5-3.1.2") of this player in
+                       ROM USB: every SL6801 board's boot ROM is 301a:2800 with
+                       the same serial, and the SL6806's is 301a:2800 too, so
+                       smtlink_dump is sent to this port only and a ROM of another
+                       chip there is refused; pinned, the device lock is the
+                       port's (usb-PORT) and `lock` is not used (default: none:
+                       the one 301a:2800 on the bus, refusing two)
         bt_address     the player's BD_ADDR: torture's bt-* scenarios (with
                        [bluetooth] sink and adapter) and `bt-peer hid`; default none
         menu_coverage = "<paths.build>/menu-coverage-yp3.json"
@@ -101,10 +107,11 @@ class Yp3(Target):
     usb_product = SHELL_PID
     return_line = "dev return: watchdog feeds stopped"     # recovery-watchdog-yp3.c
     dev_dir = "/yp3dev"             # yp3.h DEV_CARD_DIR
+    rom_serial = ROM_SERIAL
 
     def __init__(self, ws: Workspace) -> None:
         super().__init__(ws)
-        self._previous: UsbId | None = None     # the ROM device the last boot left
+        self._previous: Port | None = None      # the ROM device the last boot left
         self._elf: Path | None = None           # the ELF the last launch ran
         self._stays_up = False                  # the last launch never returns (return=0)
 
@@ -135,23 +142,23 @@ class Yp3(Target):
         if not tool.is_file():
             raise ConfigError(f"[targets.{self.name}] smtlink: {tool} does not exist")
         llvm = self.conf.string("llvm", "")
-        return Rom(tool, lambda: build_payload(self.ws.build_dir / "arb" / self.name, llvm))
+        return Rom(tool, lambda: build_payload(self.ws.build_dir / "arb" / self.name, llvm),
+                   self.usb_port)
 
     # ROM USB
 
     def rom(self) -> Rom:
         """The player in ROM USB; the caller holds the device lock"""
-        if not rom_devices():
-            raise DeviceError(f"no ROM USB device ({ROM_VID}:{ROM_PID}): run a dev build that "
-                              "returns, or hold Down and press RESET")
-        return self._transport
+        rom = self._transport
+        rom.check()
+        return rom
 
     @contextmanager
     def session(self) -> Generator[Rom]:
         with self.lock():
             yield self.rom()
 
-    def to_rom(self, timeout: float = 120) -> UsbId:
+    def to_rom(self, timeout: float = 120) -> Port:
         """Into ROM USB: a running dev build is asked through its shell (`rom`,
         `!rom` while a command blocks the shell); else waits for a run's return
         or Down+RESET"""
@@ -159,7 +166,7 @@ class Yp3(Target):
             sh = self.shell()
             if "busy" in sh("rom", timeout=30).text:
                 sh("!rom", timeout=30)
-        ident = wait_rom(time.monotonic() + timeout)
+        ident = wait_rom(time.monotonic() + timeout, port=self.usb_port)
         if ident is None:
             raise DeviceError(f"the player did not come to ROM USB in {timeout:.0f} s")
         return ident
@@ -218,7 +225,7 @@ class Yp3(Target):
     def wait_return(self, deadline: float, tick: Callable[[], None]) -> bool:
         if self._stays_up:
             return False
-        return wait_rom(deadline, self._previous, tick) is not None
+        return wait_rom(deadline, self._previous, tick, port=self.usb_port) is not None
 
     def read_retained(self) -> bytes:
         return self.rom().read_ram(*RETAINED)
@@ -263,7 +270,7 @@ class Yp3(Target):
             t0, booted = time.monotonic(), self._previous
             try:
                 yield card.wait(uuid, timeout=240, product=self.usb_product,
-                                alive=lambda: all(d == booted for d in rom_devices()))
+                                alive=lambda: rom_device(self.usb_port) in (None, booted))
             finally:
                 if req.image.suffix == ".elf" and answers_request(Elf(req.image)):
                     with suppress(RecoveryRequestError):    # not up: its return time
