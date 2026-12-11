@@ -50,6 +50,7 @@ SETTINGS: Mapping[str, tuple[str, ...] | None] = {
     "sdtest": None, "sh": None,     # dev_boot: an SD write/read check, shell commands
     "then": None,                   # shell commands once the key script is done
     "memtest": None,                # dev_boot: KiB of the buffer heap written and read back
+    "speaker": ("0",),              # the TS28's amplifier held off for the boot (audio-ts28.c)
 }
 
 

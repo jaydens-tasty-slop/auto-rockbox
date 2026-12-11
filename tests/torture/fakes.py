@@ -186,10 +186,12 @@ gen.scenario("sim-skip", area="ui", target={"sim"})(sim_skip)
 
 def sim_run(root: Path, only: list[str], steps: int, seed: int = 3, *,
             weights: dict[str, int] | None = None,
-            echo: Callable[[str], None] = lambda line: None
+            echo: Callable[[str], None] = lambda line: None,
+            settings: dict[str, str] | None = None
             ) -> tuple[SimPlayer, SimSuite, list[engine.Step]]:
     p = SimPlayer(Workspace(root))
-    s = SimSuite(p, root / "rockbox.elf", ledger=root / "ledger.csv", seed=seed)
+    s = SimSuite(p, root / "rockbox.elf", ledger=root / "ledger.csv", seed=seed,
+                 settings=settings)
     clock = Clock()
     with fast(clock), mock.patch.object(engine, "datetime", engine_steps(steps)):
         try:

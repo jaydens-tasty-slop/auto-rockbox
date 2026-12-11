@@ -45,10 +45,12 @@ def test_run_config_limit() -> None:
 
 def test_check_settings() -> None:
     for ok in ({}, {"trace": "1"}, {"volume": "-30"}, {"volume": "0"}, {"bluetooth": "off"},
-               {"bluetooth": "card"}, {"usb": "storage"}, {"play": "/a.mp3"}):
+               {"bluetooth": "card"}, {"usb": "storage"}, {"play": "/a.mp3"},
+               {"speaker": "0"}):
         devblock.check_settings(ok)
     _raises(devblock.check_settings, {"bluetooth": "on"}, match="off|card")
-    _raises(devblock.check_settings, {"speaker": "0"}, match="no such run setting")
+    _raises(devblock.check_settings, {"speaker": "1"}, match="0")
+    _raises(devblock.check_settings, {"prof": "1"}, match="no such run setting")
     _raises(devblock.check_settings, {"trace": "yes"}, match="0|1")
     for bad in ("-73", "1", "-3.5", "loud"):
         _raises(devblock.check_settings, {"volume": bad}, match="-72..0")

@@ -71,6 +71,7 @@ from ..errors import ArbError, UsageError
 from ..keys import SUFFIXES
 from ..lock import DeviceLock
 from ..registry import Context, arg, command
+from ..run import parse_settings
 from ..shell import NoShell, Reply
 from ..target import RunRequest, Target
 from .soak import FAULTS
@@ -256,10 +257,12 @@ class TortureSuite(Suite):
 
     def __init__(self, target: Target, image: Path, *, boot: bool = True,
                  after_boot: Iterable[str] = (), ledger: Path | None = None,
-                 seed: int = 0, fsck: bool = True) -> None:
+                 seed: int = 0, fsck: bool = True,
+                 settings: Mapping[str, str] | None = None) -> None:
         super().__init__(target)
         self.image = image
         self.do_boot = boot
+        self.run_settings = dict(settings or {})   # --set: every boot's, over boot_request's
         self.fsck = fsck and target.has("storage")
         self.card_verdict = ""                  # the card check after the run
         self.gone = False                       # the player was lost for good
@@ -575,6 +578,7 @@ class TortureSuite(Suite):
         shell, set up (prepare) and its counters zeroed"""
         self.to_host()
         req = self.boot_request()
+        req.settings.update(self.run_settings)
         self.target.before_run(req)
         self.target.launch(req)
         end = time.monotonic() + SHELL_WAIT_S
@@ -758,6 +762,9 @@ def scenario(name: str, *, area: str, weight: int = 1, target: Iterable[str] | N
              arg("--after-boot", action="append", default=[], metavar="COMMAND",
                  help='a shell command after every boot, e.g. "cpu max", "tickprio 0" '
                       '(repeatable)'),
+             arg("--set", dest="settings", action="append", default=[], metavar="KEY=VALUE",
+                 help="a run setting for every boot, as run's --set (repeatable): "
+                      "speaker=0 for a night, the speaker held off and amp left out"),
              arg("--ledger", type=Path, help="CSV the run's line goes to (default: [torture] "
                  "ledger; none: no line)"),
              arg("--no-fsck", action="store_true",
@@ -776,7 +783,7 @@ def torture_cmd(ctx: Context, args: Namespace) -> int:
               else args.ledger or ctx.ws.section("torture").opt_path("ledger"))
     s = suite_class(ctx.t.name)(ctx.t, args.image, boot=not args.no_boot,
                                 after_boot=args.after_boot, ledger=ledger, seed=seed,
-                                fsck=not args.no_fsck)
+                                fsck=not args.no_fsck, settings=parse_settings(args.settings))
     try:
         steps = engine.run(s, engine.RunSettings(
             args.out, engine.deadline(args.hours, args.until), seed,
