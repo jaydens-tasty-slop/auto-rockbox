@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...registry import Context, arg, command
 from . import Yp4
-from .rom import PMU_REASON_HI, PMU_REASON_LO, PMU_RESET, Op, wait_rom
+from .rom import PMU_REASON_HI, PMU_REASON_LO, PMU_RESET, Op, rom_device, wait_rom
 
 YP4 = {"yp4"}
 
@@ -96,4 +96,20 @@ def boot(ctx: Context, args: Namespace) -> int:
     with _yp4(ctx).session() as rom:
         rom.reset(Op.BOOT)
     print("reset sent")
+    return 0
+
+
+@command("wait", help="wait for a fresh download mode (after a reset), print how long it took",
+         target=YP4, args=[arg("seconds", type=float, nargs="?", default=120.0)])
+def wait(ctx: Context, args: Namespace) -> int:
+    t = _yp4(ctx)
+    t0 = time.monotonic()
+    old = rom_device(t.usb_port)
+    back = wait_rom(t0 + args.seconds, old, port=t.usb_port)
+    if back is None:
+        print(f"no fresh download mode in {args.seconds:.0f} s"
+              + (" (the old one is still there)" if old and rom_device(t.usb_port) == old else ""))
+        return 1
+    print(f"download mode on {back.name} (device {back.devnum}) after "
+          f"{time.monotonic() - t0:.1f} s")
     return 0
