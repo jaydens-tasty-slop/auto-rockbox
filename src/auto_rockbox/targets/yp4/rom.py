@@ -103,10 +103,9 @@ def rom_device(port: str | None = None) -> Port | None:
 
 def _storage_settled(p: Port) -> bool:
     """The kernel is done with the ROM's mass-storage interface: unbound, or
-    usb-storage bound with its disk attached. A command sent while it probes
-    (its INQUIRY and capacity reads, about 1 s after the device appears)
-    lost step with the ROM, whose USB then stopped answering even control
-    requests (2026-12-11; smtlink_dump detaches the driver mid-command)."""
+    usb-storage bound with its disk attached. smtlink_dump detaches the
+    driver; doing that mid-probe (its INQUIRY and capacity reads, about 1 s
+    after the device appears) would leave a command half done."""
     iface = usbport.SYSFS / p.name / f"{p.name}:1.0"
     if not (iface / "driver").exists():
         return True
