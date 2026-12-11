@@ -43,6 +43,9 @@ START = (0x81, 0x82, 0x82)      # requests that start the stream
 KEEPALIVE = 0x83                # request that keeps it going
 KEEPALIVE_S = 1.0
 READ_TIMEOUT_MS = 5000
+DRAIN_IDLE_MS = 1000            # the reference logger's drain timeout
+DRAIN_MAX_S = 30.0
+MAX_REOPENS = 3
 
 
 class MeterError(ArbError):
@@ -95,15 +98,21 @@ def decode(packet: bytes) -> list[Sample] | None:
 
 class Meter:
     """The FNB58 on USB: `samples()` streams until the caller stops. Opening
-    resets the meter's USB side and takes its HID interface from the kernel,
-    as the reference logger does; a bus reset leaves the meter's power path
-    alone. With REOPEN_S, a stream that stops or a meter that drops off the
-    bus is reopened for up to that long before samples() gives up."""
+    and closing follow the reference logger exactly: a bus reset (the meter's
+    power path doesn't notice), the kernel's drivers detached, the start
+    requests; on close, reads until the stream has really stopped. Leaving
+    the meter streaming with no one reading freezes it, display and all.
+
+    With REOPEN_S, a meter that drops off the bus and comes back (a new USB
+    address) within REOPEN_S is reopened, at most MAX_REOPENS times. A meter
+    that goes silent but stays on the bus is frozen: it is left alone and
+    samples() ends."""
 
     def __init__(self, wait_s: float = 0.0, reopen_s: float = 0.0) -> None:
         self.wait_s = wait_s
         self.reopen_s = reopen_s
         self.dev: Any = None
+        self.address = (0, 0)
         self.model = ""
         self.crc_errors = 0
         self.reopens = 0
@@ -115,10 +124,16 @@ class Meter:
     def __exit__(self, et: type[BaseException] | None, ev: BaseException | None,
                  tb: TracebackType | None) -> None:
         if self.dev is not None:
-            with contextlib.suppress(usb.core.USBError):    # drain: not left mid-stream
-                for _ in range(50):
-                    self.ep_in.read(PACKET, timeout=200)
+            self._drain()
         self._release()
+
+    def _drain(self) -> None:
+        """Reads until the meter has sent nothing for DRAIN_IDLE_MS (its stream
+        stops once the keep-alives do), at most DRAIN_MAX_S"""
+        end = time.monotonic() + DRAIN_MAX_S
+        with contextlib.suppress(usb.core.USBError):    # the timeout ends it
+            while time.monotonic() < end:
+                self.ep_in.read(PACKET, timeout=DRAIN_IDLE_MS)
 
     def _open(self, wait_s: float) -> None:
         deadline = time.monotonic() + wait_s
@@ -130,6 +145,7 @@ class Meter:
                              + (f" for {wait_s:g} s" if wait_s else "")
                              + ": is its own USB-C data port connected to this PC?")
         self.dev, self.model = dev, MODELS[dev.idProduct]
+        self.address = (dev.bus, dev.address)
         try:
             dev.reset()
             hid = [i.bInterfaceNumber for c in dev for i in c if i.bInterfaceClass == 0x03]
@@ -164,12 +180,27 @@ class Meter:
         while True:
             try:
                 yield from self._stream()
-            except MeterError:
-                if not self.reopen_s:
+            except MeterError as e:
+                if not self.reopen_s or self.reopens >= MAX_REOPENS:
                     raise
+                lost = self.address
                 self._release()
-                self._open(self.reopen_s)
+                if not self._reenumerated(lost, self.reopen_s):
+                    raise MeterError(f"{e}, and it stayed on USB without re-enumerating "
+                                     "(frozen? replug it)") from e
+                self._open(0)
                 self.reopens += 1
+
+    def _reenumerated(self, lost: tuple[int, int], wait_s: float) -> bool:
+        """Has a meter shown up at another USB address than LOST within
+        WAIT_S? Looks at the bus listing only, never at the device."""
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            dev = usb.core.find(idVendor=VID, custom_match=lambda d: d.idProduct in MODELS)
+            if dev is not None and (dev.bus, dev.address) != lost:
+                return True
+            time.sleep(1.0)
+        return False
 
     def _stream(self) -> Iterator[Sample]:
         try:

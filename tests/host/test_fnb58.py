@@ -109,8 +109,9 @@ class ReopenTest(unittest.TestCase):
 
         def _open(self, wait_s: float) -> None:
             self.opened += 1
-            if self.opened > 1:
-                raise MeterError(f"no FNB58 on USB for {wait_s:g} s")
+
+        def _reenumerated(self, lost: tuple[int, int], wait_s: float) -> bool:
+            return self.opened == 0         # back once, then it stays frozen
 
         def _stream(self) -> Iterator[Sample]:
             yield from [Sample(5.0, 0.1, 0, 0, 25)] * self.runs.pop(0)
@@ -120,8 +121,19 @@ class ReopenTest(unittest.TestCase):
         m = self.Flaky(reopen_s=60)
         out = io.StringIO()
         s = fnb58.record(m.samples(), out)
-        self.assertEqual((s.samples, m.reopens), (4, 1))
-        self.assertEqual(s.stopped, "no FNB58 on USB for 60 s")
+        self.assertEqual((s.samples, m.reopens, m.opened), (4, 1, 1))
+        self.assertIn("without re-enumerating", s.stopped)
+
+    def test_reopens_are_capped(self) -> None:
+        class Bouncy(self.Flaky):
+            def _reenumerated(self, lost: tuple[int, int], wait_s: float) -> bool:
+                return True
+
+        m = Bouncy(reopen_s=60)
+        m.runs = [1] * 10
+        s = fnb58.record(m.samples(), io.StringIO())
+        self.assertEqual((s.samples, m.reopens), (fnb58.MAX_REOPENS + 1, fnb58.MAX_REOPENS))
+        self.assertIn("sent nothing", s.stopped)
 
     def test_without_reopen_a_loss_ends_the_stream(self) -> None:
         s = fnb58.record(self.Flaky(reopen_s=0).samples(), io.StringIO())
