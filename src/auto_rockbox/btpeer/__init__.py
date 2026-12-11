@@ -8,8 +8,8 @@ the peer, run by Bumble's own host: an A2DP sink with an AVRCP controller
 (sink.py) or a DualShock 4 or keyboard in the HID device role (hid.py). The
 virtual controller is patched to behave like a real one and reports what a
 real controller would refuse. Over the air, this PC's adapter is the peer:
-an A2DP sink through BlueZ and PipeWire (pcsink.py), or, driven by Bumble
-over raw USB, a headset that pages the player cycle after cycle
+an A2DP sink through BlueZ and the audio server (pcsink.py), or, driven by
+Bumble over raw USB, a headset that pages the player cycle after cycle
 (pcheadset.py) or an input device (hid.py).
 
 The Bumble modules need the optional dependency (`uv sync --extra bt`);

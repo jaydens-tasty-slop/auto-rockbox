@@ -45,11 +45,11 @@ def _say(text: str) -> None:
 
 
 def gaplog(ctx: Context, args: Namespace) -> int:
-    """Records the player's A2DP stream into this PC (its BlueZ input node,
-    with pw-record; no audio is kept) and logs into OUT/gaps.txt each
-    second's level and every run of exact-zero samples of at least --min-ms.
-    When the node goes (the link or stream is lost) it is logged and waited
-    for again. Ctrl-C stops it."""
+    """Records the player's A2DP stream into this PC (its Bluetooth source
+    or playback stream, with parec; no audio is kept) and logs into
+    OUT/gaps.txt each second's level and every run of exact-zero samples of
+    at least --min-ms. When the stream goes (the link or stream is lost) it
+    is logged and waited for again. Ctrl-C stops it."""
     gaps.gaplog(args.out, args.addr or ctx.ws.section("bluetooth").get("player"), args.min_ms)
     return 0
 

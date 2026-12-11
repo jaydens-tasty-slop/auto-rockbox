@@ -1,20 +1,21 @@
 """Gaps in a player's A2DP stream as this PC receives it (the PC as the
 sink): runs of exact-zero samples on both channels.
 
-BlueZ and PipeWire fill what the link did not deliver with digital silence,
-and music has exact-zero runs only at track boundaries (where the level
-around them is low), so a zero run of a few ms or more is a dropout. The live
-logger records the player's BlueZ input node with pw-record and keeps no
-audio; the offline scan reads a recording. Both write the same log
-(rundir.GAPS):
+BlueZ and the audio server (PipeWire or PulseAudio) fill what the link did
+not deliver with digital silence, and music has exact-zero runs only at
+track boundaries (where the level around them is low), so a zero run of a
+few ms or more is a dropout. The live logger records the player's A2DP
+stream into this PC (bluez.a2dp_input: a source or a sink input) with parec
+and keeps no audio; the offline scan reads a recording. Both write the same
+log (rundir.GAPS):
 
     STAMP node NAME              recording started on NAME
     STAMP level N DBFS ZERO_MS   second N: RMS level (both channels), ms of zeros
     STAMP gap MS                 a zero run of MS ms that started at STAMP
-    STAMP lost NAME              the node went away (the link or stream is gone)
+    STAMP lost NAME              the stream went away (the link or stream is gone)
 
 Live stamps come from the wall clock as each second arrives, so they are as
-good as PipeWire's delivery (a quantum, ~20 ms); a recording's come from its
+good as parec's delivery (LATENCY_MS fragments); a recording's come from its
 start time and the sample count.
 """
 
@@ -33,13 +34,15 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import linein
 from ..errors import ArbError
 from . import bluez, rundir
 
-RATE = 44100            # SBC's rate on these players; zeros stay zeros if PipeWire resamples
+RATE = 44100            # SBC's rate on these players; zeros stay zeros if the server resamples
 CHANNELS = 2
 MIN_MS = 10
-NO_DATA_S = 3.0         # this long without samples: check that the node is still there
+LATENCY_MS = 50         # parec's fragments: the live stamps' resolution
+CHECK_S = 1.0           # the stream is looked for at least this often (record)
 
 Write = Callable[[str, datetime], None]
 _HEADER = re.compile(r"gaps: zero runs >= (\d+) ms")
@@ -140,36 +143,50 @@ def scan_wav(path: Path, start: datetime, write: Write, min_ms: int = MIN_MS) ->
     return t
 
 
-def record(node: str, addr: str | None, tracker: Tracker) -> None:
-    """Feeds TRACKER one-second blocks of NODE until the node goes away.
-    node.dont-reconnect keeps pw-record off other sources (a microphone)
-    once the player's node is gone."""
+def record(inp: bluez.Input, tracker: Tracker) -> None:
+    """Feeds TRACKER one-second blocks of INP until it goes away (or is no
+    longer listed: see the WARNING below)"""
     second = tracker.rate * CHANNELS * 2
-    argv = ["pw-record", "--target", node, "--rate", str(tracker.rate),
-            "--channels", str(CHANNELS), "--format", "s16",
-            "-P", "node.dont-reconnect=true", "-"]
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as rec:
-        assert rec.stdout is not None
+    argv = linein.parec_argv(inp.parec(), tracker.rate, LATENCY_MS)
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as rec:
+        assert rec.stdout is not None and rec.stderr is not None
         fd = rec.stdout.fileno()
         sel = selectors.DefaultSelector()
         sel.register(fd, selectors.EVENT_READ)
         buf = bytearray()
-        heard = time.monotonic()
+        end = rundir.now()
+        checked = time.monotonic()
         try:
             while True:
-                if not sel.select(1.0):
-                    if (time.monotonic() - heard > NO_DATA_S
-                            and bluez.input_node(addr) != node):
+                if sel.select(CHECK_S):
+                    data = os.read(fd, second - len(buf))
+                    if not data:        # the server ended the capture, or refused it
+                        if rec.wait() and bluez.present(inp):
+                            err = rec.stderr.read().decode(errors="replace").strip()
+                            raise GapError(f"parec {inp.parec()}: "
+                                           f"{err or f'exit {rec.returncode}'}")
                         return
+                    buf += data
+                    end = rundir.now()
+                full = len(buf) == second
+                if not full and time.monotonic() - checked < CHECK_S:
                     continue
-                data = os.read(fd, second - len(buf))
-                if not data:
+                # WARNING: parec cannot be pinned to its source. The server
+                # moves a capture stream to the default source (a microphone)
+                # when its own source is removed (PulseAudio always; PipeWire
+                # unless the stream says node.dont-reconnect), and parec
+                # records on as if nothing happened: only the server's list
+                # shows that the player's stream is gone. So a second is fed
+                # only if INP was still listed after its last byte was read,
+                # and INP is looked for at least every CHECK_S while nothing
+                # arrives. No other source's audio may ever count as the
+                # player's.
+                if not bluez.present(inp):
                     return
-                heard = time.monotonic()
-                buf += data
-                if len(buf) == second:
+                checked = time.monotonic()
+                if full:
                     block = np.frombuffer(bytes(buf), "<i2").reshape(-1, CHANNELS)
-                    tracker.feed(block, rundir.now() - timedelta(seconds=1))
+                    tracker.feed(block, end - timedelta(seconds=1))
                     buf.clear()
         finally:
             sel.close()
@@ -178,8 +195,9 @@ def record(node: str, addr: str | None, tracker: Tracker) -> None:
 
 def gaplog(out: Path, addr: str | None, min_ms: int = MIN_MS,
            echo: Callable[[str], object] | None = print) -> None:
-    """Logs the gaps of the player's stream (ADDR's, or any BlueZ input) into
-    OUT/gaps.txt until Ctrl-C, waiting for its node whenever it is gone"""
+    """Logs the gaps of the player's stream (ADDR's, or any Bluetooth
+    device's) into OUT/gaps.txt until Ctrl-C, waiting for it whenever it is
+    gone"""
     with rundir.Log(out / rundir.GAPS, echo) as log:
         log.comment(header(min_ms))
 
@@ -188,16 +206,16 @@ def gaplog(out: Path, addr: str | None, min_ms: int = MIN_MS,
 
         waiting = False
         while True:
-            node = bluez.input_node(addr)
-            if node is None:
+            inp = bluez.a2dp_input(addr)
+            if inp is None:
                 if not waiting and echo:
                     echo("waiting for the player's stream")
                 waiting = True
                 time.sleep(1)
                 continue
             waiting = False
-            log(f"node {node}")
+            log(f"node {inp.name}")
             tracker = Tracker(write, RATE, min_ms)
-            record(node, addr, tracker)
+            record(inp, tracker)
             tracker.close()
-            log(f"lost {node}")
+            log(f"lost {inp.name}")

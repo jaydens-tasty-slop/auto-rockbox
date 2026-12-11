@@ -46,7 +46,8 @@ Unplugging USB at the desk partway through shows whether the cable matters
 
 ## 2. Player walk: the listener stays, the player walks
 
-The PC is the A2DP sink (BlueZ and PipeWire). Route the stream into a null
+The PC is the A2DP sink (BlueZ, with PipeWire or PulseAudio: arb finds
+and records the stream with pactl and parec). Route the stream into a null
 sink so nobody hears it. A person carries the player in a pocket along the
 route and back. The PC records everything:
 

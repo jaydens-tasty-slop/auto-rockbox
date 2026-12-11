@@ -1,6 +1,7 @@
 """bt-peer pcsink: this PC's adapter as the player's A2DP sink through
 BlueZ, and the analysis of what the player streams to it (the player-side
-counterpart of bt-peer sink). No Bumble: bluetoothctl, pactl and pw-record.
+counterpart of bt-peer sink). No Bumble: bluetoothctl, pactl and parec, on
+PulseAudio or PipeWire (pipewire-pulse).
 
 1. A bluetoothctl agent (`agent`, default NoInputNoOutput) powers the
    adapter, makes it discoverable and pairable, answers its confirm and
@@ -8,9 +9,10 @@ counterpart of bt-peer sink). No Bumble: bluetoothctl, pactl and pw-record.
    `name`.
 2. A null sink is the default sink while it runs (the old default comes
    back afterwards), so the stream does not play on the speakers. Once the
-   player's PipeWire node (BlueZ's A2DP sink role) appears, `seconds` s of
-   the null sink are recorded with pw-record and analysed like bt-peer
-   sink's stream: level, tone and purity per second, dropouts.
+   player's A2DP stream into this PC (BlueZ's A2DP sink role) appears,
+   `seconds` s of the null sink's monitor are recorded with parec and
+   analysed like bt-peer sink's stream: level, tone and purity per second,
+   dropouts.
 
 On the player: Bluetooth on, connected to the adapter address this prints,
 the Bluetooth sink selected, then a tone playing. Discoverable is switched
@@ -19,26 +21,33 @@ off again at the end. Outputs in OUT: bluetoothctl.log, stream.wav.
 
 from __future__ import annotations
 
+import os
 import re
+import selectors
 import shutil
 import signal
 import subprocess
 import threading
 import time
+import wave
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from types import FrameType
 from typing import IO, NoReturn, Self
 
+from .. import linein
 from ..bt import bluez
 from ..errors import ArbError
 from . import analysis
 from .options import PcSinkOptions
 
-TOOLS = ("bluetoothctl", "pactl", "pw-record")
+TOOLS = ("bluetoothctl", "pactl", "parec")
 DEFAULT_AGENT_S = 10.0
 RATE = 44100
+CHANNELS = 2
+LATENCY_MS = 100        # parec's fragments
+STALL_S = 5.0           # this long without audio ends a recording early (a stuck server)
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x01|\x02")
 _FOUND = re.compile(r"Device ([0-9A-F:]{17}) (.*)")
@@ -154,9 +163,10 @@ def _pactl(*args: str) -> str:
 
 @contextmanager
 def capture_sink(name: str) -> Generator[None]:
-    """A null sink NAME as the default sink while the block runs, so
-    PipeWire routes the player's stream (a Stream/Output/Audio node that
-    WirePlumber links to the default sink) there instead of the speakers"""
+    """A null sink NAME as the default sink while the block runs, so the
+    player's stream plays there instead of on the speakers: PipeWire links
+    its playback stream to the default sink, and PulseAudio starts the
+    loopback from its source (module-bluetooth-policy) on it"""
     old = _pactl("get-default-sink")
     module = _pactl("load-module", "module-null-sink", f"sink_name={name}")
     _pactl("set-default-sink", name)
@@ -185,25 +195,40 @@ def _unwind_on_sigterm() -> Generator[None]:
 
 
 def record(wav: Path, sink: str, seconds: float) -> None:
-    """SECONDS s of SINK's monitor into WAV"""
-    with subprocess.Popen(["pw-record", "--target", sink, "-P", "stream.capture.sink=true",
-                           "--rate", str(RATE), "--channels", "2", "--format", "s16",
-                           str(wav)]) as rec:
+    """SECONDS s of SINK's monitor into WAV, 16-bit stereo at RATE. The WAV
+    is written here from parec's raw stream, so stopping parec leaves no
+    header unfinished. Shorter if the audio stops for STALL_S."""
+    frame = CHANNELS * 2
+    left = round(seconds * RATE) * frame
+    argv = linein.parec_argv(f"--device={sink}.monitor", RATE, LATENCY_MS)
+    with (subprocess.Popen(argv, stdout=subprocess.PIPE) as rec, wave.open(str(wav), "wb") as w,
+          selectors.DefaultSelector() as sel):
+        assert rec.stdout is not None
+        w.setnchannels(CHANNELS)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        fd = rec.stdout.fileno()
+        sel.register(fd, selectors.EVENT_READ)
+        part = b""                              # a frame cut by a read
         try:
-            rec.wait(seconds)
-        except subprocess.TimeoutExpired:
-            rec.send_signal(signal.SIGINT)      # pw-record then finishes the WAV header
-            try:
-                rec.wait(10)
-            except subprocess.TimeoutExpired:
-                rec.kill()
+            while left and sel.select(STALL_S):
+                data = os.read(fd, left)
+                if not data:
+                    break                       # parec exited
+                left -= len(data)
+                data = part + data
+                whole = len(data) - len(data) % frame
+                w.writeframes(data[:whole])
+                part = data[whole:]
+        finally:
+            rec.terminate()
 
 
-def wait_for_node(seconds: int) -> str | None:
+def wait_for_input(seconds: int) -> bluez.Input | None:
     for _ in range(seconds):
-        node = bluez.input_node()
-        if node:
-            return node
+        inp = bluez.a2dp_input()
+        if inp:
+            return inp
         time.sleep(1)
     return None
 
@@ -218,11 +243,11 @@ def main(opts: PcSinkOptions) -> None:
           Agent(opts.name, opts.agent, log)):
         print(f"adapter {adapter_address()} discoverable; waiting up to {opts.wait} s "
               "for the player's A2DP stream")
-        node = wait_for_node(opts.wait)
-        if not node:
-            raise ArbError(f"no Bluetooth input node appeared within {opts.wait} s")
+        inp = wait_for_input(opts.wait)
+        if not inp:
+            raise ArbError(f"no Bluetooth A2DP stream appeared within {opts.wait} s")
         wav = opts.out / "stream.wav"
-        print(f"recording {opts.seconds} s of {node} -> {wav}")
+        print(f"recording {opts.seconds} s of {inp.name} -> {wav}")
         record(wav, opts.capture_sink, opts.seconds)
     r = analysis.analyse_wav(wav, print)
     print(f"{r.seconds:.1f} s, median tone {r.medians}, {len(r.gaps)} dropouts {r.gaps[:10]}")

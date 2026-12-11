@@ -138,16 +138,25 @@ def unity(source: dict[str, Any]) -> int | None:
     return base
 
 
+def parec_argv(target: str, rate: int = RATE, latency_ms: int | None = None) -> list[str]:
+    """parec recording TARGET (--device=SOURCE, or --monitor-stream=INDEX
+    for a sink input) as raw s16le stereo at RATE, on PulseAudio and
+    pipewire-pulse alike. Without LATENCY_MS the server picks the fragment
+    size, which can be seconds."""
+    cmd = ["parec", "--raw", "--format=s16le", f"--rate={rate}", f"--channels={CHANNELS}",
+           target, "--client-name=auto-rockbox"]
+    if latency_ms:
+        cmd.append(f"--latency-msec={latency_ms}")
+    return cmd
+
+
 def parec(source: str, rate: int = RATE, latency_ms: int | None = None) -> Iterator[bytes]:
     """SOURCE as s16le stereo, one second at a time. Five seconds without
     data mean the audio server is stuck, not that the room is quiet: parec
     delivers silence as samples."""
-    cmd = ["parec", "--raw", "--format=s16le", f"--rate={rate}", f"--channels={CHANNELS}",
-           f"--device={source}", "--client-name=auto-rockbox"]
-    if latency_ms:
-        cmd.append(f"--latency-msec={latency_ms}")
     second = rate * CHANNELS * 2
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    proc = subprocess.Popen(parec_argv(f"--device={source}", rate, latency_ms),
+                            stdout=subprocess.PIPE)
     if proc.stdout is None:
         raise CaptureError("parec gave no output pipe")
     out = proc.stdout

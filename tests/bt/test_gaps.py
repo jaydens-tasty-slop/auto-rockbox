@@ -1,17 +1,22 @@
 """Zero runs in the player's stream: the tracker across blocks, the WAV scan,
-and the ours-walk recording against the numbers the old gaps.py gave."""
+the live recording against a stand-in parec (the guard against a capture
+the server moved to another source), and the ours-walk recording against
+the numbers the old gaps.py gave."""
 
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 import wave
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
-from auto_rockbox.bt import gaps, rundir
+from auto_rockbox.bt import bluez, gaps, rundir
 
 from .fixtures import XM3, need
 
@@ -107,6 +112,87 @@ class WavTest(unittest.TestCase):
 
     def test_header_round_trip(self) -> None:
         assert gaps.logged_min_ms("# " + gaps.header(50) + "\n") == 50
+
+
+# parec as the server would run it: the player's audio (argv[1]), then, once
+# argv[2] exists, what the server moved the capture to (argv[3]), then the end
+PAREC = """\
+import os, sys, time
+out = sys.stdout.buffer
+out.write(open(sys.argv[1], "rb").read())
+out.flush()
+while not os.path.exists(sys.argv[2]):
+    time.sleep(0.01)
+out.write(open(sys.argv[3], "rb").read())
+"""
+REFUSED = "import sys; sys.stderr.write('Stream error: No such entity\\n'); sys.exit(1)"
+
+
+class RecordTest(unittest.TestCase):
+    INPUT = bluez.Input("bluez_source.AA_BB_CC_DD_EE_01.a2dp_source", 7, False)
+
+    def record(self, argv: list[str], present: Callable[[bluez.Input], bool],
+               tracker: gaps.Tracker | None = None) -> list[str]:
+        """Records INPUT with ARGV as parec and PRESENT as the server's list;
+        the parec targets asked for"""
+        targets: list[str] = []
+
+        def parec_argv(target: str, rate: int, latency_ms: int | None = None) -> list[str]:
+            targets.append(target)
+            return argv
+
+        with (mock.patch.object(gaps.linein, "parec_argv", parec_argv),
+              mock.patch.object(gaps.bluez, "present", present),
+              mock.patch.object(gaps, "CHECK_S", 0.05)):
+            gaps.record(self.INPUT, tracker or gaps.Tracker(Lines(), RATE, 10))
+        return targets
+
+    def test_moved_to_the_microphone(self) -> None:
+        """The player's source goes and the server moves parec to a
+        microphone, which records on: none of the microphone's audio counts,
+        though parec delivered a whole second of it"""
+        out = Lines()
+        tracker = gaps.Tracker(out, RATE, 10)
+        checks: list[int] = []
+        with tempfile.TemporaryDirectory() as d:
+            player, gone, mic = Path(d) / "player.raw", Path(d) / "gone", Path(d) / "mic.raw"
+            player.write_bytes(tone(2 * RATE).tobytes())
+            mic.write_bytes(np.full((3 * RATE, 2), 1000, np.int16).tobytes())
+
+            def present(inp: bluez.Input) -> bool:
+                assert inp == self.INPUT
+                checks.append(tracker.seconds)
+                if gone.exists():
+                    return False
+                if tracker.seconds == 2:
+                    gone.touch()        # right after this check: the source goes
+                return True
+
+            self.record([sys.executable, "-I", "-c", PAREC, str(player), str(gone), str(mic)],
+                        present, tracker)
+        assert tracker.seconds == 2, tracker.seconds
+        levels = {x.split()[2] for x, _ in out.words("level")}
+        assert levels == {"-15.3"}, levels                   # the tone's; the mic's is -30.3
+        assert checks[-1] == 2 and checks.count(2) >= 2      # an idle check, then the mic's second
+
+    def test_argv(self) -> None:
+        """parec records the input with its own option, at the stream's rate"""
+        targets = self.record([sys.executable, "-I", "-c", "pass"], lambda inp: False)
+        assert targets == ["--device=bluez_source.AA_BB_CC_DD_EE_01.a2dp_source"]
+        argv = gaps.linein.parec_argv(bluez.Input("x", 4102, True).parec(), RATE,
+                                      gaps.LATENCY_MS)
+        assert argv == ["parec", "--raw", "--format=s16le", "--rate=44100", "--channels=2",
+                        "--monitor-stream=4102", "--client-name=auto-rockbox",
+                        "--latency-msec=50"]
+
+    def test_refused(self) -> None:
+        """parec refused while the input is still listed: an error, not a
+        loop of lost streams; refused because it went: just the end"""
+        with self.assertRaisesRegex(gaps.GapError, "No such entity"):
+            self.record([sys.executable, "-I", "-c", REFUSED], lambda inp: True)
+        tracker = gaps.Tracker(Lines(), RATE, 10)
+        self.record([sys.executable, "-I", "-c", REFUSED], lambda inp: False, tracker)
+        assert tracker.seconds == 0
 
 
 class FixtureTest(unittest.TestCase):

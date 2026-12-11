@@ -1,13 +1,14 @@
-"""This PC's side of a Bluetooth link, through BlueZ's and PipeWire's own
-tools: whether a player is connected, paging it, its A2DP input node, moving
-its stream to a sink, the link's RSSI, and the capture (HCI trace and RSSI)
-of a player walk, and the adapter back from a Bumble peer.
+"""This PC's side of a Bluetooth link, through BlueZ's tools and the audio
+server's (pactl: PulseAudio, or PipeWire with pipewire-pulse): whether a
+player is connected, paging it, its A2DP stream into this PC, moving that
+stream to a sink, the link's RSSI, and the capture (HCI trace and RSSI) of
+a player walk, and the adapter back from a Bumble peer.
 
 Stock players often cannot connect to a PC by themselves (the PC refuses
 their role switch) and do not page again after a drop, so the PC pages them:
 `page` finds, trusts and connects a discoverable player, and `watch_link`
-pages one that dropped. btmon and btmgmt need root; bluetoothctl, pw-dump
-and pactl do not.
+pages one that dropped. btmon and btmgmt need root; bluetoothctl and pactl
+do not.
 """
 
 from __future__ import annotations
@@ -89,52 +90,100 @@ def page(addr: str, tries: int = 60, say: Callable[[str], object] = print) -> bo
     return False
 
 
-# ---------------------------------------------------------------- PipeWire
+# ---------------------------------------------------------------- audio server
 
-def _mentions(props: dict[str, Any], addr: str) -> bool:
-    """Whether PipeWire properties name ADDR (as AA:BB:.. or AA_BB_..)"""
-    text = json.dumps(props).upper()
+def _mentions(obj: object, addr: str) -> bool:
+    """Whether OBJ (properties, a module argument) names ADDR (as AA:BB:..
+    or AA_BB_..)"""
+    text = json.dumps(obj).upper()
     return addr.upper() in text or addr.replace(":", "_").upper() in text
 
 
-def input_node(addr: str | None = None) -> str | None:
-    """The PipeWire node of a player's A2DP stream into this PC (BlueZ's
-    bluez_input.*), or None; with ADDR, only that device's"""
-    r = _run(["pw-dump"], 10)
+def _pactl_list(kind: str) -> list[dict[str, Any]]:
+    """pactl's KIND (sources, sink-inputs) as JSON; [] if it did not answer"""
+    r = _run(["pactl", "--format=json", "list", kind], 20)
     try:
-        objs = json.loads(r.stdout) if r else []
+        items = json.loads(r.stdout) if r and r.returncode == 0 else []
     except ValueError:
+        return []
+    return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
+def _short(kind: str) -> list[list[str]] | None:
+    """pactl's short list of KIND as fields; None if it did not answer"""
+    r = _run(["pactl", "list", "short", kind], 20)
+    if r is None or r.returncode != 0:
         return None
-    for o in objs:
-        if not str(o.get("type", "")).endswith("Node"):
-            continue
-        props = (o.get("info") or {}).get("props") or {}
-        if (props.get("device.api") == "bluez5"
-                and props.get("media.class") in ("Audio/Source", "Stream/Output/Audio")
-                and (addr is None or _mentions(props, addr))):
-            return props.get("node.name")
+    return [ln.split("\t") for ln in r.stdout.splitlines()]
+
+
+@dataclass(frozen=True)
+class Input:
+    """A player's A2DP stream into this PC as pactl lists it. PulseAudio
+    makes a source of it (bluez_source.AA_BB_..a2dp_source; a loopback plays
+    it on the default sink). PipeWire makes a playback stream of it by
+    default (a sink input, bluez_input.AA_BB_..), linked to the default sink;
+    a source only with bluez5.media-source-role = input."""
+
+    name: str           # the source's name, or the stream's node.name
+    index: int          # pactl's index: never reused (PulseAudio counts up,
+                        # pipewire-pulse gives object serials)
+    stream: bool        # a sink input, not a source
+
+    def parec(self) -> str:
+        """parec's option that records it"""
+        return f"--monitor-stream={self.index}" if self.stream else f"--device={self.name}"
+
+
+def _bluetooth(props: dict[str, Any]) -> bool:
+    """Whether properties are a Bluetooth device's (device.api bluez5 on
+    PipeWire, bluez on PulseAudio; device.bus bluetooth), and not a monitor
+    source (of a headset's sink)"""
+    return ((str(props.get("device.api", "")).startswith("bluez")
+             or props.get("device.bus") == "bluetooth")
+            and props.get("device.class") != "monitor")
+
+
+def a2dp_input(addr: str | None = None) -> Input | None:
+    """The player's A2DP stream into this PC, or None; with ADDR, only that
+    device's. A source first (PulseAudio's, where a loopback's sink input
+    plays it), then a sink input (PipeWire's playback stream)."""
+    for kind, stream in (("sources", False), ("sink-inputs", True)):
+        for item in _pactl_list(kind):
+            props = item.get("properties") or {}
+            index = item.get("index")
+            if (isinstance(index, int) and _bluetooth(props)
+                    and (addr is None or _mentions(item, addr))):
+                name = item.get("name") or props.get("node.name") or f"sink input {index}"
+                return Input(str(name), index, stream)
     return None
+
+
+def present(inp: Input) -> bool:
+    """Whether INP is still listed. False if pactl did not answer: a stream
+    that may be gone is gone (gaps.record)."""
+    rows = _short("sink-inputs" if inp.stream else "sources")
+    return rows is not None and any(row[0] == str(inp.index) for row in rows)
 
 
 def sink_index(name: str) -> str | None:
     """The index of the PulseAudio sink NAME, or None if there is none"""
-    r = _run(["pactl", "list", "short", "sinks"], 20)
-    lines = r.stdout.splitlines() if r else []
-    return next((ln.split("\t")[0] for ln in lines if ln.split("\t")[1:2] == [name]), None)
+    rows = _short("sinks") or []
+    return next((row[0] for row in rows if row[1:2] == [name]), None)
 
 
 def route(addr: str, sink: str) -> None:
-    """Moves the player's stream (a loopback into the default sink) to SINK,
-    so nobody hears it. Best effort: a failed move is retried at the next
-    poll and must not end a long watch."""
+    """Moves the player's stream to SINK, so nobody hears it: PipeWire's
+    playback stream (its properties name ADDR), or PulseAudio's loopback
+    from the player's source (its module's argument names the source).
+    Best effort: a failed move is retried at the next poll and must not end
+    a long watch."""
     target = sink_index(sink)
-    r = _run(["pactl", "-f", "json", "list", "sink-inputs"], 20)
-    try:
-        inputs = json.loads(r.stdout or "[]") if r else []
-    except ValueError:
-        return
-    for si in inputs:
-        if _mentions(si.get("properties") or {}, addr) and str(si.get("sink")) != target:
+    modules = {row[0]: row[2] for row in _short("modules") or [] if len(row) > 2}
+    for si in _pactl_list("sink-inputs"):
+        mine = (_mentions(si.get("properties") or {}, addr)
+                or _mentions(modules.get(str(si.get("owner_module")), ""), addr))
+        if mine and str(si.get("sink")) != target:
             _run(["pactl", "move-sink-input", str(si.get("index")), sink], 20)
 
 
