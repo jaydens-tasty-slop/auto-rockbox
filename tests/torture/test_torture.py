@@ -1488,6 +1488,35 @@ def test_bt_headset() -> None:
             "bt: connected, handle 11", "bt: disconnected: 08"]
 
 
+def test_bt_headset_adapter_lost() -> None:
+    """bt-headset when this PC's adapter stops mid-cycle (Bumble lost its USB
+    transport): the cycles end there, the step passes and says so, and the
+    adapter gets a USB reset before BlueZ takes it back"""
+    if importlib.util.find_spec("bumble") is None:
+        raise Skip("needs Bumble (uv sync --extra bt)")
+    from auto_rockbox.btpeer import pcheadset  # noqa: PLC0415 (Bumble)
+
+    def cycles(opts: rt.HeadsetOptions, *, limit: float, echo: bool) -> None:
+        assert opts.cycles > 3
+        opts.out.mkdir()
+        (opts.out / "cycles.txt").write_text(
+            "2026-12-11 00:32:09 cycle 1: ok; connected:3.1 media:7.3\n"
+            "2026-12-11 00:33:00 cycle 2: ok; paged by the player:0.0 media:0.4 vanished:5.4\n"
+            f"2026-12-11 00:33:56 cycle 3: {pcheadset.ADAPTER_LOST}; "
+            "paged by the player:0.0 started:0.2; disconnected 0x00\n")
+
+    with (tempfile.TemporaryDirectory() as tmp,
+          rockbox_run(Path(tmp), "usb:10d7:b012") as (p, s, link),
+          mock.patch.object(pcheadset, "main", cycles)):
+        assert link is not None
+        out = step_outcome(s, "bt-headset", seed=3)
+        assert out.problems == []
+        assert out.note.endswith(f" ok, 1 lost; cycle 3: {pcheadset.ADAPTER_LOST}, "
+                                 "the cycles end there"), out.note
+        assert re.search(r": 2 of \d ok", out.note), out.note
+        assert link.usb_resets == 1 and p.dev.bt_paired
+
+
 def test_linein_waits_out_the_auto_connect() -> None:
     """Bluetooth on with no link yet (a boot just before): the auto-connect's
     link comes up before the tone, which then plays to the built-in output"""

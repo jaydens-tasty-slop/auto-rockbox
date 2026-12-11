@@ -24,6 +24,12 @@ timeout, 0x08, as out of range) and the next cycle waits for the player's
 page. relose_share of those pages vanish again as soon as they are up,
 before the stream (still at the edge): the player must keep paging.
 
+If Bumble loses its USB transport to the adapter (a transfer from it
+failed), that cycle's result is ADAPTER_LOST and no further cycles run: the
+controller keeps its links and refuses pages (0x0b) until a USB reset
+(an Intel 8087:0a2a, twice in a TS17 torture night, 2026-12-11: 35 ms
+after the stream's start the ACL-in transfer failed).
+
 On the player: Bluetooth on and music playing to the Bluetooth sink. It
 answers the pages and resumes the music for the headset by itself.
 
@@ -64,6 +70,7 @@ GONE_S = 60.0                   # for the link to go after the headset disconnec
 THIN_PACKETS_PER_S = 10         # fewer media packets than this over `play`: thin media
 ALLOW_ROLE_SWITCH = 0x0001      # default link policy (the adapter's default has none)
 LOST = (E.CONNECTION_TIMEOUT_ERROR, E.LMP_OR_LL_RESPONSE_TIMEOUT_ERROR)
+ADAPTER_LOST = "this PC's adapter stopped (Bumble lost its USB transport)"
 
 
 class Cycle:
@@ -102,6 +109,7 @@ class Headset:
         self.paging = False
         self.incoming: Connection | None = None     # the player's page, not yet in a cycle
         self.repage_due = repage_due
+        self.lost: asyncio.Future[None] = transport.source.terminated
         host = Host(transport.source, transport.sink)
         host.snooper = snooper
         self.device = classic_device(opts.name, HEADPHONES_COD, host, opts.out / "keys.json",
@@ -287,7 +295,9 @@ class Headset:
             if task is not None and task.cancelling():
                 raise
             result = f"{stage} failed: {why(error)}"
-        if conn is not None and not gone.is_set() and not vanish:
+        if self.lost.done():
+            result = ADAPTER_LOST
+        elif conn is not None and not gone.is_set() and not vanish:
             try:
                 await asyncio.wait_for(
                     conn.disconnect(E.REMOTE_USER_TERMINATED_CONNECTION_ERROR), DISCONNECT_S)
@@ -320,6 +330,8 @@ async def run(opts: HeadsetOptions) -> None:
                 passed, vanish = await hs.run_cycle(n, opts.gap if n > 1 else 0)
                 ok += passed
                 log.info("%d of %d ok", ok, n)
+                if hs.lost.done():
+                    break
                 if vanish:
                     hs = Headset(opts, transport, snooper, rng, repage_due=True)
                     await hs.start()

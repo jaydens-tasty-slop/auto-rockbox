@@ -1912,12 +1912,14 @@ class RockboxTorture(TortureSuite):
         pc.remove()
         return True
 
-    def take_back_adapter(self, what: str) -> None:
+    def take_back_adapter(self, what: str, usb_reset: bool = False) -> None:
         """After the peer: the player forgets its key, BlueZ gets the adapter
-        back, the player scans, and it pairs with this PC again and streams"""
+        back (with USB_RESET, after a USB reset: the peer lost it with links
+        still up), the player scans, and it pairs with this PC again and
+        streams"""
         pc = self.link()
         self.sh(f"bt stack forget {pc.adapter}")
-        if not pc.reclaim():
+        if not (pc.usb_reset() if usb_reset else pc.reclaim()):
             self.fail(f"{what}: BlueZ did not get this PC's adapter back: bt off for this run")
             self.bt_off = "BlueZ lost this PC's adapter"
             return
@@ -4003,7 +4005,9 @@ def bt_headset(t: RockboxTorture) -> str:
     """This PC's adapter as a headset (`arb bt-peer pcheadset`) that pages
     the player 3-8 times: role switches, links that vanish once the music
     plays, re-pages that vanish again. Every cycle must reach the music;
-    then the player pairs with this PC again and streams."""
+    then the player pairs with this PC again and streams. If this PC's
+    adapter stops (Bumble lost its USB transport), the cycles end there
+    and the adapter gets a USB reset before BlueZ takes it back."""
     pc = t.link()
     if others := pc.others():
         return t.skip(f"headset: {len(others)} other device(s) on the adapter")
@@ -4026,15 +4030,21 @@ def bt_headset(t: RockboxTorture) -> str:
     except TimeoutError:
         t.fail(f"{what}: the cycles still ran after {limit} s")
     finally:
-        t.take_back_adapter(what)
-    try:
-        lines = (out / "cycles.txt").read_text().splitlines()
-    except OSError:
-        lines = []
-    bad = [ln.split(" ", 2)[2] for ln in lines if not re.search(r"cycle \d+: ok;", ln)]
+        try:
+            lines = (out / "cycles.txt").read_text().splitlines()
+        except OSError:
+            lines = []
+        stopped = [ln for ln in lines if pcheadset.ADAPTER_LOST in ln]
+        t.take_back_adapter(what, usb_reset=bool(stopped))
+    bad = [ln.split(" ", 2)[2] for ln in lines
+           if not re.search(r"cycle \d+: ok;", ln) and ln not in stopped]
     lost = t.bt_lost = sum("vanished" in ln for ln in lines)
-    what += f": {len(lines) - len(bad)} of {cycles} ok, {lost} lost"
-    if bad or len(lines) < cycles:
+    what += f": {len(lines) - len(bad) - len(stopped)} of {cycles} ok, {lost} lost"
+    if stopped:
+        # this PC's controller, not the player (it kept the dead link,
+        # as it would a headset's that stopped acknowledging)
+        what += f"; {stopped[0].split(' ', 2)[2].split(';')[0]}, the cycles end there"
+    if bad or (len(lines) < cycles and not stopped):
         t.fail(f"{what}: " + ("; ".join(bad[:3]) or f"{len(lines)} cycles ran"))
     return what
 
