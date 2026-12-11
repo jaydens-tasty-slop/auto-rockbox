@@ -186,5 +186,9 @@ arb fnb58 log --label m7-stock --until 13:00      # CSV a row a second + .json s
   torture` leaves out the USB cycles (`usb`, bt-disturb's) for a player
   whose port is the meter's, and the report says so. The way-back waits
   give a stuck device one reset plus set-config (usbport.Deadline).
+  The meter then sat on a hub port; a sagging hub supply could explain it
+  as well as the passthrough, so on 12/11 it moved to a PC port of its own.
+  If players behind it there show no -71 over some days, the exclusion can
+  go.
 - A charge-stop watch is a `log` across the end of charge: the current
   should fall to the player's running draw and stay there.
