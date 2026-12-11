@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...registry import Context, arg, command
 from . import Yp4
-from .rom import PMU_REASON_HI, PMU_REASON_LO, PMU_RESET, Op, rom_device, wait_rom
+from .rom import PMU_REASON_HI, PMU_REASON_LO, PMU_RESET, Op, build_firm, rom_device, wait_rom
 
 YP4 = {"yp4"}
 
@@ -159,4 +159,28 @@ def write_flash(ctx: Context, args: Namespace) -> int:
     with _yp4(ctx).session() as rom:
         rom.write_flash(int(off, 0), data, init=args.init)
     print(f"{len(data):#x} bytes at {int(off, 0):#x}, verified by the ROM's CRC")
+    return 0
+
+
+@command("recovery-check", help="flash the recovery check image as FIRM, boot it and wait "
+         "for download mode (stock no longer boots afterwards)", target=YP4,
+         args=[arg("--watchdog", type=num, metavar="CODE",
+                   help="arm the watchdog (reset mode, this timeout code) and hang, "
+                        "instead of resetting at once"),
+               arg("--seconds", type=float, default=120.0), INIT_ARG])
+def recovery_check(ctx: Context, args: Namespace) -> int:
+    t = _yp4(ctx)
+    image = build_firm(t.ws.build_dir / "arb" / t.name, t.conf.string("llvm", ""),
+                       args.watchdog)
+    with t.session() as rom:
+        firm = rom.layout(init=args.init).firm
+        rom.write_flash(firm, image, init=args.init)
+        print(f"recovery check image ({len(image):#x} bytes) at FIRM {firm:#x}; booting it")
+        old = rom.reset(Op.BOOT)
+        t0 = time.monotonic()
+        back = wait_rom(t0 + args.seconds, old, port=t.usb_port)
+    if back is None:
+        print(f"no download mode within {args.seconds:.0f} s: the YP4 needs M + USB")
+        return 1
+    print(f"back in download mode after {time.monotonic() - t0:.1f} s")
     return 0

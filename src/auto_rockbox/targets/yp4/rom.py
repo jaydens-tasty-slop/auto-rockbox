@@ -13,6 +13,7 @@ once the SL6806 side has its NOR operations.
 
 from __future__ import annotations
 
+import binascii
 import hashlib
 import os
 import struct
@@ -56,10 +57,15 @@ NOR_SIZE = 4 * 1024 * 1024
 SECTOR = 4096
 KEEP_ABOVE = b"PSMP"                # per-unit records (Bluetooth address, device ID): never written
 
-PAYLOAD_SOURCES = ("svc.c", "entry.S", "svc.ld")
+FIRM_HEADER = 0x30                  # {0x30, time, 0, 0, load, entry, length, crc, 0...}
+FIRM_VECTORS = 0x400                # the vector table after it; the prefix follows
+PREFIX_LOAD = 0x804C00              # where the boot loader copies the prefix, and calls +1
+PREFIX_LEN = 0x1000
+
+PAYLOAD_SOURCES = ("svc.c", "pmu.c", "pmu.h", "entry.S", "svc.ld", "firm.c", "firm.S",
+                   "firm.ld")
 PAYLOAD_CFLAGS = ("--target=arm-none-eabi", "-mcpu=cortex-m4", "-mthumb", "-Os",
-                  "-ffreestanding", "-fno-builtin", "-nostdlib", "-Wall", "-Wextra",
-                  f"-DBASE={PAYLOAD_BASE:#x}")
+                  "-ffreestanding", "-fno-builtin", "-nostdlib", "-Wall", "-Wextra")
 
 
 class Op(IntEnum):
@@ -114,24 +120,29 @@ def wait_rom(deadline: float, previous: Port | None = None, *,
     return None
 
 
-def build_payload(out: Path, llvm: str = "") -> Path:
-    """The payload binary in OUT, rebuilt when its sources or flags change.
-    LLVM is the prefix of clang, ld.lld and llvm-objcopy ("" for PATH)."""
+def _build(out: Path, llvm: str, name: str, *, objs: tuple[str, ...], script: str,
+           defines: tuple[str, ...]) -> Path:
+    """NAME.bin in OUT from the payload directory's OBJS sources linked by
+    SCRIPT, rebuilt when a source or a flag changes. LLVM is the prefix of
+    clang, ld.lld and llvm-objcopy ("" for PATH)."""
     src = Path(__file__).with_name("payload")
-    digest = hashlib.sha256(repr((PAYLOAD_CFLAGS, llvm)).encode())
-    for name in PAYLOAD_SOURCES:
-        digest.update((src / name).read_bytes())
-    binary, stamp = out / "svc.bin", out / "svc.stamp"
+    flags = (*PAYLOAD_CFLAGS, *(f"-D{d}" for d in defines))
+    digest = hashlib.sha256(repr((flags, llvm, objs, script)).encode())
+    for f in PAYLOAD_SOURCES:
+        digest.update((src / f).read_bytes())
+    binary, stamp = out / f"{name}.bin", out / f"{name}.stamp"
     if binary.exists() and stamp.exists() and stamp.read_text() == digest.hexdigest():
         return binary
     out.mkdir(parents=True, exist_ok=True)
-    steps = [
-        [f"{llvm}clang", *PAYLOAD_CFLAGS, "-c", str(src / "svc.c"), "-o", str(out / "svc.o")],
-        [f"{llvm}clang", *PAYLOAD_CFLAGS, "-c", str(src / "entry.S"), "-o", str(out / "entry.o")],
-        [f"{llvm}ld.lld", "-T", str(src / "svc.ld"), f"--defsym=BASE={PAYLOAD_BASE:#x}",
-         "--gc-sections", str(out / "entry.o"), str(out / "svc.o"), "-o", str(out / "svc.elf")],
-        [f"{llvm}llvm-objcopy", "-O", "binary", "--only-section=.text", str(out / "svc.elf"),
-         str(binary)],
+    o = [out / f"{name}-{f.replace('.', '_')}.o" for f in objs]
+    steps = [[f"{llvm}clang", *flags, "-c", str(src / f), "-o", str(dst)]
+             for f, dst in zip(objs, o, strict=True)]
+    steps += [
+        [f"{llvm}ld.lld", "-T", str(src / script),
+         *(f"--defsym={d}" for d in defines if d.startswith("BASE=")),
+         "--gc-sections", *map(str, o), "-o", str(out / f"{name}.elf")],
+        [f"{llvm}llvm-objcopy", "-O", "binary", "--only-section=.text",
+         str(out / f"{name}.elf"), str(binary)],
     ]
     for argv in steps:
         try:
@@ -140,9 +151,40 @@ def build_payload(out: Path, llvm: str = "") -> Path:
             raise ConfigError(f"llvm: {argv[0]} not found (the payload needs clang, ld.lld "
                               "and llvm-objcopy)") from e
         except subprocess.CalledProcessError as e:
-            raise DeviceError(f"payload build failed: {e.stderr.strip()}") from e
+            raise DeviceError(f"{name} build failed: {e.stderr.strip()}") from e
     stamp.write_text(digest.hexdigest())
     return binary
+
+
+def build_payload(out: Path, llvm: str = "") -> Path:
+    """The download-mode service payload (svc.c), linked at PAYLOAD_BASE"""
+    return _build(out, llvm, "svc", objs=("entry.S", "svc.c", "pmu.c"), script="svc.ld",
+                  defines=(f"BASE={PAYLOAD_BASE:#x}",))
+
+
+def firm_image(prefix: bytes) -> bytes:
+    """A FIRM partition's start for PREFIX (Y4-F-0008): the header, an empty
+    vector table and the prefix the boot loader copies and calls. The boot
+    loader checks no CRC; the header's is filled in as stock's format has it."""
+    if len(prefix) > PREFIX_LEN:
+        raise ValueError(f"prefix {len(prefix):#x} bytes: at most {PREFIX_LEN:#x}")
+    body = bytes(FIRM_VECTORS) + prefix.ljust(PREFIX_LEN, b"\xff")
+    crc = binascii.crc_hqx(body[:PREFIX_LEN], 0xFFFF)
+    header = struct.pack("<8I", FIRM_HEADER, 0, 0, 0, PREFIX_LOAD, PREFIX_LOAD | 1,
+                         PREFIX_LEN, crc)
+    return header.ljust(FIRM_HEADER, b"\0") + body
+
+
+def build_firm(out: Path, llvm: str = "", wdt_code: int | None = None) -> bytes:
+    """The recovery check image (firm.c): reason 7, then an immediate reset,
+    or with WDT_CODE the watchdog in reset mode and a hang"""
+    if wdt_code is None:
+        name, defines = "firm", ()
+    else:
+        name, defines = f"firm-wdt{wdt_code:02x}", (f"WDT_CODE={wdt_code:#x}",)
+    prefix = _build(out, llvm, name, objs=("firm.S", "firm.c", "pmu.c"), script="firm.ld",
+                    defines=defines)
+    return firm_image(prefix.read_bytes())
 
 
 @dataclass(frozen=True)
