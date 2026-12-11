@@ -34,11 +34,11 @@ from ...suites.rockbox_torture import (
 )
 from ...suites.torture import Lost, Records, player_suite, scenario
 from ...target import RunRequest, Target
-from . import Yp3, Yp3Run
+from . import BOARDS, Yp3, Yp3Run
 from .retained import decode_fault, decode_log, decode_threads
 from .rom import wait_rom
 
-YP3 = {"yp3"}
+YP3 = BOARDS                    # the YP3 and the boards on its transport (the T28M)
 
 # known too slow or over a documented limit (docs/codecs.md: Vorbis pages over
 # ~10 KB, Opus pages over 30 KB)

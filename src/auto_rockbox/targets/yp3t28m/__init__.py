@@ -12,8 +12,9 @@ from __future__ import annotations
 from ...registry import register_target
 from ...target import Lcd
 from ..yp3 import Yp3
+from . import torture
 
-__all__ = ["Yp3T28m"]
+__all__ = ["Yp3T28m", "torture"]
 
 
 @register_target

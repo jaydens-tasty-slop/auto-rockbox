@@ -94,7 +94,7 @@ def test_registered_for_yp3() -> None:
     table = engine.scenarios_for(yt.Yp3Torture(Yp3(ws), Path("x.elf")))
     assert {n: s.weight for n, s in table.items()} == YP3_WEIGHTS
     assert {n for n, s in table.items() if s.targets is not None} == {"fm"}
-    assert table["fm"].targets == {"yp3"}
+    assert table["fm"].targets == {"yp3", "yp3t28m"}   # BOARDS: the T28M tunes too
     # this PC as the headset only with the player's address configured
     bt = Workspace(Path("/nonexistent"),
                    {"targets": {"yp3": {"bt_address": "aa:bb:cc:dd:ee:ff"}}})

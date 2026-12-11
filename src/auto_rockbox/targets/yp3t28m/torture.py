@@ -1,0 +1,65 @@
+"""The YP3-T28M's torture run: the YP3's (targets/yp3/torture.py: its boots,
+retained-SRAM crash records, FM tuner and LCD gate, in the same /yp3dev dev
+folder) with the T28M's keys and touch, as Ts28Torture adapts the TS17's.
+
+    arb yp3t28m torture build/torture-t28m/rockbox.elf build/torture/RUN --hours 6
+
+The pad scenarios press the T28M's three keys (button-target.h: TS28_PAD, the
+TS28's keymap-ts28.c, so the TS28's key map): the volume keys move in lists,
+Back (the Power key) goes back, held goes Home, Play selects, M opens the
+context menu; on Now Playing and the radio a volume press skips or tunes.
+Config: as Yp3Torture's ([targets.yp3t28m] menu_coverage, heap_floor for
+`heapfloor`, bt_address).
+
+Left out against the YP3's: Bluetooth game controllers (HAVE_BLUETOOTH_HID is
+off on the T28M) and the amp scenario (the YP3's boots hold the amplifier
+off, `speaker=0`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, ClassVar
+
+from ...suites.rockbox_torture import BT_HID, HOME_ANYWHERE, TOUCH_GESTURES, image_has
+from ...suites.torture import player_suite
+from ...target import Target
+from ..ts28.torture import Ts28Torture
+from ..yp3.torture import Yp3Torture
+
+# The enhanced build's swipes and Home from any screen (HAVE_TOUCH_GESTURES,
+# apps/gui/transition.c) exist as this function; the vanilla build
+# (-DTOUCH_VANILLA) has neither it nor them
+GESTURE_SYMBOL = "transition_edge_swipe"
+
+
+@player_suite("yp3t28m")
+class Yp3T28mTorture(Yp3Torture):
+    """The torture run on the YP3-T28M."""
+
+    # No Bluetooth HID (config/yp3.h); the speaker amplifier (GPIO1.30) is
+    # not read: the YP3's boots hold it off. TOUCH_GESTURES and HOME_ANYWHERE
+    # are declared and dropped for an ELF of the vanilla flavour (__init__):
+    # without HAVE_UI_TRANSITIONS the enhanced build draws no frames, but
+    # decides each swipe on release as the TS28's "Screen Transitions off"
+    features = (Yp3Torture.features - {BT_HID}) | {HOME_ANYWHERE, TOUCH_GESTURES}
+    # The swipes as key-script drags, each starting in its edge's zone
+    # (apps/gui/transition.c, threshold = 16 px at 160 dpi, 14 px at the
+    # T28M's 143): Home up from the bottom strip (y >= 320 - 2*14 = 292),
+    # Back rightwards from x < 35 (2.5 thresholds) outside that strip's
+    # corners, Now Playing pulled down from the top strip (y < 28). On the
+    # same 240x320 panel as the TS28's, so the TS28's strokes serve.
+    home_swipe: ClassVar[str] = Ts28Torture.home_swipe
+    back_swipe: ClassVar[str] = Ts28Torture.back_swipe
+    pull_swipe: ClassVar[str] = Ts28Torture.pull_swipe
+    wps_up_swipe: ClassVar[str] = Ts28Torture.wps_up_swipe
+    wps_back_key: ClassVar[str] = Ts28Torture.wps_back_key
+    key_map: ClassVar[Mapping[str, str]] = Ts28Torture.key_map
+    playing_key_map: ClassVar[Mapping[str, str]] = Ts28Torture.playing_key_map
+
+    def __init__(self, target: Target, image: Path, **kw: Any) -> None:
+        # the features before the base class reads them (cfgs(), plan())
+        if image.suffix == ".elf" and image.is_file() and not image_has(image, GESTURE_SYMBOL):
+            self.features = self.features - {HOME_ANYWHERE, TOUCH_GESTURES}
+        super().__init__(target, image, **kw)
