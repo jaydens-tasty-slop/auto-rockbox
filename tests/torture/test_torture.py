@@ -927,6 +927,19 @@ def test_night_settings() -> None:
     assert {"amp", "wake"} <= set(day) and not {"amp", "wake"} & set(night)
 
 
+def test_on_the_meter() -> None:
+    """A player whose USB port is the FNB58's leaves out the USB cycles (usb,
+    bt-disturb's) and says so in the report; on its own port it keeps them"""
+    pin = {"targets": {FakePlayer.name: {"usb_port": "5-3.2"}}}
+    own = FakeTorture(FakePlayer(Workspace(Path("/nonexistent"), pin)), Path("x.elf"))
+    metered = FakeTorture(FakePlayer(Workspace(Path("/nonexistent"),
+                                               pin | {"fnb58": {"port": "5-3.2"}})),
+                          Path("x.elf"))
+    assert "usb" in engine.scenarios_for(own) and not own.on_meter
+    assert "usb" not in engine.scenarios_for(metered) and rt.USB_CYCLE not in metered.features
+    assert any("On the FNB58 (USB port 5-3.2)" in ln for ln in metered.report_lines())
+
+
 def test_simulated_run() -> None:
     """Steps through the engine: problems, a crash, a hang, a power-off the
     player expects, each collected and the player booted again; the report

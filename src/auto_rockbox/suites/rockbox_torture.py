@@ -122,6 +122,7 @@ BT_BUMBLE = "bt-bumble"         # and its adapter can be lent to a Bumble peer
 BT_HID = "bt-hid"               # the build takes Bluetooth input devices
 HOME_ANYWHERE = "home-anywhere" # one Home from any screen a menu opens gives the main menu
 TOUCH_GESTURES = "touch-gestures"   # the edges' swipes: home_swipe, back_swipe
+USB_CYCLE = "usb-cycle"         # usbcycle()'s unplug and replug: not through the FNB58
 
 # The card (the dev folder's files are the suite's: card_path())
 CFGS = {
@@ -935,7 +936,12 @@ class RockboxTorture(TortureSuite):
         address = conf.string("bt_address") if "bt_address" in conf.data else None
         self.pc = (PcLink(address, bt.string("sink", "arb_null"), bt.string("adapter", ""))
                    if address else None)
-        have = {ROCKBOX}
+        # A player on the FNB58 (its port is the meter's): a fast USB cycle
+        # through the meter's passthrough once left a TS28 unconfigured (-71,
+        # 12/10), so the cycles are left out while it is there
+        m = usbport.meter(target.ws)
+        self.on_meter = m.port if m and target.usb_port == m.port else ""
+        have = {ROCKBOX} | (set() if self.on_meter else {USB_CYCLE})
         if self.pc:
             have |= {BT_PC} | ({BT_BUMBLE} if self.pc.transport and have_bumble() else set())
         self.features = self.features | have
@@ -1123,6 +1129,9 @@ class RockboxTorture(TortureSuite):
 
     def report_lines(self) -> list[str]:
         lines = ["", self.decodes.line()]
+        if self.on_meter:
+            lines.append(f"On the FNB58 (USB port {self.on_meter}): usb and bt-disturb's "
+                         "USB cycle left out")
         if video := self.videos.line():
             lines.append(video)
         if clock := self.clock.line():
@@ -3590,7 +3599,7 @@ def missing(t: RockboxTorture) -> str:
     return path
 
 
-@rockbox_scenario("usb", area="usb", weight=2)
+@rockbox_scenario("usb", area="usb", weight=2, needs={USB_CYCLE})
 def usb(t: RockboxTorture) -> str:
     """A simulated unplug and replug during playback"""
     h = t.health()
@@ -3806,7 +3815,8 @@ def bt_rate(t: RockboxTorture) -> str:
 def bt_disturb(t: RockboxTorture) -> str:
     """A theme switch, a USB cycle, a plugin, browsing, an inquiry or LCD
     sleep while streaming: still linked, streaming"""
-    disturbance = t.rng.choice(["theme", "usb", "plugin", "browse", "scan", "sleep"])
+    disturbance = t.rng.choice(["theme", "plugin", "browse", "scan", "sleep"]
+                               + (["usb"] if USB_CYCLE in t.features else []))
     what = f"disturb: {disturbance}"
     if disturbance == "theme":          # stops playback, as upstream
         cfg = t.rng.choice(t.theme_cfgs)

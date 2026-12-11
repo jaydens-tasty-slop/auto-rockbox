@@ -180,5 +180,11 @@ arb fnb58 log --label m7-stock --until 13:00      # CSV a row a second + .json s
   USB port is `[fnb58] port` (the hub port the meter's inline side plugs
   into), so nobody repins it per swap. Don't move the meter under a running
   tool: its lock stays on the port it started on.
+- High speed through the meter is marginal. A TS28 behind it once failed
+  to enumerate after a fast USB cycle (-71, "can't set config", 12/10); it
+  had passed 14 boots there and every cycle on a direct port. So `arb
+  torture` leaves out the USB cycles (`usb`, bt-disturb's) for a player
+  whose port is the meter's, and the report says so. The way-back waits
+  give a stuck device one reset plus set-config (usbport.Deadline).
 - A charge-stop watch is a `log` across the end of charge: the current
   should fall to the player's running draw and stay there.
