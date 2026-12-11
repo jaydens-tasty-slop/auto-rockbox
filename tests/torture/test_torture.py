@@ -1570,6 +1570,24 @@ def test_bt_setup_after_a_run_cut_short() -> None:
         assert on < at[-1] < off, new
 
 
+def test_bt_churn_keys_only_while_playing() -> None:
+    """bt-churn sends Now Playing's keys only while something plays or is
+    paused: stopped, they would work the file browser (and opened a video)"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp), "") as (p, s, pc):
+        assert pc is not None
+        audio: list[int] = []           # the audio status at each churn key
+        answer = p.dev.answer
+
+        def watch(line: str) -> list[str]:
+            if line.startswith("keys") and line not in ("keys UL 500", "keys UL 500 UL 500"):
+                audio.append(p.dev.audio)
+            return answer(line)
+        with mock.patch.object(p.dev, "answer", watch):
+            for seed in range(1, 9):
+                assert step(s, "bt-churn", seed) == [], seed
+        assert audio and 0 not in audio, audio
+
+
 def test_bt_forget_and_pair_again() -> None:
     """bt-forget: the player forgets this PC and pairs again through the
     agent; a setup that finds both keys gone (a Bumble peer's step cut

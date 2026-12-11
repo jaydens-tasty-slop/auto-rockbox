@@ -4122,6 +4122,11 @@ def bt_churn(t: RockboxTorture) -> str:
     end = time.monotonic() + t.rng.uniform(4, 12)
     while time.monotonic() < end:
         r = t.rng.random()
+        if 0.5 <= r < 0.85 and t.health().num("audio") not in (AUDIO_PLAYING, AUDIO_PAUSED):
+            # Now Playing's keys with nothing playing: `wps` shows no Now
+            # Playing, and they would work the file browser instead (TS17
+            # torture 2026-12-11 step 623: Right held opened a video there)
+            r = 0.0 if files else 1.0
         if r < 0.5 and files:
             acts.append(t.rng.choice(files))
             t.sh(f"play {CODECTEST}/{acts[-1]}")
