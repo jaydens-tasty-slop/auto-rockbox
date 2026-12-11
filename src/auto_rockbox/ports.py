@@ -2,6 +2,13 @@
 player's boot ROM or dev build, the power meter, a disk and its card) and
 the targets pinned to it: the bench's port-to-player map. From sysfs only
 (usbport.devices); no device is opened.
+
+The workspace can name the sockets, so the map reads like the labels on
+the hub; a labelled socket with nothing in it is listed too:
+
+    [ports]
+    "5-3.2" = "hub 2 (FNB58)"
+    "5-4" = "PC front"
 """
 
 from __future__ import annotations
@@ -19,6 +26,7 @@ from .workspace import Workspace
 KINDS: dict[tuple[str, str | None], str] = {
     ("301a:2800", "20201111000001"): "SL6801 ROM",
     ("301a:2800", "20220320000001"): "SL6806 ROM",
+    ("301a:2800", "20221008000002"): "SL6806 stock firmware (USB disk mode)",
     ("10d6:10d6", None): "Actions download mode",
 }
 MASS_STORAGE = "08"                 # bInterfaceClass
@@ -32,10 +40,12 @@ class Bench:
     meter: usbport.Meter | None = None
     cards: dict[str, str] = field(default_factory=dict)         # card UUID (lower case): target
     builds: dict[str, list[str]] = field(default_factory=dict)  # Rockbox USB product: targets
+    labels: dict[str, str] = field(default_factory=dict)        # port: its socket's label
 
     @classmethod
     def of(cls, ws: Workspace, targets: Mapping[str, type[Target]]) -> Bench:
-        b = cls(meter=usbport.meter(ws))
+        b = cls(meter=usbport.meter(ws),
+                labels={k: v for k, v in ws.section("ports").data.items() if isinstance(v, str)})
         for name, conf in sorted(ws.section("targets").data.items()):
             if not isinstance(conf, dict):
                 continue
@@ -77,8 +87,9 @@ def what(d: UsbDevice, bench: Bench) -> list[str]:
 
 def lines(devices: list[UsbDevice], bench: Bench) -> list[str]:
     """A line per port, in port order: each device the PC sees, and each
-    port a target is pinned to (or the meter is on) with nothing there"""
-    marks: dict[str, list[str]] = {}
+    port a target is pinned to, the meter is on or a label names, with
+    nothing there"""
+    marks: dict[str, list[str]] = {port: [] for port in bench.labels}
     for name, port in bench.pins.items():
         marks.setdefault(port, []).append(f"pinned: {name}")
     if m := bench.meter:
@@ -86,7 +97,7 @@ def lines(devices: list[UsbDevice], bench: Bench) -> list[str]:
     seen = {d.name: d for d in devices}
     out = []
     for port in sorted(seen.keys() | marks.keys(), key=usbport.port_key):
-        fields = [f"{port:<11}"]
+        fields = [f"{port:<11}"] + ([f"[{bench.labels[port]}]"] if port in bench.labels else [])
         if d := seen.get(port):
             fields += [d.ids, "; ".join(what(d, bench)),
                        f'"{d.product}"' if d.product else "",

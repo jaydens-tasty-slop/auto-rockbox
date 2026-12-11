@@ -76,6 +76,19 @@ class Lines(unittest.TestCase):
             '/dev/sdb1 BBE0-E65F (card of yp3)  "Rockbox media player"',
         ], "\n".join(got)
 
+    def test_labels(self) -> None:
+        """[ports] names the sockets: on a device's line, and a labelled
+        socket with nothing in it gets a line of its own"""
+        ws = Workspace(Path("/w"), {"ports": {"5-3.1": "hub 1", "5-3.9": "hub 7"}})
+        bench = ports.Bench.of(ws, {})
+        got = ports.lines(DEVICES[1:2], bench)
+        assert got == [
+            '5-3.1        [hub 1]  301a:2800  SL6801 ROM  "USB Boot"  serial 20201111000001',
+            '5-3.9        [hub 7]  (nothing there)',
+        ], got
+        stock = dev("5-4", "301a:2800", "USB2.0 Device", "20221008000002", classes=("08",))
+        assert ports.what(stock, bench)[0] == "SL6806 stock firmware (USB disk mode)"
+
     def test_meter_alone(self) -> None:
         got = ports.lines([], ports.Bench(meter=Meter("5-3.6", None)))
         assert got == ["5-3.6        (nothing there)  meter"], got
