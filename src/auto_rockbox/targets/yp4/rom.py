@@ -410,8 +410,7 @@ class Rom:
         device after it ("carried N": on N and on the next one). Nothing
         else counts: a boot of FIRM lost it (2026-12-11)."""
         try:
-            how, n = self.resident.read_text().split()
-            devnum = int(n)
+            how, devnum = self.resident.read_text().split()
         except (OSError, ValueError):
             return False
         if how == "carried" and devnum != dev.devnum:
