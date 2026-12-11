@@ -147,3 +147,25 @@ and take 60-second means per state (menu idle, wired playback, Bluetooth
 playback, CPU boosted). First check that the reading changes with load, which
 shows the system really runs from VBUS. These numbers rank features against
 each other. They do not replace the full runs.
+
+### The FNB58 meter
+
+`arb fnb58` reads a FNIRSI FNB58 over its own USB-C data port (udev rule:
+the port's `tools/udev/70-fnb58.rules`). The meter sits inline on the
+player's USB cable; its data cable stays in the PC.
+
+```
+arb fnb58 read 5                                  # a 5 s mean: V, mA, mW, D+/D-, C
+arb fnb58 log --label m7-stock --until 13:00      # CSV a row a second + .json summary
+```
+
+- `log` writes under `[fnb58] dir` (default `analysis/fnb58`). The summary
+  gives the mean draw, mAh, mWh, bad packets and reopens. If its host time
+  runs well ahead of its sample time, packets were lost.
+- Unattended: `--wait S` waits for the meter to appear, `--until HH:MM`
+  stops on the clock. `--reopen S` (default 600) rides through a meter that
+  drops off the bus, for example while it is moved to another player. The
+  gap shows in the rows' UTC stamps.
+- One user at a time: the command holds the `fnb58` lease.
+- A charge-stop watch is a `log` across the end of charge: the current
+  should fall to the player's running draw and stay there.
