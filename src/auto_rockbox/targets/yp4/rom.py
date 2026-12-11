@@ -38,6 +38,7 @@ SMTLINK_CHIP = "6806"               # smtlink_dump's chip selector
 
 # Load address: above the boot loader (0x81fc00..0x83e870, Y4-F-0009), which
 # is live when download mode was entered through it, and the ROM's own data
+SETTLE_S = 10.0                     # longest wait for the kernel's storage probe
 PAYLOAD_BASE = 0x8F0000
 PAYLOAD_ENTRY = PAYLOAD_BASE | 1    # Thumb entry, run by exec_ret
 ARGS = PAYLOAD_BASE + 0xC00         # struct svc_args {magic, op, a0, a1, a2, a3}
@@ -100,11 +101,24 @@ def rom_device(port: str | None = None) -> Port | None:
     return usbport.find(ROM_VID, ROM_PID, port=port, serial=ROM_SERIAL)
 
 
+def _storage_settled(p: Port) -> bool:
+    """The kernel is done with the ROM's mass-storage interface: unbound, or
+    usb-storage bound with its disk attached. A command sent while it probes
+    (its INQUIRY and capacity reads, about 1 s after the device appears)
+    lost step with the ROM, whose USB then stopped answering even control
+    requests (2026-12-11; smtlink_dump detaches the driver mid-command)."""
+    iface = usbport.SYSFS / p.name / f"{p.name}:1.0"
+    if not (iface / "driver").exists():
+        return True
+    return any(iface.glob("host*/target*/*/block/*"))
+
+
 def wait_rom(deadline: float, previous: Port | None = None, *,
              port: str | None = None) -> Port | None:
-    """Until the ROM device other than PREVIOUS is present, accessible and
-    stable for three polls (a fresh device can vanish while the ROM
-    re-enumerates, and udev grants access a moment after it appears).
+    """Until the ROM device other than PREVIOUS is present, accessible,
+    stable for three polls and settled with the kernel (a fresh device can
+    vanish while the ROM re-enumerates, udev grants access a moment after it
+    appears, and usb-storage probes it for about a second: _storage_settled).
     Pinned, a device stuck on the port gets one reset at the DEADLINE
     (usbport.Deadline)."""
     stable, last = 0, None
@@ -114,7 +128,7 @@ def wait_rom(deadline: float, previous: Port | None = None, *,
         if cur and cur != previous:
             ok = cur == last and os.access(cur.node, os.R_OK | os.W_OK)
             stable = stable + 1 if ok else 0
-            if stable >= 3:
+            if stable >= 3 and _storage_settled(cur):
                 return cur
         else:
             stable = 0
@@ -266,6 +280,12 @@ class Rom:
             raise DeviceError(f"no SL6806 download-mode device ({ROM_ID} serial {ROM_SERIAL})"
                               + (f" on USB port {port}" if port else "")
                               + ": hold M and connect USB")
+        end = time.monotonic() + SETTLE_S
+        while not _storage_settled(dev):
+            if time.monotonic() > end:
+                raise DeviceError(f"{dev.name}: usb-storage still probing the ROM after "
+                                  f"{SETTLE_S:.0f} s")
+            time.sleep(0.1)
         return dev
 
     def smtlink(self, *cmds: str | int | Path, timeout: float = 20.0,
