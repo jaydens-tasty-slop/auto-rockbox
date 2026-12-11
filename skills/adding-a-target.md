@@ -178,7 +178,9 @@ the workspace's `[plugins] modules`.
   one on the target's pinned port (`usb_port`) and refuses two unpinned;
   set `rom_serial` where the ROM's iSerial tells chip families apart (the
   SL6806's ROM is 301a:2800 too); pass the port on to an external tool
-  (smtlink_dump `--port`). A pinned target's lock is its port's. Unpinned,
+  (smtlink_dump `--port`) and to the dev shell (`Shell(usb_port=)`), reading
+  `usb_port` when it is used (the meter can move it). A pinned target's lock
+  is its port's. Unpinned,
   lock the transport, not only the target's name (`gadget.link()`). Check
   the unit's identity (a model string in flash) when a session opens,
   before any other command: even a battery read writes registers on

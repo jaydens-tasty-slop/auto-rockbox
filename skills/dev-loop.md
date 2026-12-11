@@ -101,8 +101,14 @@ the reset clears the dev log.
   With two on the bench, pin each target's port (`[targets.NAME] usb_port`,
   the sysfs name such as "1-8"): an unpinned target refuses to pick one,
   and a tool that takes the first match talks to the wrong player. A pinned
-  target talks only to its port, refuses another chip's ROM there, and
-  locks the port (`usb-PORT`), so players on different ports run at once.
+  target talks only to its port (its ROM, dev shell and disk alike: one
+  cable, one port), refuses another chip's ROM there, and locks the port
+  (`usb-PORT`), so players on different ports run at once. `arb ports`
+  lists every USB device by port, what it is and who is pinned there: the
+  map to write after moving cables. The FNB58 is a passthrough: with
+  `[fnb58] port` set, `arb fnb58 log --player NAME` moves NAME's port to
+  the meter's while the log runs. Don't move the meter or a cable under a
+  running tool: its lock is the old port's.
 - Never leave a player charging unattended in its flashing mode. The guard
   stops the charger after each run, but a player left in the boot ROM for
   hours is not guarded.

@@ -104,7 +104,7 @@ class Ts17(Target):
     def __init__(self, ws: Workspace) -> None:
         super().__init__(ws)
         self._before: Port | None = None    # adfu.present() at the launch
-        adfu.use_port(self.usb_port)
+        adfu.use_port(lambda: self.usb_port)
         self._launched = 0.0
         self._cold = False
 
@@ -229,7 +229,8 @@ class Ts17(Target):
 
     def shell(self) -> Shell:
         return Shell(self.name, SHELL_VID, self.usb_product or "",
-                     lock_file=self.conf.string("shell_lock", "") or None)
+                     lock_file=self.conf.string("shell_lock", "") or None,
+                     usb_port=lambda: self.usb_port)
 
     def _card_uuid(self) -> str | None:
         uuid = self.conf.get("card_uuid")
@@ -242,7 +243,7 @@ class Ts17(Target):
         """Boots IMAGE (default: config `image`) with usb=storage; holds the
         device lock throughout, as the card commands call this directly"""
         uuid = self._card_uuid()
-        if card.find(uuid, self.usb_product):
+        if card.find(uuid, self.usb_product, port=self.usb_port):
             raise Ts17Error("the card is on this PC already: unmount or unplug it first")
         req = RunRequest(image or self.image(), seconds, settings={"usb": "storage"})
         with self.lock():
@@ -250,7 +251,8 @@ class Ts17(Target):
             self.launch(req)
             deadline = self._launched + seconds + self.return_margin
             try:
-                yield card.wait(uuid, alive=lambda: not self._back(), product=self.usb_product)
+                yield card.wait(uuid, alive=lambda: not self._back(), product=self.usb_product,
+                                port=self.usb_port)
             finally:
                 returned = self.wait_return(deadline, lambda: None)
                 self.after_run(req, returned)

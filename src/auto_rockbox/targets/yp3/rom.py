@@ -179,16 +179,17 @@ def sector_crc(data: bytes) -> int:
 
 
 class Rom:
-    """Payload calls through smtlink_dump, to the ROM device on USB port PORT
-    (None: the one on the bus); each call checks first that the device is
-    the SL6801's (rom_device). Not locked: callers hold the target's device
-    lock around a whole conversation."""
+    """Payload calls through smtlink_dump, to the ROM device on the USB port
+    PORT() gives (the target's usb_port now; None: the one on the bus); each
+    call checks first that the device is the SL6801's (rom_device). Not
+    locked: callers hold the target's device lock around a whole
+    conversation."""
 
     def __init__(self, smtlink: Path, payload: Callable[[], Path],
-                 port: str | None = None) -> None:
+                 port: Callable[[], str | None] = lambda: None) -> None:
         self.tool = smtlink
         self._build = payload
-        self.port = port
+        self._port = port
         self._tmp = tempfile.TemporaryDirectory(prefix="arb-yp3-")
         self.tmp = Path(self._tmp.name)
 
@@ -196,19 +197,25 @@ class Rom:
     def payload(self) -> Path:
         return self._build()
 
-    def check(self) -> None:
-        """Refuses unless the SL6801's ROM device is there"""
-        if rom_device(self.port) is None:
+    @property
+    def port(self) -> str | None:
+        return self._port()
+
+    def check(self) -> str | None:
+        """Refuses unless the SL6801's ROM device is there; its port if pinned"""
+        port = self.port
+        if rom_device(port) is None:
             raise DeviceError(f"no ROM USB device ({ROM_ID})"
-                              + (f" on USB port {self.port}" if self.port else "")
+                              + (f" on USB port {port}" if port else "")
                               + ": run a dev build that returns, or hold Down and press RESET")
+        return port
 
     def smtlink(self, *cmds: str | int | Path, timeout: float = 10.0,
                 usb_timeout_ms: int | None = None) -> str:
-        self.check()
+        port = self.check()
         argv = [str(self.tool), "--id", ROM_ID, "--wait", "1"]
-        if self.port:
-            argv += ["--port", self.port]
+        if port:
+            argv += ["--port", port]
         argv += ["chip", SMTLINK_CHIP]
         if usb_timeout_ms:
             argv += ["timeout", str(usb_timeout_ms)]

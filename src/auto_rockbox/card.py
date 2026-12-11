@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import usbport
 from .errors import ArbError
 
 ROCKBOX_VID = "1209"
@@ -40,13 +41,16 @@ def _props(dev: Path) -> dict[str, str]:
 
 
 def find(uuid: str | None = None, product: str | None = None,
-         vendor: str = ROCKBOX_VID) -> Path | None:
+         vendor: str = ROCKBOX_VID, port: str | None = None) -> Path | None:
     """The card's block device if the PC sees it now: by UUID, or by the
-    player's USB IDs (PRODUCT None: any product of VENDOR)"""
+    player's USB IDs (PRODUCT None: any product of VENDOR) on USB port PORT
+    (the target's usb_port; None: any)"""
     if uuid:
         p = Path("/dev/disk/by-uuid") / uuid
         return p.resolve() if p.exists() else None
     for b in sorted(Path("/sys/block").glob("sd*")):
+        if port and usbport.owner(b) != port:
+            continue
         disk = Path("/dev") / b.name
         props = _props(disk)
         if props.get("ID_VENDOR_ID") != vendor or \
@@ -58,11 +62,13 @@ def find(uuid: str | None = None, product: str | None = None,
 
 
 def wait(uuid: str | None = None, timeout: float = 120,
-         alive: Callable[[], bool] | None = None, product: str | None = None) -> Path:
-    """Until the card shows up; ALIVE (if given) false stops the wait early"""
+         alive: Callable[[], bool] | None = None, product: str | None = None,
+         port: str | None = None) -> Path:
+    """Until the card shows up (find); ALIVE (if given) false stops the wait
+    early"""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        dev = find(uuid, product)
+        dev = find(uuid, product, port=port)
         if dev:
             time.sleep(1)               # let udisks see it too
             return dev

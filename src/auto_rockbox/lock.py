@@ -20,11 +20,14 @@ class DeviceBusy(ArbError):
 class DeviceLock:
     """An flock on a per-device file in the temp dir; waits up to TIMEOUT s.
     FILE names another lock file (relative to the temp dir): a tool that
-    flocks the same file then excludes arb and the other way round."""
+    flocks the same file then excludes arb and the other way round. The
+    holder writes its pid into the file, and NOTE on the next line."""
 
-    def __init__(self, name: str, timeout: float = 600.0, file: str | None = None) -> None:
+    def __init__(self, name: str, timeout: float = 600.0, file: str | None = None,
+                 note: str = "") -> None:
         self.path = Path(tempfile.gettempdir()) / (file or f"auto-rockbox-{name}.lock")
         self.timeout = timeout
+        self.note = note
         self.fd: int | None = None
 
     def __enter__(self) -> DeviceLock:
@@ -41,7 +44,7 @@ class DeviceLock:
                     raise DeviceBusy(f"{self.path} is held by another process") from None
                 time.sleep(0.2)
         os.ftruncate(self.fd, 0)
-        os.write(self.fd, f"{os.getpid()}\n".encode())
+        os.write(self.fd, (f"{os.getpid()}\n" + (f"{self.note}\n" if self.note else "")).encode())
         return self
 
     def __exit__(self, et: type[BaseException] | None, ev: BaseException | None,
@@ -52,7 +55,30 @@ class DeviceLock:
             self.fd = None
 
 
-def lease(instrument: str, timeout: float = 5.0) -> DeviceLock:
+def lease(instrument: str, timeout: float = 5.0, player: str | None = None) -> DeviceLock:
     """A shared bench instrument (fnb58, webcam, linein-host, ...): one user at
-    a time, by the same flock as a device"""
-    return DeviceLock(f"lease-{instrument}", timeout)
+    a time, by the same flock as a device. PLAYER names the player on the
+    instrument while the lease is held (leased_to)."""
+    return DeviceLock(f"lease-{instrument}", timeout, note=f"player {player}" if player else "")
+
+
+def leased_to(instrument: str) -> str | None:
+    """The player a held lease of INSTRUMENT names; None if no process holds
+    it (a file left behind does not count) or it names none. Probes with a
+    shared flock that is let go at once."""
+    path = DeviceLock(f"lease-{instrument}").path
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            text = os.read(fd, 4096).decode(errors="replace")
+            return next((ln.removeprefix("player ") for ln in text.splitlines()
+                         if ln.startswith("player ")), None)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return None
+    finally:
+        os.close(fd)

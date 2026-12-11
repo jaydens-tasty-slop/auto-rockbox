@@ -12,25 +12,11 @@ import time
 import tty
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from types import TracebackType
 
+from . import usbport
 from .errors import ArbError
 from .lock import DeviceLock
-
-
-def find_tty(vid: str, pid: str) -> str | None:
-    """The /dev/ttyACM* of the USB device VID:PID (hex, as in sysfs), or None"""
-    for t in sorted(Path("/sys/class/tty").glob("ttyACM*")):
-        usbdev = (t / "device").resolve().parent
-        try:
-            ids = ((usbdev / "idVendor").read_text().strip(),
-                   (usbdev / "idProduct").read_text().strip())
-        except OSError:
-            continue
-        if ids == (vid, pid):
-            return f"/dev/{t.name}"
-    return None
 
 
 class NoShell(ArbError):
@@ -68,20 +54,32 @@ class Reply:
 
 
 class Shell:
-    def __init__(self, name: str, vid: str, pid: str,
+    def __init__(self, name: str, vid: str, pid: str, *,
                  annotate: Callable[[str], str] | None = None,
-                 lock_file: str | None = None) -> None:
-        """ANNOTATE may add to a reply line, e.g. name the addresses in a trace;
-        LOCK_FILE as for DeviceLock"""
+                 lock_file: str | None = None,
+                 usb_port: Callable[[], str | None] = lambda: None) -> None:
+        """VID:PID: the dev build's USB IDs (hex). ANNOTATE may add to a reply
+        line, e.g. name the addresses in a trace; LOCK_FILE as for DeviceLock;
+        USB_PORT gives the player's USB port now (Target.usb_port): pinned,
+        only a serial port there is the player's"""
         self.name, self.vid, self.pid = name, vid, pid
         self.annotate = annotate
         self.lock_file = lock_file
+        self.usb_port = usb_port
+
+    def tty(self) -> str | None:
+        """The player's serial port if the PC sees it now"""
+        if not (self.vid and self.pid):
+            return None
+        return usbport.tty(int(self.vid, 16), int(self.pid, 16), port=self.usb_port())
 
     def port(self) -> str:
-        p = find_tty(self.vid, self.pid)
+        p = self.tty()
         if p is None:
-            raise NoShell(f"{self.name}: no serial port {self.vid}:{self.pid} "
-                          "(is the dev build running with USB on?)")
+            where = self.usb_port()
+            raise NoShell(f"{self.name}: no serial port {self.vid}:{self.pid}"
+                          + (f" on USB port {where}" if where else "")
+                          + " (is the dev build running with USB on?)")
         return p
 
     def lock(self) -> DeviceLock:

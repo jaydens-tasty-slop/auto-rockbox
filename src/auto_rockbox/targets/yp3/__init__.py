@@ -23,7 +23,7 @@ from ... import card
 from ...elf import Elf, Symbolizer
 from ...recovery_request import RecoveryRequestError, answers_request, request_recovery
 from ...registry import register_target
-from ...shell import Shell, find_tty
+from ...shell import Shell
 from ...target import Battery, Lcd, RunRequest, Target
 from ...usbport import Port
 from ...workspace import ConfigError, Workspace
@@ -143,7 +143,7 @@ class Yp3(Target):
             raise ConfigError(f"[targets.{self.name}] smtlink: {tool} does not exist")
         llvm = self.conf.string("llvm", "")
         return Rom(tool, lambda: build_payload(self.ws.build_dir / "arb" / self.name, llvm),
-                   self.usb_port)
+                   lambda: self.usb_port)
 
     # ROM USB
 
@@ -162,10 +162,9 @@ class Yp3(Target):
         """Into ROM USB: a running dev build is asked through its shell (`rom`,
         `!rom` while a command blocks the shell); else waits for a run's return
         or Down+RESET"""
-        if find_tty(SHELL_VID, SHELL_PID):
-            sh = self.shell()
-            if "busy" in sh("rom", timeout=30).text:
-                sh("!rom", timeout=30)
+        sh = self.shell()
+        if sh.tty() and "busy" in sh("rom", timeout=30).text:
+            sh("!rom", timeout=30)
         ident = wait_rom(time.monotonic() + timeout, port=self.usb_port)
         if ident is None:
             raise DeviceError(f"the player did not come to ROM USB in {timeout:.0f} s")
@@ -253,7 +252,8 @@ class Yp3(Target):
         names = self.function_names(elf)
         return Shell(self.name, SHELL_VID, SHELL_PID,
                      annotate=lambda line: annotate_ticks(line, names),
-                     lock_file=self.conf.string("shell_lock", "") or None)
+                     lock_file=self.conf.string("shell_lock", "") or None,
+                     usb_port=lambda: self.usb_port)
 
     @contextmanager
     def mass_storage(self, seconds: int, image: Path | None = None) -> Generator[Path]:
@@ -270,11 +270,12 @@ class Yp3(Target):
             t0, booted = time.monotonic(), self._previous
             try:
                 yield card.wait(uuid, timeout=240, product=self.usb_product,
-                                alive=lambda: rom_device(self.usb_port) in (None, booted))
+                                alive=lambda: rom_device(self.usb_port) in (None, booted),
+                                port=self.usb_port)
             finally:
                 if req.image.suffix == ".elf" and answers_request(Elf(req.image)):
                     with suppress(RecoveryRequestError):    # not up: its return time
-                        request_recovery(SHELL_PID)
+                        request_recovery(SHELL_PID, port=self.usb_port)
                 returned = self.wait_return(t0 + seconds + self.return_margin, lambda: None)
                 self.after_run(req, returned)
 

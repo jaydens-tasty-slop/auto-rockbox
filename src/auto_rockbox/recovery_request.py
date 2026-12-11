@@ -6,10 +6,9 @@ host owns the card, so unmount it first, as for an eject."""
 
 from __future__ import annotations
 
-from typing import Any
-
 import usb.core
 
+from . import usbport
 from .card import ROCKBOX_VID
 from .elf import Elf
 
@@ -27,18 +26,27 @@ def answers_request(elf: Elf) -> bool:
     return SYMBOL in elf.symbols
 
 
-def present(product: str, vendor: str = ROCKBOX_VID) -> bool:
-    return usb.core.find(idVendor=int(vendor, 16), idProduct=int(product, 16)) is not None
-
-
-def request_recovery(product: str, vendor: str = ROCKBOX_VID) -> None:
-    """Send the request to the one running player with VENDOR:PRODUCT. The
-    player acknowledges it, then restarts in recovery."""
-    vid, pid = int(vendor, 16), int(product, 16)
-    found: list[Any] = list(usb.core.find(find_all=True, idVendor=vid, idProduct=pid) or [])
-    if len(found) != 1:
-        raise RecoveryRequestError(f"{len(found)} devices {vendor}:{product}, need exactly one")
+def present(product: str, vendor: str = ROCKBOX_VID, port: str | None = None) -> bool:
+    """A running player with VENDOR:PRODUCT is on USB (on PORT, the target's
+    usb_port, if given)"""
     try:
-        found[0].ctrl_transfer(REQUEST_TYPE, REQUEST, KEY_VALUE, KEY_INDEX, None, timeout=2000)
+        return usbport.find(int(vendor, 16), int(product, 16), port=port) is not None
+    except usbport.PortError:       # more than one, unpinned
+        return True
+
+
+def request_recovery(product: str, vendor: str = ROCKBOX_VID, port: str | None = None) -> None:
+    """Send the request to the running player with VENDOR:PRODUCT: the one on
+    PORT (the target's usb_port), else the one on USB. The player
+    acknowledges it, then restarts in recovery."""
+    try:
+        found = usbport.find(int(vendor, 16), int(product, 16), port=port)
+        if found is None:
+            raise RecoveryRequestError(f"no {vendor}:{product} on USB"
+                                       + (f" port {port}" if port else ""))
+        dev = usbport.open(found)
+        dev.ctrl_transfer(REQUEST_TYPE, REQUEST, KEY_VALUE, KEY_INDEX, None, timeout=2000)
+    except usbport.PortError as e:
+        raise RecoveryRequestError(str(e)) from e
     except usb.core.USBError as e:
         raise RecoveryRequestError(f"the request failed: {e}") from e

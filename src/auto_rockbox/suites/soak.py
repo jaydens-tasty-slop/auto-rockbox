@@ -258,13 +258,13 @@ def recovery(step: StepContext) -> Outcome:
     failed: list[str] = []
 
     def request() -> None:
-        while not present(product):
+        while not present(product, port=t.usb_port):
             if stop.wait(0.5):
                 return
         if stop.wait(RECOVERY_SETTLE_S):
             return
         try:
-            request_recovery(product)
+            request_recovery(product, port=t.usb_port)
             sent.append(datetime.now(UTC))
         except RecoveryRequestError as e:
             failed.append(str(e))

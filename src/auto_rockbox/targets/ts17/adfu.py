@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import struct
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from types import TracebackType
 from typing import Any, Self
@@ -48,26 +48,26 @@ class Ts17Error(ArbError):
 # bus the first found may be the wrong one (2026-11-19: a crash record read
 # from another player). A target pins its own by USB port (use_port); without
 # a pin, two at once are refused.
-class _Pin:
-    port: str | None = None     # use_port's
+_PIN: list[Callable[[], str | None]] = []   # use_port's
 
 
-def use_port(port: str | None) -> None:
-    """Only the device on USB PORT (sysfs name, e.g. "1-8") counts as this
-    player's; None: whichever is there, refusing two"""
-    _Pin.port = port
+def use_port(port: Callable[[], str | None]) -> None:
+    """Only the device on the USB port PORT() gives (sysfs name, e.g. "1-8":
+    the target's usb_port now) counts as this player's; None: whichever is
+    there, refusing two"""
+    _PIN[:] = [port]
 
 
 def pinned() -> str | None:
-    """The port use_port pinned, None if none"""
-    return _Pin.port
+    """The port use_port pins now, None if none"""
+    return _PIN[0]() if _PIN else None
 
 
 def present(vid: int = VID, pid: int = PID_ADFU) -> usbport.Port | None:
     """The USB device VID:PID if the PC sees it now, on the pinned port
     (use_port). Read from sysfs only, so it never disturbs the device: a new
     devnum is how a re-enumeration shows. Two at once, unpinned, are refused."""
-    return usbport.find(vid, pid, port=_Pin.port)
+    return usbport.find(vid, pid, port=pinned())
 
 
 def wait_present(pid: int, timeout: float) -> float | None:
@@ -89,8 +89,9 @@ class BulkLink:
         while (found := present(VID, pid)) is None and time.monotonic() < deadline:
             time.sleep(0.2)
         if found is None:
+            port = pinned()
             raise Ts17Error(f"10d6:{pid:04x} is not connected"
-                            + (f" on USB port {_Pin.port}" if _Pin.port else ""))
+                            + (f" on USB port {port}" if port else ""))
         dev: Any = usbport.open(found)
         self.dev = dev
         try:

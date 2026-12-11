@@ -1,50 +1,93 @@
-"""Which USB device is the player's (usbport): a fake sysfs tree and fake
-pyusb devices, so no device is touched."""
+"""Which USB device is the player's (usbport): a fake sysfs tree, fake
+pyusb devices and lock files in a temporary directory, so no device (and no
+real lease) is touched."""
 
 from __future__ import annotations
 
 import tempfile
 import unittest
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from auto_rockbox import usbport
+from auto_rockbox import recovery_request, usbport
+from auto_rockbox.commands import fnb58 as fnb58_cmd
+from auto_rockbox.errors import UsageError
+from auto_rockbox.lock import lease, leased_to
+from auto_rockbox.registry import Context
+from auto_rockbox.shell import NoShell, Shell
 from auto_rockbox.target import Lcd, RunRequest, Target
-from auto_rockbox.usbport import Port, PortError
+from auto_rockbox.targets.yp3 import Yp3
+from auto_rockbox.usbport import Port, PortError, UsbDevice
 from auto_rockbox.workspace import Workspace
 
 SL6801, SL6806 = "20201111000001", "20220320000001"     # their boot ROMs' iSerials
 
 
-def device(d: Path, ids: str, devnum: str, serial: str = "", product: str = "") -> None:
-    """A USB device's sysfs directory D"""
+def device(d: Path, ids: str, devnum: str, serial: str = "", product: str = "", *,
+           hub: bool = False, interfaces: tuple[str, ...] = ("ff",)) -> None:
+    """A USB device's sysfs directory D, with its interfaces (their classes)"""
     d.mkdir()
     vid, pid = ids.split(":")
     for attr, value in (("idVendor", vid), ("idProduct", pid), ("devnum", devnum),
-                        ("serial", serial), ("product", product)):
+                        ("serial", serial), ("product", product),
+                        ("bDeviceClass", "09" if hub else "00")):
         if value:
             (d / attr).write_text(value + "\n")
+    for n, cls in enumerate(interfaces):
+        i = d / f"{d.name}:1.{n}"
+        i.mkdir()
+        (i / "bInterfaceClass").write_text(cls + "\n")
+
+
+def node(link: Path, target: Path) -> None:
+    """A class device LINK (a tty, a disk) of the device at TARGET"""
+    target.mkdir(parents=True)
+    link.symlink_to(target)
 
 
 class Bench(unittest.TestCase):
-    """Two SL6801 ROMs, an SL6806 ROM, a running player and a hub"""
+    """Two SL6801 ROMs, an SL6806 ROM, a running player with its serial port,
+    another as a USB disk, a hub; a serial port that is not USB"""
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        base = Path(tmp.name)
+        root, ttys, blocks, uuids, locks = (base / n for n in ("usb", "tty", "block", "uuid",
+                                                                "tmp"))
+        for d in (root, ttys, blocks, uuids, locks):
+            d.mkdir()
         device(root / "5-3.1", "301a:2800", "11", SL6801)
         device(root / "5-3.2", "301a:2800", "12", SL6806, "USB Boot")
         device(root / "5-3.3", "301a:2800", "13", SL6801)
-        device(root / "5-3.4", "1209:0001", "14", "", "Rockbox media player")
-        device(root / "5-3", "05e3:0610", "2")
-        (root / "5-3.1:1.0").mkdir()            # an interface: no IDs of its own
-        patch = mock.patch.object(usbport, "SYSFS", root)
-        patch.start()
-        self.addCleanup(patch.stop)
+        device(root / "5-3.4", "1209:0001", "14", "", "Rockbox media player",
+               interfaces=("02", "0a"))
+        device(root / "5-3.10", "1209:0003", "20", "", "Rockbox media player",
+               interfaces=("08",))
+        device(root / "5-3", "05e3:0610", "2", hub=True, interfaces=("09",))
+        (root / "5-3.1:1.0").mkdir()            # an interface's own entry: no IDs
+        (root / "usb5").mkdir()                 # a root hub: not a port
+        (root / "usb5" / "idVendor").write_text("1d6b\n")
+        node(ttys / "ttyACM1", root / "5-3.4" / "5-3.4:1.0" / "tty" / "ttyACM1")
+        node(ttys / "ttyACM0", base / "platform" / "tty" / "ttyACM0")
+        node(blocks / "sdb", root / "5-3.10" / "5-3.10:1.0" / "host7" / "target7:0:0"
+             / "7:0:0:0" / "block" / "sdb")
+        part = root / "5-3.10" / "5-3.10:1.0" / "host7" / "target7:0:0" / "7:0:0:0" / "block" \
+            / "sdb" / "sdb1"
+        part.mkdir()
+        (part / "partition").write_text("1\n")
+        node(blocks / "nvme0n1", base / "pci" / "nvme0n1")
+        (uuids / "BBE0-E65F").symlink_to("../../sdb1")
+        for patch in (mock.patch.object(usbport, "SYSFS", root),
+                      mock.patch.object(usbport, "TTYS", ttys),
+                      mock.patch.object(usbport, "BLOCKS", blocks),
+                      mock.patch.object(usbport, "BY_UUID", uuids),
+                      mock.patch.object(tempfile, "tempdir", str(locks))):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.root = root
 
     def test_pinned(self) -> None:
@@ -70,6 +113,7 @@ class Bench(unittest.TestCase):
 
     def test_unpinned_single(self) -> None:
         assert usbport.find(0x1209, 0x0001) == Port("5-3.4", "14", "")
+        assert usbport.find(0x1209, 0x0003) == Port("5-3.10", "20", "")
         assert usbport.find(0x10D6, 0x10D6) is None
 
     def test_unpinned_two(self) -> None:
@@ -110,6 +154,71 @@ class Bench(unittest.TestCase):
                 unpinned.usb_device(0x10D6, 0x10D6)
             assert str(e.exception) == "10d6:10d6 is not connected", e.exception
 
+    def test_tty(self) -> None:
+        assert usbport.owner(usbport.TTYS / "ttyACM1") == "5-3.4"
+        assert usbport.owner(usbport.TTYS / "ttyACM0") is None
+        assert usbport.tty(0x1209, 0x0001) == "/dev/ttyACM1"
+        assert usbport.tty(0x1209, 0x0001, port="5-3.4") == "/dev/ttyACM1"
+        assert usbport.tty(0x1209, 0x0001, port="5-3.3") is None
+        assert usbport.tty(0x1209, 0x0003) is None
+        sh = Shell("player", "1209", "0001", usb_port=lambda: "5-3.4")
+        assert sh.port() == "/dev/ttyACM1"
+        elsewhere = Shell("player", "1209", "0001", usb_port=lambda: "5-3.9")
+        assert elsewhere.tty() is None
+        with self.assertRaises(NoShell) as e:
+            elsewhere.port()
+        assert "1209:0001 on USB port 5-3.9" in str(e.exception), e.exception
+
+    def test_devices(self) -> None:
+        got = usbport.devices()
+        assert [d.name for d in got] == ["5-3", "5-3.1", "5-3.2", "5-3.3", "5-3.4", "5-3.10"]
+        hub, player, disk = got[0], got[4], got[5]
+        assert hub.hub and hub.classes == {"09"} and hub.ids == "05e3:0610"
+        assert player == UsbDevice("5-3.4", "1209:0001", "Rockbox media player", "", False,
+                                   frozenset({"02", "0a"}), ("/dev/ttyACM1",), ())
+        assert disk.disks == (("/dev/sdb", ""), ("/dev/sdb1", "BBE0-E65F")), disk
+        assert got[2].product == "USB Boot" and got[2].serial == SL6806
+
+    def test_meter(self) -> None:
+        ws = Workspace(self.root, {"fnb58": {"port": "5-3.6"},
+                                   "targets": {"player": {"usb_port": "5-3.2"}}})
+        t = Player(ws)
+        assert usbport.meter(Workspace(self.root)) is None
+        assert usbport.meter(ws) == usbport.Meter("5-3.6", None)
+        assert t.usb_port == "5-3.2"
+        with lease(usbport.METER, player="player") as held:
+            assert held.path.read_text().splitlines()[1] == "player player"
+            assert leased_to(usbport.METER) == "player"
+            assert usbport.meter(ws) == usbport.Meter("5-3.6", "player")
+            assert t.usb_port == "5-3.6"
+            assert t.lock().path.name == "auto-rockbox-usb-5-3.6.lock"
+        # the file stays behind, held by no one: the player's own pin again
+        assert "player player" in held.path.read_text()
+        assert leased_to(usbport.METER) is None and t.usb_port == "5-3.2"
+        with lease(usbport.METER, player="other"):
+            assert t.usb_port == "5-3.2"
+        with lease(usbport.METER):
+            assert leased_to(usbport.METER) is None and t.usb_port == "5-3.2"
+        # `arb fnb58 log --player yp3`
+        yp3 = Yp3(Workspace(self.root, ws.data | {"targets": {"yp3": {"usb_port": "5-3.1"}}}))
+        with fnb58_cmd._lease(Context(ws), "yp3"):
+            assert yp3.usb_port == "5-3.6", yp3.usb_port
+        assert yp3.usb_port == "5-3.1", yp3.usb_port
+        with self.assertRaises(UsageError):
+            fnb58_cmd._lease(Context(ws), "nosuch")
+
+    def test_recovery_request(self) -> None:
+        sent = FakeDevice(5, (3, 4), 14)
+        with mock.patch.object(usbport, "open", lambda p: sent):
+            assert recovery_request.present("0001", port="5-3.4")
+            assert not recovery_request.present("0001", port="5-3.3")
+            assert not recovery_request.present("0002")
+            recovery_request.request_recovery("0001", port="5-3.4")
+            assert sent.requests == [(0x40, 0x52, 0x5242, 0x5243, None)]
+            with self.assertRaises(recovery_request.RecoveryRequestError) as e:
+                recovery_request.request_recovery("0001", port="5-3.3")
+            assert str(e.exception) == "no 1209:0001 on USB port 5-3.3", e.exception
+
 
 class Player(Target):
     name = "player"
@@ -133,6 +242,10 @@ class FakeDevice:
     bus: int
     port_numbers: tuple[int, ...] | None
     address: int
+    requests: list[tuple[object, ...]] = field(default_factory=list)
+
+    def ctrl_transfer(self, *request: object, timeout: int) -> None:
+        self.requests.append(request)
 
 
 class Open(unittest.TestCase):

@@ -221,7 +221,8 @@ def test_rom_port() -> None:
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         with patch.object(rom.subprocess, "run", smtlink):
-            rom.Rom(Path("smtlink"), lambda: Path("svc.bin"), "5-3.1").smtlink("read_mem", 0, 4)
+            rom.Rom(Path("smtlink"), lambda: Path("svc.bin"),
+                    lambda: "5-3.1").smtlink("read_mem", 0, 4)
             assert argvs == [["smtlink", "--id", "301a:2800", "--wait", "1", "--port", "5-3.1",
                               "chip", "6801", "read_mem", "0", "4"]], argvs
             for port, says in (("5-3.2", "has 301a:2800 serial 20220320000001, not "
@@ -229,7 +230,8 @@ def test_rom_port() -> None:
                                (None, "on USB ports 5-3.1, 5-3.2"),
                                ("5-3.9", "no ROM USB device (301a:2800) on USB port 5-3.9")):
                 try:
-                    rom.Rom(Path("smtlink"), lambda: Path("svc.bin"), port).smtlink("read_mem")
+                    rom.Rom(Path("smtlink"), lambda: Path("svc.bin"),
+                            lambda p=port: p).smtlink("read_mem")
                 except (usbport.PortError, rom.DeviceError) as e:
                     assert says in str(e), e
                 else:

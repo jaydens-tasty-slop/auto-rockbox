@@ -318,7 +318,7 @@ def _round_trip(target: Target, size: int, since: datetime, started: float,
     """SIZE random bytes onto TARGET's card and back: problems and a note"""
     uuid = target.conf.string("card_uuid", "") or None
     try:
-        dev = card.wait(uuid, CARD_WAIT_S, alive, target.usb_product)
+        dev = card.wait(uuid, CARD_WAIT_S, alive, target.usb_product, port=target.usb_port)
     except ArbError as e:
         return [str(e)], ""
     data = os.urandom(size)

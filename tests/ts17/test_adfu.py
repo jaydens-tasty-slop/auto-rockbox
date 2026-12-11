@@ -27,18 +27,18 @@ def test_two_boot_roms() -> None:
     with tempfile.TemporaryDirectory() as tmp, mock.patch.object(usbport, "SYSFS", Path(tmp)):
         _sysfs(Path(tmp), {"1-7": ("10d6", "10d6", "12"), "1-8": ("10d6", "10d6", "15"),
                            "1-3": ("1209", "0003", "4")})
-        adfu.use_port(None)
+        adfu.use_port(lambda: None)
         try:
             adfu.present()
         except PortError as e:
             assert "1-7, 1-8" in str(e) and "usb_port" in str(e), e
         else:
             raise AssertionError("two boot ROMs, unpinned, were not refused")
-        adfu.use_port("1-8")
+        adfu.use_port(lambda: "1-8")
         assert adfu.present() == Port("1-8", "15", "")
-        adfu.use_port("2-1")
+        adfu.use_port(lambda: "2-1")
         assert adfu.present() is None
-        adfu.use_port(None)
+        adfu.use_port(lambda: None)
         (Path(tmp) / "1-7" / "idProduct").write_text("1101\n")    # the other one left
         assert adfu.present() == Port("1-8", "15", "")
 

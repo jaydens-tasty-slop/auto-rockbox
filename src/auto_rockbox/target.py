@@ -19,8 +19,10 @@ its transport.
 
 Players of one chip family look alike on USB, so a target is pinned to its
 player's USB port (`[targets.NAME] usb_port`): usb_device() opens only the
-device there, refusing another chip's ROM by its iSerial (rom_serial), and
-the device lock is then the port's (auto_rockbox.usbport).
+device there, refusing another chip's ROM by its iSerial (rom_serial), its
+dev shell is the serial port there, and the device lock is then the port's
+(auto_rockbox.usbport). While the FNB58 meter's lease names the player
+(`arb fnb58 log --player NAME`), its port is the meter's ([fnb58] port).
 
 Capabilities name optional features; commands that need one are only offered
 to targets that declare it:
@@ -125,8 +127,12 @@ class Target(ABC):
 
     @property
     def usb_port(self) -> str | None:
-        """Config `usb_port`: the player's USB port (sysfs name, e.g.
-        "5-3.1.2"), the only one its tools talk to; None: unpinned"""
+        """The player's USB port now (sysfs name, e.g. "5-3.1.2"), the only
+        one its tools talk to: config `usb_port`, or the meter's port while
+        the meter's lease names this player (usbport.meter); None: unpinned"""
+        m = usbport.meter(self.ws)
+        if m and m.player == self.name:
+            return m.port
         return self.conf.string("usb_port", "") or None
 
     def usb_device(self, vid: int, pid: int) -> usb.core.Device:

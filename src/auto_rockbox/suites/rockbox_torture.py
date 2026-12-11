@@ -91,7 +91,7 @@ from typing import Any, ClassVar
 import numpy as np
 from PIL import Image
 
-from .. import card, engine, fb, fmcheck, linein, media, webcam
+from .. import card, engine, fb, fmcheck, linein, media, usbport, webcam
 from ..audioq import analyze, signal
 from ..audioq import slips as slip_finder
 from ..audioq.audiofile import load_capture
@@ -531,16 +531,11 @@ def no_folder_skip(keys: Iterable[str]) -> list[str]:
     return out
 
 
-def mass_storage_up(vid: str, pid: str) -> bool:
-    """Whether the USB device VID:PID (a dev build's shell IDs) is a mass
-    storage device (class 08) instead"""
-    for intf in Path("/sys/bus/usb/devices").glob("*:1.0"):
-        with suppress(OSError):
-            dev = intf.resolve().parent
-            if ((dev / "idVendor").read_text().strip(), (dev / "idProduct").read_text().strip(),
-                    (intf / "bInterfaceClass").read_text().strip()) == (vid, pid, "08"):
-                return True
-    return False
+def mass_storage_up(vid: str, pid: str, port: str | None = None) -> bool:
+    """Whether the USB device VID:PID (a dev build's shell IDs; on PORT if
+    pinned) is a mass storage device (class 08) instead"""
+    return any(d.ids == f"{vid}:{pid}" and "08" in d.classes and (port is None or d.name == port)
+               for d in usbport.devices())
 
 
 class DecodeHashes:
@@ -1584,7 +1579,8 @@ class RockboxTorture(TortureSuite):
             time.sleep(3)
         raise Lost("shell did not come back after usbcycle"
                    + (" (Rockbox is in USB mass storage mode)"
-                      if mass_storage_up(self.shell.vid, self.shell.pid) else ""))
+                      if mass_storage_up(self.shell.vid, self.shell.pid, self.shell.usb_port())
+                      else ""))
 
     # ---- Bluetooth: this PC as the headset
 

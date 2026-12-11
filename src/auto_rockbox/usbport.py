@@ -5,12 +5,17 @@ Actions one 10d6:10d6), so each player gets a fixed USB port
 talk only to the device on it. The iSerial tells chip families apart where
 the IDs do not (the SL6806's boot ROM is 301a:2800 too).
 
-find() reads sysfs only, so it never disturbs a device; open() hands the one
-found to pyusb.
+The same cable is the same port in every mode, so a player's dev shell
+(tty()) and its disk are found by the port too. A player on the FNB58 meter
+shows up on the meter's port instead ([fnb58] port, meter()).
+
+Everything but open() reads sysfs (and /dev/disk/by-uuid's links) only, so it
+never disturbs a device; open() hands the one found to pyusb.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,8 +23,15 @@ from typing import Any
 import usb.core
 
 from .errors import ArbError
+from .lock import leased_to
+from .workspace import Workspace
 
 SYSFS = Path("/sys/bus/usb/devices")
+TTYS = Path("/sys/class/tty")
+BLOCKS = Path("/sys/block")
+BY_UUID = Path("/dev/disk/by-uuid")
+PORT_NAME = re.compile(r"\d+-\d+(\.\d+)*")     # a device's sysfs name: bus, then the port path
+METER = "fnb58"                     # the power meter's config section and lease
 
 
 class PortError(ArbError):
@@ -92,3 +104,86 @@ def open(p: Port) -> usb.core.Device:
     if dev is None:
         raise PortError(f"the device on USB port {p.name} (device {p.devnum}) has gone")
     return dev
+
+
+def owner(node: Path) -> str | None:
+    """The sysfs name of the USB device that NODE (a tty, a disk in sysfs)
+    hangs off, None if not a USB one"""
+    for d in node.resolve().parents:
+        if ":" not in d.name and (d / "idVendor").is_file():
+            return d.name
+    return None
+
+
+def _ttys() -> list[tuple[str, str]]:
+    """(serial port, its USB device's sysfs name) of every USB serial port"""
+    return [(f"/dev/{t.name}", name) for t in sorted(TTYS.glob("ttyACM*"))
+            + sorted(TTYS.glob("ttyUSB*")) if (name := owner(t))]
+
+
+def tty(vid: int, pid: int, *, port: str | None = None) -> str | None:
+    """The serial port (/dev/ttyACM*) of the VID:PID device: the one on PORT
+    when pinned, else the first"""
+    return next((dev for dev, name in _ttys() if (port is None or name == port)
+                 and _probe(SYSFS / name, vid, pid)), None)
+
+
+@dataclass(frozen=True)
+class UsbDevice:
+    """A USB device the PC sees, as `arb ports` lists it"""
+
+    name: str                           # sysfs name, e.g. "5-3.1.2"
+    ids: str                            # "301a:2800"
+    product: str
+    serial: str
+    hub: bool
+    classes: frozenset[str]             # its interfaces' (hex, "08": mass storage)
+    ttys: tuple[str, ...]               # its serial ports
+    disks: tuple[tuple[str, str], ...]  # (block device, filesystem UUID or "")
+
+
+def port_key(name: str) -> tuple[int, ...]:
+    """Sorts sysfs port names by bus, then port path ("5-3.10" after "5-3.9");
+    anything else last"""
+    if not PORT_NAME.fullmatch(name):
+        return (1 << 31,)
+    return tuple(int(n) for n in re.split(r"[-.]", name))
+
+
+def devices() -> list[UsbDevice]:
+    """Every USB device the PC sees (not the root hubs), by port"""
+    ttys: dict[str, list[str]] = {}
+    for dev, name in _ttys():
+        ttys.setdefault(name, []).append(dev)
+    uuids = {link.readlink().name: link.name for link in BY_UUID.glob("*")}
+    disks: dict[str, list[tuple[str, str]]] = {}
+    for b in sorted(BLOCKS.glob("*")):
+        if name := owner(b):
+            parts = sorted(p.name for p in b.glob(f"{b.name}*") if (p / "partition").is_file())
+            disks.setdefault(name, []).extend((f"/dev/{n}", uuids.get(n, ""))
+                                              for n in (b.name, *parts))
+    out = []
+    for d in sorted((d for d in SYSFS.glob("*") if PORT_NAME.fullmatch(d.name)),
+                    key=lambda d: port_key(d.name)):
+        if not (vid := _attr(d, "idVendor")):
+            continue
+        out.append(UsbDevice(
+            d.name, f"{vid}:{_attr(d, 'idProduct')}", _attr(d, "product"), _attr(d, "serial"),
+            _attr(d, "bDeviceClass") == "09",
+            frozenset(_attr(i, "bInterfaceClass") for i in d.glob(f"{d.name}:*")),
+            tuple(ttys.get(d.name, ())), tuple(disks.get(d.name, ()))))
+    return out
+
+
+@dataclass(frozen=True)
+class Meter:
+    port: str                           # where a player on the meter shows up
+    player: str | None                  # the one its lease names
+
+
+def meter(ws: Workspace) -> Meter | None:
+    """The FNB58 meter's USB port ([fnb58] port): a USB passthrough, so the
+    player on it shows up on the port its inline side plugs into; with the
+    player its lease names (`arb fnb58 log --player`). None: no port set."""
+    port = ws.section(METER).string("port", "")
+    return Meter(port, leased_to(METER)) if port else None

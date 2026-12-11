@@ -97,7 +97,7 @@ def recovery(ctx: Context, args: Namespace) -> int:
         print(f"{t.name}: no USB product ID for the dev build", file=sys.stderr)
         return 1
     try:
-        request_recovery(t.usb_product)
+        request_recovery(t.usb_product, port=t.usb_port)
     except RecoveryRequestError as e:
         print(e, file=sys.stderr)
         return 1

@@ -11,8 +11,9 @@ from datetime import time as clock_time
 from pathlib import Path
 from types import FrameType
 
-from .. import fnb58
-from ..lock import DeviceBusy, lease
+from .. import fnb58, registry, usbport
+from ..errors import UsageError
+from ..lock import DeviceBusy, DeviceLock, lease
 from ..registry import Context, arg, command, group
 
 group("fnb58", help="the FNB58 USB power meter: read it, log a player's VBUS draw")
@@ -22,11 +23,24 @@ def _interrupt(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
+def _lease(ctx: Context, player: str | None) -> DeviceLock:
+    """The meter's lease, naming PLAYER as the one on the meter: while it is
+    held, that target's USB port is the meter's ([fnb58] port)"""
+    if player is not None:
+        if player not in registry.targets():
+            raise UsageError(f"--player {player}: no such target "
+                             f"({', '.join(registry.targets())})")
+        if usbport.meter(ctx.ws) is None:
+            print(f"note: no [fnb58] port, so {player}'s USB port stays its own",
+                  file=sys.stderr)
+    return lease(usbport.METER, player=player)
+
+
 def read(ctx: Context, args: Namespace) -> int:
     """One mean over SECONDS (default 1): voltage, current, power, D+/D-,
-    temperature. Holds the fnb58 lease while it reads."""
+    temperature. Holds the fnb58 lease while it reads (naming --player)."""
     try:
-        with lease("fnb58"), fnb58.Meter() as m:
+        with _lease(ctx, args.player), fnb58.Meter() as m:
             n = max(1, round(args.seconds / fnb58.SAMPLE_S))
             got = [s for s, _ in zip(m.samples(), range(n), strict=False)]
     except (fnb58.MeterError, DeviceBusy) as e:
@@ -52,7 +66,8 @@ def log(ctx: Context, args: Namespace) -> int:
     unattended start, wait that long for the meter to appear; with
     --after-replug, for it to come back from a power-cycle (this meter's
     stream starts only once per power-up). --until: stop at that local
-    time. Holds the fnb58 lease throughout."""
+    time. Holds the fnb58 lease throughout, naming --player: the player on
+    the meter, whose tools then find it on the meter's port ([fnb58] port)."""
     out_dir = ctx.ws.section("fnb58").path("dir", "analysis/fnb58")
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
@@ -69,7 +84,7 @@ def log(ctx: Context, args: Namespace) -> int:
               flush=True)
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        with (lease("fnb58"), fnb58.Meter(args.wait, args.reopen, not_at) as m,
+        with (_lease(ctx, args.player), fnb58.Meter(args.wait, args.reopen, not_at) as m,
               path.open("w", newline="") as f):
             print(f"{m.model} -> {path}", flush=True)
             s = fnb58.record(m.samples(), f, every_s=args.every, seconds=args.seconds,
@@ -85,11 +100,16 @@ def log(ctx: Context, args: Namespace) -> int:
     return 0
 
 
+PLAYER_ARG = arg("--player", metavar="NAME",
+                 help="the target on the meter: its USB port is [fnb58] port meanwhile")
+
 command("fnb58 read", target=False, help="one mean reading", args=[
+    PLAYER_ARG,
     arg("seconds", nargs="?", type=float, default=1.0, help="seconds to average (default 1)"),
 ])(read)
 
 command("fnb58 log", target=False, help="log to CSV until stopped", args=[
+    PLAYER_ARG,
     arg("--label", default="", help="added to the file name (e.g. m7-stock)"),
     arg("--seconds", type=float, help="stop after this much sample time"),
     arg("--until", type=clock_time.fromisoformat,
