@@ -358,8 +358,10 @@ class Rom:
     def _m_key_mode(self) -> None:
         """Refuses in the boot loader's download mode (MARKER, set by every
         reset arb sends): smtlink_dump stages its stubs (write_mem, read_mem)
-        with WRITERAM at 0x3fb000 and runs them with RUNRAM, and there that
-        wedged the ROM's USB twice (2026-12-11). The M-key mode takes them."""
+        with WRITERAM at 0x3fb000, which also erases and programs NOR sector
+        0x3fb000 (free on the YP4; the stub was found there), and there the
+        first one wedged the ROM's USB, twice (2026-12-11). The M-key mode
+        takes them."""
         if self.marker.exists():
             raise DeviceError("the player is in the boot loader's download mode (arb reset it), "
                               "where staging code wedges the ROM: hold M and connect USB, "
@@ -371,7 +373,10 @@ class Rom:
         out = self.tmp / "ram.bin"
         out.unlink(missing_ok=True)
         self.smtlink("read_mem", hex(addr), n, out, timeout=600.0)
-        return out.read_bytes()
+        data = out.read_bytes() if out.exists() else b""
+        if len(data) != n:
+            raise DeviceError(f"ram read {addr:#x}+{n:#x}: {len(data)} bytes")
+        return data
 
     # NOR through the ROM's own commands (stock drives the NOR only through
     # ROM routines, Y4-F-0018); smtlink_dump's write_flash reads each 4 KiB
