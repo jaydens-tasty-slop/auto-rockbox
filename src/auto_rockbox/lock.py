@@ -50,3 +50,9 @@ class DeviceLock:
             fcntl.flock(self.fd, fcntl.LOCK_UN)
             os.close(self.fd)
             self.fd = None
+
+
+def lease(instrument: str, timeout: float = 5.0) -> DeviceLock:
+    """A shared bench instrument (fnb58, webcam, linein-host, ...): one user at
+    a time, by the same flock as a device"""
+    return DeviceLock(f"lease-{instrument}", timeout)

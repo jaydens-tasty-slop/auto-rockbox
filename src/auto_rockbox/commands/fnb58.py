@@ -1,0 +1,82 @@
+"""`arb fnb58`: the FNIRSI FNB58 USB power meter, read over its data port."""
+
+from __future__ import annotations
+
+import signal
+import sys
+from argparse import Namespace
+from datetime import UTC, datetime
+from pathlib import Path
+from types import FrameType
+
+from .. import fnb58
+from ..lock import DeviceBusy, lease
+from ..registry import Context, arg, command, group
+
+group("fnb58", help="the FNB58 USB power meter: read it, log a player's VBUS draw")
+
+
+def _interrupt(signum: int, frame: FrameType | None) -> None:
+    raise KeyboardInterrupt
+
+
+def read(ctx: Context, args: Namespace) -> int:
+    """One mean over SECONDS (default 1): voltage, current, power, D+/D-,
+    temperature. Holds the fnb58 lease while it reads."""
+    try:
+        with lease("fnb58"), fnb58.Meter() as m:
+            n = max(1, round(args.seconds / fnb58.SAMPLE_S))
+            got = [s for s, _ in zip(m.samples(), range(n), strict=False)]
+    except (fnb58.MeterError, DeviceBusy) as e:
+        print(f"arb fnb58 read: {e}", file=sys.stderr)
+        return 1
+    v = sum(s.volts for s in got) / len(got)
+    ma = sum(s.amps for s in got) / len(got) * 1e3
+    mw = sum(s.volts * s.amps for s in got) / len(got) * 1e3
+    last = got[-1]
+    print(f"{m.model}: {v:.4f} V {ma:.2f} mA {mw:.1f} mW (mean of {len(got)} samples); "
+          f"D+ {last.dp:.3f} V D- {last.dn:.3f} V; {last.temp_c:.1f} C")
+    return 0
+
+
+def log(ctx: Context, args: Namespace) -> int:
+    """Logs the meter to CSV under [fnb58] dir (default analysis/fnb58),
+    named by the start time and LABEL: a row a second (means, current range,
+    running mAh and mWh), or every sample with --raw. A summary (.json beside
+    it) gives the mean draw, charge, energy, bad packets and how far host time
+    ran ahead of sample time (lost packets). Ctrl-C, SIGTERM or the meter
+    going away stops it cleanly. --wait: for an unattended start, wait that
+    long for the meter to appear. Holds the fnb58 lease throughout."""
+    out_dir = ctx.ws.section("fnb58").path("dir", "analysis/fnb58")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    path = args.out or out_dir / f"{stamp}{'-' + args.label if args.label else ''}.csv"
+    signal.signal(signal.SIGTERM, _interrupt)
+    try:
+        with lease("fnb58"), fnb58.Meter(args.wait) as m, path.open("w", newline="") as f:
+            print(f"{m.model} -> {path}", flush=True)
+            s = fnb58.record(m.samples(), f, every_s=args.every, seconds=args.seconds,
+                             raw=args.raw, progress=lambda line: print(line, flush=True),
+                             progress_s=args.progress)
+            s.model, s.crc_errors = m.model, m.crc_errors
+    except (fnb58.MeterError, DeviceBusy) as e:
+        print(f"arb fnb58 log: {e}", file=sys.stderr)
+        return 1
+    fnb58.write_summary(path.with_suffix(".json"), s)
+    print(s.line())
+    return 0
+
+
+command("fnb58 read", target=False, help="one mean reading", args=[
+    arg("seconds", nargs="?", type=float, default=1.0, help="seconds to average (default 1)"),
+])(read)
+
+command("fnb58 log", target=False, help="log to CSV until stopped", args=[
+    arg("--label", default="", help="added to the file name (e.g. m7-stock)"),
+    arg("--seconds", type=float, help="stop after this much sample time"),
+    arg("--every", type=float, default=1.0, help="seconds per row (default 1)"),
+    arg("--raw", action="store_true", help="a row per sample (100 a second)"),
+    arg("--progress", type=float, default=60.0, help="seconds between status lines"),
+    arg("--wait", type=float, default=0.0, help="seconds to wait for the meter to appear"),
+    arg("--out", type=Path, help="CSV path instead"),
+])(log)
