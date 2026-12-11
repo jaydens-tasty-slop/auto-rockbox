@@ -13,11 +13,13 @@ from .rom import (
     PMU_REASON_HI,
     PMU_REASON_LO,
     PMU_RESET,
+    WDT_GUARD,
     DeviceError,
     Op,
     build_firm,
     rom_device,
     wait_rom,
+    wdt_seconds,
 )
 
 YP4 = {"yp4"}
@@ -149,38 +151,16 @@ def wait(ctx: Context, args: Namespace) -> int:
     return 0
 
 
-# The watchdog through the ROM (Y4-F-0006, 0010, 0015): start(mode, selector,
-# code), stop(); mode 0x2001 resets. The selector comes from two PMU-block
-# ports, and a port bit is cleared first, as the boot loader does.
-WDT_START = 0xBC90
-WDT_STOP = 0xBCC4
-WDT_RESET_MODE = 0x2001
-PMU_SEL_HI = 0x400F7084
-PMU_SEL_LO = 0x400F7088
-PMU_D8 = 0x400F70D8
-
-
 @command("watchdog", help="time the ROM watchdog: boot reason 7, start it with CODE, wait for "
          "the reset's download mode; stop it if none comes", target=YP4,
          args=[arg("code", type=num), arg("seconds", type=float, nargs="?", default=150.0)])
 def watchdog(ctx: Context, args: Namespace) -> int:
     t = _yp4(ctx)
     with t.session() as rom:
-        hi, lo = rom.pmu_read(PMU_REASON_HI), rom.pmu_read(PMU_REASON_LO)
-        rom.pmu_write(PMU_REASON_LO, lo | 1)
-        rom.pmu_write(PMU_REASON_HI, hi | 3)
-        hi2, lo2 = rom.pmu_read(PMU_REASON_HI), rom.pmu_read(PMU_REASON_LO)
-        if (hi2 & 3, lo2 & 1) != (3, 1):
-            raise DeviceError(f"boot reason 7 did not stick: pmu13={hi2:#x} pmu14={lo2:#x}")
-        d8 = rom.read32(PMU_D8)
-        rom.write32(PMU_D8, d8 & ~2)
-        sel = ((rom.read32(PMU_SEL_HI) << 8) & 0x1FFFF00) | (rom.read32(PMU_SEL_LO) & 0xFF)
-        print(f"reason 7 set; d8 {d8:#x}; selector {sel:#x}; starting code {args.code:#x}")
         old = rom.device()
         t0 = time.monotonic()
         try:
-            r = rom.rom_call(WDT_START, WDT_RESET_MODE, sel, args.code)
-            print(f"start returned {r:#x}")
+            print(f"armed: {rom.arm_watchdog(args.code)}")
         except DeviceError as e:            # it reset before replying
             print(f"no reply ({e})")
         back = wait_rom(t0 + args.seconds, old, port=t.usb_port)
@@ -188,20 +168,34 @@ def watchdog(ctx: Context, args: Namespace) -> int:
             rom.mark_boot_loader_mode(back)
             print(f"reset: download mode on {back.name} (device {back.devnum}) after "
                   f"{time.monotonic() - t0:.1f} s")
-            # The boot loader's mode takes no staging; the payload may still be
-            # in SRAM: stop the watchdog through it if it survived the reset
+            # The payload staged before the reset may still be in SRAM
             try:
-                r = rom.run_resident(Op.CALL, WDT_STOP)
-                print(f"resident payload answered: watchdog stopped ({r.value:#x})")
+                rom.disarm_watchdog()
+                print("resident payload answered: watchdog stopped")
             except DeviceError as e:
                 print(f"resident payload: {e}")
             return 0
         print(f"no reset in {args.seconds:.0f} s: stopping it, clearing the reason")
-        rom.rom_call(WDT_STOP)
-        rom.pmu_write(PMU_REASON_HI, hi)
-        rom.pmu_write(PMU_REASON_LO, lo)
-        rom.write32(PMU_D8, d8)
+        rom.disarm_watchdog()
     return 1
+
+
+@command("guard", help="arm the watchdog (boot reason 7; CODE 0x70: 16 s) before a risky "
+         "step: a wedge then ends in a fresh download mode, not a stranded player", target=YP4,
+         args=[arg("code", type=num, nargs="?", default=WDT_GUARD)])
+def guard(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        print(f"armed: {rom.arm_watchdog(args.code)}; `arb yp4 unguard` within "
+              f"{wdt_seconds(args.code):g} s")
+    return 0
+
+
+@command("unguard", help="stop the watchdog and clear boot reason 7", target=YP4)
+def unguard(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        rom.disarm_watchdog()
+    print("watchdog stopped, boot reason cleared")
+    return 0
 
 
 INIT_ARG = arg("--init", action="store_true",

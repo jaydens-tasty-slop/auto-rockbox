@@ -72,6 +72,23 @@ PMU_REASON_HI = 0x13                # boot reason bits 2:1 in bits 1:0 (Y4-F-000
 PMU_REASON_LO = 0x14                # boot reason bit 0 in bit 0
 PMU_RESET = 0x20                    # bit 7: software reset
 
+# The watchdog through the ROM (Y4-F-0006, 0010, 0015): start(mode, selector,
+# code), stop(); mode 0x2001 resets. The selector comes from two PMU-block
+# ports, and a port bit is cleared first, as the boot loader does. Measured
+# (2026-12-11): the period is 2^(code >> 4) / 8 s (0x20 0.5 s, 0x60 8 s,
+# 0x70 16 s, 0x80 32 s); the reset keeps SRAM.
+WDT_START = 0xBC90
+WDT_STOP = 0xBCC4
+WDT_RESET_MODE = 0x2001
+WDT_GUARD = 0x70
+PMU_SEL_HI = 0x400F7084
+PMU_SEL_LO = 0x400F7088
+PMU_D8 = 0x400F70D8
+
+
+def wdt_seconds(code: int) -> float:
+    return 2.0 ** (code >> 4) / 8
+
 BOOT_MAGIC = b"HLKJ"                # the boot header at NOR 0 (Y4-F-0008)
 BOOT_HEADER = 0x60                  # its length; +0x20 the partition table's offset
 TABLE_ENTRY = 16                    # {name[4], offset, length, u16 0, u16 crc}, after 16 B
@@ -420,6 +437,26 @@ class Rom:
         for i, w in enumerate((*TRAMPOLINE_CODE, a1, a2, a3, fn | 1)):
             self.ok(Op.WRITE32, TRAMPOLINE + 4 * i, w)
         return self.ok(Op.CALL, TRAMPOLINE).value
+
+    def arm_watchdog(self, code: int) -> str:
+        """Boot reason 7 (checked), then the watchdog with CODE: whatever
+        happens next, its reset comes back to download mode"""
+        hi, lo = self.pmu_read(PMU_REASON_HI), self.pmu_read(PMU_REASON_LO)
+        self.pmu_write(PMU_REASON_LO, lo | 1)
+        self.pmu_write(PMU_REASON_HI, hi | 3)
+        hi2, lo2 = self.pmu_read(PMU_REASON_HI), self.pmu_read(PMU_REASON_LO)
+        if (hi2 & 3, lo2 & 1) != (3, 1):
+            raise DeviceError(f"boot reason 7 did not stick: pmu13={hi2:#x} pmu14={lo2:#x}")
+        self.write32(PMU_D8, self.read32(PMU_D8) & ~2)
+        sel = ((self.read32(PMU_SEL_HI) << 8) & 0x1FFFF00) | (self.read32(PMU_SEL_LO) & 0xFF)
+        self.rom_call(WDT_START, WDT_RESET_MODE, sel, code)
+        return f"code {code:#x} ({wdt_seconds(code):g} s), selector {sel:#x}"
+
+    def disarm_watchdog(self) -> None:
+        """Stop the watchdog, clear boot reason 7"""
+        self.rom_call(WDT_STOP)
+        self.pmu_write(PMU_REASON_HI, self.pmu_read(PMU_REASON_HI) & ~3)
+        self.pmu_write(PMU_REASON_LO, self.pmu_read(PMU_REASON_LO) & ~1)
 
     def mark_boot_loader_mode(self, dev: Port) -> None:
         """From now on the player comes back through the boot loader (a reset
