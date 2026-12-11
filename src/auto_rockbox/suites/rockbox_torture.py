@@ -350,7 +350,7 @@ VIDEO_EXIT: str = ("S+ U S S+ R S S+ L S "
 HOME_FIRST_KEYS = ["", "L 300 L 300 L 300 ", "SU* 800 U S ", "U S L S+ U S L L ", "L+ S+ ",
                    "U+ S "]
 # The crawl: menu items it never runs (they lose data, power off or need hours)
-CRAWL_SKIP = re.compile(r"(?i)shut ?down|power off|reboot|reset|format|delete|erase|"
+CRAWL_SKIP = re.compile(r"(?i)shut ?down|power off|reboot|\breset\b|format|delete|erase|"
                         r"clear|initiali[sz]e|rebuild|update now|export|import|"
                         r"usb|write .*cfg|save .*(theme|settings)")
 CRAWL_KEYS = ["U", "D", "L", "R", "S", "U+", "D+", "L+", "R+", "S+", "UL"]
