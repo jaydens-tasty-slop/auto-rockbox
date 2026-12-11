@@ -94,6 +94,20 @@ class TestFocus(unittest.TestCase):
             assert held.backlight_exposure == 80
             with self.assertRaises(ConfigError):
                 webcam.Settings.of(Workspace(Path(d), {"webcam": {"backlight_exposure": "low"}}))
+            assert s.exposure is None
+            assert webcam.Settings.of(Workspace(Path(d), {"webcam": {"exposure": 100}})
+                                      ).exposure == 100
+
+    def test_fixed_focus_camera(self) -> None:
+        """A camera without focus controls is served when autofocus is asked,
+        refused when a manual focus is"""
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(webcam, "Focus", side_effect=webcam.FocusError("none")):
+            auto = webcam.Settings.of(Workspace(Path(d), {"webcam": {"focus": "auto"}}))
+            assert webcam._take_focus(auto, echo=lambda _: None) == (None, None)
+            manual = webcam.Settings.of(Workspace(Path(d), {"webcam": {"focus": 70}}))
+            with self.assertRaises(webcam.FocusError):
+                webcam._take_focus(manual, echo=lambda _: None)
 
 
 class TestExposure(unittest.TestCase):

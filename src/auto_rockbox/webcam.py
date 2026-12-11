@@ -27,6 +27,9 @@ white and the room's glare read brighter than its lowest backlight.
     rotate = 0              # (camera.py) degrees that make published frames upright
     backlight_exposure = 0  # exposure_time_absolute held for the backlight sweep
                             # (absent: the camera's auto exposure)
+    exposure = 0            # exposure_time_absolute the publisher holds, for a
+                            # panel that auto exposure blows out in a dark room
+                            # (absent: auto exposure)
 """
 
 from __future__ import annotations
@@ -66,6 +69,7 @@ class Settings:
     capture_rotate: int
     history: int
     backlight_exposure: int | None = None   # None: the camera's auto exposure
+    exposure: int | None = None             # held while publishing; None: auto
 
     @classmethod
     def of(cls, ws: Workspace) -> Settings:
@@ -78,13 +82,14 @@ class Settings:
             raise ConfigError("[webcam] size: WIDTHxHEIGHT is needed")
         rotate = c.integer("capture_rotate", 90)
         rotation_filters(rotate)
-        exposure = c.get("backlight_exposure")
-        if exposure is not None and not isinstance(exposure, int):
-            raise ConfigError("[webcam] backlight_exposure: an integer is needed")
+        exposure, held = c.get("backlight_exposure"), c.get("exposure")
+        for key, value in (("backlight_exposure", exposure), ("exposure", held)):
+            if value is not None and not isinstance(value, int):
+                raise ConfigError(f"[webcam] {key}: an integer is needed")
         return cls(c.path("latest", "analysis/webcam/latest.png"),
                    c.string("device", "/dev/video0"), size,
                    None if focus == "auto" else focus, rotate, c.integer("history", 0),
-                   exposure)
+                   exposure, held)
 
 
 def parse_focus(text: str) -> int | None:
@@ -343,17 +348,32 @@ class Focus:
 
 # ---------------------------------------------------------------- publishing
 
+def _take_focus(s: Settings, echo: Callable[[str], object]
+                ) -> tuple[Focus | None, FocusState | None]:
+    """Sets the focus S asks for. A camera without focus controls (a laptop's
+    fixed-focus lid camera) is served as it is when S asks for autofocus"""
+    try:
+        focus = Focus(s.device)
+    except FocusError:
+        if s.focus is not None:
+            raise
+        echo("focus fixed: the camera has no focus controls")
+        return None, None
+    r = focus.range
+    echo(f"focus {focus.read()}; range {r.minimum}-{r.maximum}, step {r.step}")
+    state = focus.set(s.focus)
+    echo(f"focus asked {'auto' if s.focus is None else s.focus}, camera reports {state}")
+    return focus, state
+
+
 def serve(s: Settings, echo: Callable[[str], object] = print) -> None:
     """Publishes a frame a second until interrupted"""
     directory = s.latest.parent
     meta_path = s.latest.with_suffix(".json")
-    with exclusive(directory), Stream(ffmpeg_command(s)) as stream:
+    with (exclusive(directory), held_exposure(s.device, s.exposure),
+          Stream(ffmpeg_command(s)) as stream):
         stream.next()                       # a frame: the camera really streams
-        focus = Focus(s.device)
-        r = focus.range
-        echo(f"focus {focus.read()}; range {r.minimum}-{r.maximum}, step {r.step}")
-        state = focus.set(s.focus)
-        echo(f"focus asked {'auto' if s.focus is None else s.focus}, camera reports {state}")
+        focus, state = _take_focus(s, echo)
         ready = time.monotonic()            # frames from before the lens settled are stale
         ring = Ring(directory, s.history) if s.history else None
         seq = 0
@@ -362,14 +382,15 @@ def serve(s: Settings, echo: Callable[[str], object] = print) -> None:
             if frame.received <= ready:
                 continue
             seq += 1
-            if seq == 1 or seq % 5 == 0:
+            if focus and (seq == 1 or seq % 5 == 0):
                 observed = focus.read()
                 if observed != state:
                     echo(f"focus changed while streaming: {observed}")
                 state = observed
             width, height = png_size(frame.png)
             meta = {"captured_utc": frame.captured.isoformat(), "focus_requested": s.focus,
-                    "focus_readback": state.as_json(), "frame": seq, "device": s.device,
+                    "focus_readback": state and state.as_json(), "frame": seq,
+                    "device": s.device,
                     "requested_size": s.size, "width": width, "height": height,
                     "sha256": hashlib.sha256(frame.png).hexdigest()}
             js = (json.dumps(meta, indent=2) + "\n").encode()
