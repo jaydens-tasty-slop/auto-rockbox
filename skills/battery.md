@@ -174,6 +174,10 @@ arb fnb58 log --label m7-stock --until 13:00      # CSV a row a second + .json s
   clock. `--reopen S` (default 600) reopens only a meter that came back at
   a new USB address; `--reopen 0` makes a drop end the run. Keep the meter's
   own on-device recording as the backup for a run that matters.
-- One user at a time: the command holds the `fnb58` lease.
+- One user at a time: the command holds the `fnb58` lease. `--player NAME`
+  records which player is on the meter. While the lease holds, that target's
+  USB port is `[fnb58] port` (the hub port the meter's inline side plugs
+  into), so nobody repins it per swap. Don't move the meter under a running
+  tool: its lock stays on the port it started on.
 - A charge-stop watch is a `log` across the end of charge: the current
   should fall to the player's running draw and stay there.
