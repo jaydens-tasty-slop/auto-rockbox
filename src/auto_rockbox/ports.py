@@ -98,7 +98,10 @@ class Bench:
             if isinstance(port := conf.get("usb_port"), str) and port:
                 b.pins[name] = port
             if isinstance(uuid := conf.get("card_uuid"), str) and uuid:
-                b.card_pins.setdefault(uuid.lower(), []).append(name)
+                # the bench name: boards that share a target differ by `player`
+                player = conf.get("player")
+                b.card_pins.setdefault(uuid.lower(), []).append(
+                    player if isinstance(player, str) and player else name)
         for key, names in sorted(b.card_pins.items()):
             if len(names) > 1:
                 b.conflicts.append(f"{', '.join(names[:-1])} and {names[-1]} pin the same "

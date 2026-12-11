@@ -177,6 +177,8 @@ class Cards(unittest.TestCase):
             "yp3a and yp3s pin the same card_uuid D7F3-0677",
             "yp3a's card_uuid D7F3-0677 is card YP3-S, which [cards] gives to yp3s",
         ], bench.conflicts
+        # boards that share a target (one workspace each) are known by `player`
+        assert card_bench(yp3={"card_uuid": "D7F3-0677", "player": "yp3s"}).conflicts == []
 
     def test_commands(self) -> None:
         """Both commands print their lines, then the conflicts"""
