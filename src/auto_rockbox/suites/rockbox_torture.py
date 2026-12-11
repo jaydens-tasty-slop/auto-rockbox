@@ -3465,7 +3465,7 @@ def homedeep(t: RockboxTorture) -> str | None:
     picker and Debug's screens with loops of their own (Credits, View
     battery and the picker took no Home: TS28 torture long1 299, 337,
     371). These screens once dropped the menu's way home, so Home closed
-    only the menu."""
+    only the menu. A question Home's way out asks is answered No."""
     where = t.rng.choice(HOMEDEEP)
     h = t.health()
     if where in HOMEDEEP_NAMED or where in HOMEDEEP_DEBUG:
@@ -3514,7 +3514,12 @@ def homedeep(t: RockboxTorture) -> str | None:
         if before and after and after.draws == before.draws:
             t.home()
             return f"{where}: its menu did not open"
+    asked = sum(kind == "yesno" for kind, _ in t.msgs())
     t.keys("UL 1500")
+    if sum(kind == "yesno" for kind, _ in t.msgs()) > asked:
+        # a question on the way out (the radio's changed presets: "Save
+        # Changes?", TS28 night1210c 287): No, and Home goes on
+        t.keys("L 800", playing=where == "fm")
     if (act := t.health().num("act")) != ACT_MAINMENU:
         t.fail(f"{where}: one Home left act {act} ({t.screen('home')})")
     if not t.home():
