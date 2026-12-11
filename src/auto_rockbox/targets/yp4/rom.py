@@ -361,36 +361,41 @@ class Rom:
         self._note_resident("on", dev)
         return self._reply(op, out.read_bytes() if out.exists() else b"")
 
-    def run_resident(self, op: Op, a0: int = 0, a1: int = 0, *, timeout_ms: int = 3000) -> Reply:
-        """One op of the payload already in SRAM, its request in the run
-        command's block (svc.c): no staging, so no NOR write. a2 and a3 are
-        0. Run into SRAM that does not hold the payload, the ROM's USB is
-        dead until a reset, hence the check."""
-        port = self.device()
-        if not self.payload_resident(port):
-            raise DeviceError("the payload is not known to be in SRAM")
-        dev = usbport.open(port)
-        cdb = (struct.pack("<BBII", 0xC0, CMD_RUNRAM, a0, PAYLOAD_ENTRY)
-               + bytes((CDB_TAG, op)) + struct.pack("<I", a1))
+    def _bot(self, what: str, cdb: bytes, reply: int, timeout_ms: int) -> bytes:
+        """One mass-storage command to the ROM (CBW, REPLY bytes in, CSW),
+        checked; returns the data"""
+        dev = usbport.open(self.device())
         tag = time.monotonic_ns() & 0xFFFFFFFF
-        cbw = struct.pack("<IIIBBB", CBW_SIG, tag, REPLY_BYTES, 0x80, 0, len(cdb)) + cdb
+        cbw = struct.pack("<IIIBBB", CBW_SIG, tag, reply, 0x80, 0, len(cdb)) + cdb
         if dev.is_kernel_driver_active(0):
             dev.detach_kernel_driver(0)
         usb.util.claim_interface(dev, 0)
         try:
             dev.write(EP_OUT, cbw, timeout=timeout_ms)
-            raw = bytes(dev.read(EP_IN, REPLY_BYTES + CSW_LEN, timeout=timeout_ms))
-            if len(raw) == REPLY_BYTES:
+            raw = bytes(dev.read(EP_IN, reply + CSW_LEN, timeout=timeout_ms))
+            if len(raw) == reply:
                 raw += bytes(dev.read(EP_IN, CSW_LEN, timeout=timeout_ms))
         except usb.core.USBError as e:
-            raise DeviceError(f"{op.name.lower()} (resident): {e}") from e
+            raise DeviceError(f"{what}: {e}") from e
         finally:
             usb.util.release_interface(dev, 0)
             usb.util.dispose_resources(dev)
-        sig, ctag, residue, status = struct.unpack("<IIIB", raw[REPLY_BYTES:REPLY_BYTES + CSW_LEN])
+        sig, ctag, residue, status = struct.unpack("<IIIB", raw[reply:reply + CSW_LEN])
         if (sig, ctag, residue, status) != (CSW_SIG, tag, 0, 0):
-            raise DeviceError(f"{op.name.lower()} (resident): status {raw[REPLY_BYTES:].hex()}")
-        return self._reply(op, raw[:REPLY_BYTES])
+            raise DeviceError(f"{what}: status {raw[reply:].hex()}")
+        return raw[:reply]
+
+    def run_resident(self, op: Op, a0: int = 0, a1: int = 0, *, timeout_ms: int = 3000) -> Reply:
+        """One op of the payload already in SRAM, its request in the run
+        command's block (svc.c): no staging, so no NOR write. a2 and a3 are
+        0. Run into SRAM that does not hold the payload, the ROM's USB is
+        dead until a reset, hence the check."""
+        if not self.payload_resident(self.device()):
+            raise DeviceError("the payload is not known to be in SRAM")
+        cdb = (struct.pack("<BBII", 0xC0, CMD_RUNRAM, a0, PAYLOAD_ENTRY)
+               + bytes((CDB_TAG, op)) + struct.pack("<I", a1))
+        return self._reply(op, self._bot(f"{op.name.lower()} (resident)", cdb, REPLY_BYTES,
+                                         timeout_ms))
 
     @staticmethod
     def _reply(op: Op, raw: bytes) -> Reply:
