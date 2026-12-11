@@ -586,7 +586,8 @@ MENUS = Item("Rockbox", items=[
         Item("Bluetooth: Off", "toggle"),
         Item("Time & Date", items=[Item("Time Format", items=[Item("24 Hour", "nothing")]),
                                    Item("Set Time/Date", "own")]),
-        Item("Save .cfg File", "keyboard")]),
+        Item("Save .cfg File", "keyboard"),
+        Item("Calibrate", "own")]),
     Item("System", items=[
         Item("Rockbox Info", items=[Item("Version", "nothing")]),
         Item("Credits", "plugin"),
@@ -601,10 +602,12 @@ MENUS_TREE = {"0": "V Files", "1": "V Settings", "1.0": "M Sound Settings",
               "1.1": "M General Settings", "1.1.0": "M Display",
               "1.1.0.0": "S Brightness brightness", "1.2": "F Shuffle Now",
               "1.3": "F Bluetooth: Off", "1.4": "F Time & Date", "1.5": "F Save .cfg File",
+              "1.6": "F Calibrate",
               "2": "V System", "2.0": "F Rockbox Info", "2.1": "F Credits",
               "2.2": "F Debug (Keep Out!)", "3": "V Recording"}
 # home, back and pull on the fake's 128x160 panel
 STROKES = ("@64:150>64:20", "@5:80>120:80", "@64:2>64:120")
+WPS_UP, WPS_BACK = "@64:156>64:60", "B"     # Now Playing's Browse: up from the bottom, a key
 
 
 def menus_tree(*paths: str) -> list[rt.MenuNode]:
@@ -624,15 +627,18 @@ class MenuUI:
     strokes as their own touches (the EQ sets its band, the keyboard types:
     they stay) and ignore the pull; with TAPS a setting's choices take the
     back stroke as a tap on the selected choice (set, and closed as by
-    Back). `sel` names the list on top; a screen of its own leaves its
-    opener's there. The recording screen stops playback."""
+    Back). The pulled Now Playing comes OVER the screen, which Browse (the
+    back stroke, WPS_UP, WPS_BACK) shows again, its list drawn; not OVER,
+    the screens unwind to it and Browse gives the main menu. `sel` names
+    the list on top; a screen of its own leaves its opener's there. The
+    recording screen stops playback."""
 
     def __init__(self, dev: DevShell, back: str = "up", own_tap: bool = False,
                  strokes: tuple[str, str, str] = STROKES, *, slips: bool = False,
-                 taps: bool = False) -> None:
+                 taps: bool = False, over: bool = True) -> None:
         self.dev, self.back, self.own_tap = dev, back, own_tap
         self.home_stroke, self.back_stroke, self.pull_stroke = strokes
-        self.slips, self.taps = slips, taps
+        self.slips, self.taps, self.over = slips, taps, over
         self.root = copy.deepcopy(MENUS)
         self.stack: list[list[Any]] = [[self.root, 0]]     # [list, selected index]
         self.own: Item | None = None
@@ -643,11 +649,18 @@ class MenuUI:
 
     def press(self, k: str) -> None:
         lst, at = self.stack[-1]
-        if k == self.pull_stroke:
+        if self.wps and k in (self.back_stroke, WPS_UP, WPS_BACK):
+            self.wps = False
+            if not self.over:
+                self.stack, self.own = [[self.root, 0]], None
+            self.draws += self.own is None      # the screen's list drawn again
+        elif k == self.pull_stroke:
             if self.dev.audio in (1, 3) and not self.plugin and not (
                     self.own and (self.own.opens == "keyboard" or self.slips)):
-                self.stack, self.own, self.wps = [[self.root, 0]], None, True
-                self.draws += 1
+                if not self.over:
+                    self.stack, self.own = [[self.root, 0]], None
+                    self.draws += 1
+                self.wps = True
         elif self.slips and self.own and k in (self.home_stroke, self.back_stroke):
             if self.own.setting:
                 self.settings[self.own.setting] = "slipped"
@@ -706,19 +719,22 @@ class MenuUI:
 def menu_step(name: str, tree: list[rt.MenuNode], seed: int = 1,
               features: frozenset[str] = frozenset(), *, back: str = "up",
               own_tap: bool = False, strokes: tuple[str, str, str] = STROKES,
-              slips: bool = False, taps: bool = False) -> tuple[list[str], str, list[str]]:
+              slips: bool = False, taps: bool = False, over: bool = True
+              ) -> tuple[list[str], str, list[str]]:
     """Scenario NAME's problems, note and commands, with the menu tree TREE
-    over MenuUI (BACK, OWN_TAP, STROKES, SLIPS, TAPS: its options) on a
-    player with FEATURES too and the strokes STROKES"""
+    over MenuUI (BACK, OWN_TAP, STROKES, SLIPS, TAPS, OVER: its options) on
+    a player with FEATURES too and the strokes STROKES, WPS_UP and WPS_BACK"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         s.features |= features
         s.tree = tree
-        model = MenuUI(p.dev, back, own_tap, strokes, slips=slips, taps=taps)
+        model = MenuUI(p.dev, back, own_tap, strokes, slips=slips, taps=taps, over=over)
         sent = len(p.dev.sent)
         with mock.patch.object(p.dev, "answer", model.reply), \
                 mock.patch.object(FakeTorture, "home_swipe", STROKES[0]), \
                 mock.patch.object(FakeTorture, "back_swipe", STROKES[1]), \
                 mock.patch.object(FakeTorture, "pull_swipe", STROKES[2]), \
+                mock.patch.object(FakeTorture, "wps_up_swipe", WPS_UP), \
+                mock.patch.object(FakeTorture, "wps_back_key", WPS_BACK), \
                 mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
             out = step_outcome(s, name, seed)
         return out.problems, out.note, p.dev.sent[sent:]
@@ -730,11 +746,11 @@ def test_back_and_swipe_scenarios_registered() -> None:
     gets the Screen Transitions .cfgs"""
     ws = Workspace(Path("/nonexistent"))
     plain = FakeTorture(FakePlayer(ws), Path("x.elf"))
-    all_swipes = {"homeswipe", "backswipe", "pullswipe"}
+    all_swipes = {"homeswipe", "backswipe", "pullswipe", "pullreturn"}
     assert {"backonce", "backdeep"} <= set(engine.scenarios_for(plain))
     assert not all_swipes & set(engine.scenarios_for(plain))
     assert not set(rt.GESTURE_CFGS) & set(plain.cfgs())
-    for have, swipes in (({rt.TOUCH_GESTURES}, {"backswipe", "pullswipe"}),
+    for have, swipes in (({rt.TOUCH_GESTURES}, {"backswipe", "pullswipe", "pullreturn"}),
                          ({rt.TOUCH_GESTURES, rt.HOME_ANYWHERE}, all_swipes)):
         with mock.patch.object(FakeTorture, "features", frozenset(have)):
             s = FakeTorture(FakePlayer(ws), Path("x.elf"))
@@ -919,6 +935,67 @@ def test_swipes_inner_screen() -> None:
     with mock.patch.object(rt, "SWIPE_INNER_P", 0.0):
         problems, text, _ = menu_step("backswipe", menus_tree("1.4"), features=GESTURES)
     assert problems == [] and text.endswith("1.4 F Time & Date: act 6"), text
+
+
+def test_pullreturn() -> None:
+    """pullreturn: Now Playing pulled over a list or a screen of its own,
+    left by the Back key, the back stroke or the stroke up from the bottom
+    (each in some seed, the step says which), gives the screen back as it
+    was; a build whose Now Playing unwinds the screens fails"""
+    ways = set()
+    with mock.patch.object(rt, "image_has", return_value=True):
+        for path in ("1.0.1", "1.0.0", "1.4", "0"):
+            for seed in range(1, 7):
+                problems, text, cmds = menu_step("pullreturn", menus_tree(path), seed, GESTURES)
+                assert problems == [] and "left out" not in text, (path, problems, text)
+                pull = cmds.index(f"keys {STROKES[2]} {rt.SWIPE_WAIT_MS}")
+                way = re.search(r"Now Playing left by (.*)$", text)
+                assert way, text
+                ways.add(way[1])
+                keys = {"the Back key": WPS_BACK, "the back stroke": STROKES[1],
+                        "the stroke up from the bottom": WPS_UP}[way[1]]
+                assert cmds[pull + 1:].count(f"keys {keys} {rt.SWIPE_WAIT_MS}") == 1, cmds
+        assert ways == {"the Back key", "the back stroke", "the stroke up from the bottom"}
+        for path in ("1.0.1", "1.0.0"):
+            problems, _, _ = menu_step("pullreturn", menus_tree(path), features=GESTURES,
+                                       over=False)
+            assert any("act 1 after it, not 6 as before the pull" in q for q in problems), \
+                problems
+        problems, _, _ = menu_step("pullreturn", menus_tree("1.0.1"), features=GESTURES,
+                                   strokes=(*STROKES[:2], ""))
+        assert any("the pull down left act 6" in q for q in problems), problems
+
+
+def test_pullreturn_left_out() -> None:
+    """pullreturn skips a build without root_menu_now_playing_over (no ELF
+    here: no symbol) and leaves out the keyboard, Calibrate, the recording
+    screen and a plugin, pulling nothing"""
+    problems, text, cmds = menu_step("pullreturn", menus_tree("1.0.1"), features=GESTURES)
+    assert problems == [] and text.startswith("skipped: the build has no "
+                                              "root_menu_now_playing_over"), text
+    assert not any(c.startswith("keys") for c in cmds), cmds
+    with mock.patch.object(rt, "image_has", return_value=True) as has:
+        for path, note in (("1.5", "the keyboard"), ("1.6", "Calibrate, whose touches are raw"),
+                           ("3", "the recording screen"), ("2.1", "a plugin")):
+            problems, text, cmds = menu_step("pullreturn", menus_tree(path), features=GESTURES)
+            assert problems == [] and f"left out: {note}" in text, (path, problems, text)
+            assert not any(STROKES[2] in c for c in cmds), cmds
+    assert has.call_args.args[1] == rt.PULL_OVER_SYMBOL
+
+
+def test_same_screen() -> None:
+    """The screen after a pulled Now Playing: its list with the same item
+    selected (a value shown may change), drawn again; a screen of its own's
+    opener untouched"""
+    before = rt.Sel(2, 5, 40, "Running Time: 1:02:03", "System")
+    assert rt.same_screen(before, rt.Sel(2, 5, 42, "Running Time: 1:02:09", "System"), False) == ""
+    assert rt.same_screen(before, rt.Sel(2, 5, 40, before.item, "System"), True) == ""
+    assert rt.same_screen(before, before, False) == "its list not drawn again"
+    assert rt.same_screen(before, rt.Sel(2, 5, 41, before.item, "System"), True) == \
+        "a list drawn where its screen of its own was"
+    assert "not 'System' with" in rt.same_screen(before, rt.Sel(0, 9, 41, "Files", "Rockbox"),
+                                                 False)
+    assert rt.same_screen(before, rt.Sel(3, 5, 41, "Credits", "System"), False)
 
 
 def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True, left_open: bool = False

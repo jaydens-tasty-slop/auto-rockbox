@@ -34,7 +34,8 @@ def test_suite_for_ts28() -> None:
     s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))
     # AMP, ALARM_WAKE, HOME_ANYWHERE, TOUCH_GESTURES
     assert set(engine.scenarios_for(s)) == LARK | {"amp", "wake", "homeonce", "homedeep",
-                                                   "homeswipe", "backswipe", "pullswipe"}
+                                                   "homeswipe", "backswipe", "pullswipe",
+                                                   "pullreturn"}
     assert s.boot_request().settings == {"bluetooth": "off"}
 
 
@@ -59,11 +60,11 @@ def test_ts28_swipes() -> None:
     """The swipes are key-script drags the TS28 takes (on its panel, passed
     through as they are), each starting in its edge's zone and going its
     way (apps/gui/transition.c: Home up from y >= 288, Back rightwards from
-    x < 40 above the bottom strip, the pull down from y < 32), far enough
-    to be taken"""
+    x < 40 above the bottom strip, the pull down from y < 32; on Now Playing
+    up from the bottom strip, or its Back key), far enough to be taken"""
     s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))
     lcd = s.target.lcd
-    for stroke in (s.home_swipe, s.back_swipe, s.pull_swipe):
+    for stroke in (s.home_swipe, s.back_swipe, s.pull_swipe, s.wps_up_swipe):
         keys.check_script(stroke, Ts28.key_letters, panel=(lcd.width, lcd.height))
         assert s.player_keys(f"{stroke} 2500") == f"{stroke} 2500"
     edge = 32
@@ -74,6 +75,11 @@ def test_ts28_swipes() -> None:
     assert x0 < 40 and y0 < zone and x1 - x0 > abs(y1 - y0) and x1 - x0 > 24
     x0, y0, x1, y1 = map(int, re.findall(r"\d+", s.pull_swipe))
     assert y0 < edge and y1 - y0 > abs(x1 - x0) and y1 - y0 > 24
+    x0, y0, x1, y1 = map(int, re.findall(r"\d+", s.wps_up_swipe))
+    assert y0 >= zone and y0 - y1 > abs(x1 - x0) and y0 - y1 > 24
+    # Back on the pad (keymap-ts28.c: Now Playing's Browse), passed through
+    keys.check_script(s.wps_back_key, Ts28.key_letters)
+    assert s.player_keys(s.wps_back_key, playing=True) == s.wps_back_key == "B"
 
 
 def test_ts28_amp_read() -> None:

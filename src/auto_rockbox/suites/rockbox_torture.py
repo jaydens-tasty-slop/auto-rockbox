@@ -48,10 +48,14 @@ card by the target, Target.dev_dir):
                    touch-gestures  the edges' swipes go Home and Back and
                                  pull Now Playing down, drawn with Screen
                                  Transitions on (HAVE_UI_TRANSITIONS;
-                                 homeswipe, backswipe, pullswipe)
+                                 homeswipe, backswipe, pullswipe,
+                                 pullreturn)
     home_swipe     with touch-gestures: the key-script stroke that goes Home
     back_swipe     ...the one that goes Back
-    pull_swipe     ...and the one that pulls Now Playing down, in the panel's pixels
+    pull_swipe     ...the one that pulls Now Playing down, in the panel's pixels
+    wps_up_swipe   ...the one up from the bottom that sends Now Playing away
+    wps_back_key   ...and the key that leaves Now Playing as Back does (Browse),
+                   in the player's keys
 
 and hooks: boot_settings, put_card_files, prepare, gate_on, fm_tune,
 bt_link_table, bt_fail_details, and TortureSuite's records, wait_host and
@@ -276,6 +280,7 @@ USBSTORAGE_CARD_S = 60          # ...and the card shows up on this PC within thi
 # usbconfig: harmless settings with a visible effect, by config name, and their values
 USB_CONFIG_SETTINGS = {"show icons": ("on", "off"), "scrollbar": ("off", "left", "right")}
 RELOAD_SYMBOL = "settings_usb_disconnected"     # builds that load a config.cfg changed over USB
+PULL_OVER_SYMBOL = "root_menu_now_playing_over"  # builds whose pulled Now Playing goes back
 CONFIG_FILES = ("config.cfg", "config.cfg.new")     # the settings, and the .new a save leaves
 WAKE_ALARM_MIN = 2              # wake: the alarm this many minutes on (its minute's start)
 WAKE_OFF_S = 60                 # ...the player off within this of `poweroff`
@@ -573,10 +578,15 @@ def mass_storage_up(vid: str, pid: str, port: str | None = None) -> bool:
                for d in usbport.devices())
 
 
+def image_has(image: Path, symbol: str) -> bool:
+    """IMAGE is an ELF that defines SYMBOL: the build has what that code does"""
+    return image.suffix == ".elf" and image.is_file() and symbol in Elf(image).symbols
+
+
 def reloads_config(image: Path) -> bool:
     """IMAGE loads a config.cfg changed over USB as the session ends
     (HAVE_USB_SETTINGS_RELOAD, apps/settings.c): an ELF with RELOAD_SYMBOL"""
-    return image.suffix == ".elf" and image.is_file() and RELOAD_SYMBOL in Elf(image).symbols
+    return image_has(image, RELOAD_SYMBOL)
 
 
 def set_cfg_line(text: str, name: str, value: str) -> str:
@@ -979,7 +989,9 @@ class RockboxTorture(TortureSuite):
     line_max: ClassVar[int] = SHELL_LINE
     home_swipe: ClassVar[str] = ""      # TOUCH_GESTURES: the stroke that goes Home
     back_swipe: ClassVar[str] = ""      # ...the one that goes Back
-    pull_swipe: ClassVar[str] = ""      # ...and the one that pulls Now Playing down
+    pull_swipe: ClassVar[str] = ""      # ...the one that pulls Now Playing down
+    wps_up_swipe: ClassVar[str] = ""    # ...the one up from the bottom that sends it away
+    wps_back_key: ClassVar[str] = ""    # ...and the key that leaves it as Back (player keys)
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:
         super().__init__(target, image, **kw)
@@ -3431,9 +3443,14 @@ SWIPE_WAIT_MS = 2500        # a swipe let go: the rest of its slide (a spring, u
 SWIPE_INNER = {"Time & Date": "Set Time/Date"}
 SWIPE_INNER_P = 0.125       # the share of the swipes' steps that open one, where there is one
 # The menu tree's items that open the keyboard for a name to save under
-# (settings_save_config(): Save .cfg File; CRAWL_SKIP drops the others): a
-# pull from the top does nothing there, by design (keyboard.c)
+# (settings_save_config(): Save .cfg File, Save EQ Preset; CRAWL_SKIP drops
+# the sound's and the theme's): a pull from the top does nothing there, by
+# design (keyboard.c)
 KEYBOARD_ITEMS = re.compile(r"(?i)^save\b")
+# pullreturn: the touchscreen's calibration, whose touches are raw: a pull
+# there leaves it and gives Now Playing as a key does, not over it
+# (screens.c get_sample())
+CALIBRATE_ITEM = "Calibrate"
 # backswipe: the settings a screen of its own sets as it is touched, by the
 # menu tree's name for its item (a swipe in from the left that crossed a
 # slider set it: the graphical EQ's band gains before gesture-fixes). A
@@ -3751,27 +3768,97 @@ def backswipe(t: RockboxTorture) -> str | None:
     return swipe_step(t, back, nothing=False)
 
 
+def pull_down(t: RockboxTorture, what: str) -> str | None:
+    """The pull down from the top edge (pull_swipe), music playing: None
+    once it gave Now Playing; else the step's text, skipped when nothing
+    plays (the pull has no Now Playing to give), or failed"""
+    if t.health().num("audio") not in (AUDIO_PLAYING, AUDIO_PAUSED):
+        return t.skip(f"{what}: nothing playing")
+    t.keys(f"{t.pull_swipe} {SWIPE_WAIT_MS}")
+    if (after := t.health().num("act")) != ACT_WPS:
+        t.fail(f"{what}: the pull down left act {after} ({t.screen('pull')})")
+        return what
+    return None
+
+
+def is_keyboard(name: str, o: Opened) -> bool:
+    """O, opened by the item NAME, is the keyboard (KEYBOARD_ITEMS), where a
+    pull does nothing by design"""
+    return o.own_screen and bool(KEYBOARD_ITEMS.search(name))
+
+
 @rockbox_scenario("pullswipe", area="ui", weight=4, needs={TOUCH_GESTURES})
 def pullswipe(t: RockboxTorture) -> str | None:
     """The pull down from the top edge (pull_swipe), music playing, must
     give Now Playing from any screen a menu opens outside plugins (the
     lists and screens of their own homeswipe opens: swipe_step), with
     Screen Transitions on (Now Playing drops in) or off, at random. Left
-    out: what homeswipe leaves out, and the keyboard (KEYBOARD_ITEMS), where
-    a pull does nothing by design. Skipped when nothing plays (no library,
-    or a screen that stopped it): the pull has no Now Playing to give."""
+    out: what homeswipe leaves out, and the keyboard. Skipped when nothing
+    plays (no library, or a screen that stopped it)."""
 
     def pull(what: str, name: str, _kind: str, o: Opened) -> str:
-        if o.own_screen and KEYBOARD_ITEMS.search(name):
+        if is_keyboard(name, o):
             return f"{what}, left out: the keyboard, where a pull does nothing"
-        if t.health().num("audio") not in (AUDIO_PLAYING, AUDIO_PAUSED):
-            return t.skip(f"{what}: nothing playing")
-        t.keys(f"{t.pull_swipe} {SWIPE_WAIT_MS}")
-        if (after := t.health().num("act")) != ACT_WPS:
-            t.fail(f"{what}: the pull down left act {after} ({t.screen('pull')})")
-        return what
+        return pull_down(t, what) or what
 
     return swipe_step(t, pull, nothing=True)
+
+
+def same_screen(before: Sel, after: Sel, own: bool) -> str:
+    """Why the list AFTER (`sel` once a pulled Now Playing was left) is not
+    the screen BEFORE the pull ("": it is): the same list with the same item
+    selected (a shown value may change: same_item), drawn again; a screen of
+    its own (OWN) draws no list, so its opener's must be as it was"""
+    if (after.title, after.index) != (before.title, before.index) or \
+            not same_item(after.item, before.item):
+        return (f"{after.title!r} with {after.item!r} selected, not {before.title!r} "
+                f"with {before.item!r}")
+    if own and after.draws != before.draws:
+        return "a list drawn where its screen of its own was"
+    if not own and after.draws == before.draws:
+        return "its list not drawn again"
+    return ""
+
+
+@rockbox_scenario("pullreturn", area="ui", weight=4, needs={TOUCH_GESTURES})
+def pullreturn(t: RockboxTorture) -> str | None:
+    """Now Playing pulled down (pull_down) over a screen a menu opens
+    (swipe_step's), then left as by Back, by one of the Back key
+    (wps_back_key), the back stroke and the stroke up from the bottom
+    (wps_up_swipe), at random: the screen it was pulled from must be back
+    as it was, its activity and its list with the same item selected,
+    drawn again (a screen of its own draws itself: its opener's list stays
+    as it was), as a phone's does (root_menu_now_playing_over(): builds
+    without PULL_OVER_SYMBOL skip). Left out: what pullswipe leaves out, and
+    Calibrate, whose raw touches give Now Playing the old way. Now Playing
+    already beneath (opened from its context menu) never is: swipe_step
+    starts from the main menu."""
+    if not image_has(t.image, PULL_OVER_SYMBOL):
+        return t.skip(f"the build has no {PULL_OVER_SYMBOL}: Now Playing goes to the browser")
+
+    def pull_and_leave(what: str, name: str, _kind: str, o: Opened) -> str:
+        if is_keyboard(name, o):
+            return f"{what}, left out: the keyboard, where a pull does nothing"
+        if o.own_screen and name == CALIBRATE_ITEM:
+            return f"{what}, left out: {name}, whose touches are raw"
+        before = t.selection()
+        if (end := pull_down(t, what)) is not None:
+            return end
+        ways = {"the Back key": t.wps_back_key, "the back stroke": t.back_swipe,
+                "the stroke up from the bottom": t.wps_up_swipe}
+        way = t.rng.choice([w for w, keys in ways.items() if keys])
+        what += f", Now Playing left by {way}"
+        t.keys(f"{ways[way]} {SWIPE_WAIT_MS}")
+        if (act := t.health().num("act")) != o.act:
+            t.fail(f"{what}: act {act} after it, not {o.act} as before the pull "
+                   f"({t.screen('pull')})")
+        elif before is None or (after := t.selection()) is None:
+            t.note("a build without `sel`: trusted")
+        elif why := same_screen(before, after, o.own_screen):
+            t.fail(f"{what}: {why} ({t.screen('pull')})")
+        return what
+
+    return swipe_step(t, pull_and_leave, nothing=True)
 
 
 # ---------------------------------------------------------------- the card and USB
