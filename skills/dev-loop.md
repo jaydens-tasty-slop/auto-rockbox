@@ -20,6 +20,11 @@ dev build keeps on the device is in [adding-a-target.md](adding-a-target.md).
   `arb webcam serve` (a frame a second) and `arb linein serve` (a second of
   Line In at a time). They publish into rings that every run and analysis
   reads.
+- When a person aims the camera, give them `arb webcam aim --open`: the
+  publisher's frame every second, upright, with a Rotate button and every
+  camera control (focus, exposure, white balance, ...) as a slider with
+  −/+ steps, applied live. Save writes the set to [webcam] for the
+  publisher's next start; Reset goes back to it.
 
 ## One run
 

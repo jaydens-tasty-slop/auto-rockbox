@@ -1,13 +1,14 @@
-"""`arb webcam`: publish the bench camera's frames, set its focus."""
+"""`arb webcam`: publish the bench camera's frames, set its focus, aim it."""
 
 from __future__ import annotations
 
 import dataclasses
 import sys
+import webbrowser
 from argparse import Namespace
 from pathlib import Path
 
-from .. import webcam
+from .. import webcam, webcam_aim
 from ..publish import PublisherBusy
 from ..registry import Context, arg, command, group
 
@@ -54,7 +55,23 @@ def focus(ctx: Context, args: Namespace) -> int:
     return 0
 
 
-group("webcam", help="the bench camera: publish a frame a second, set its focus")
+def aim(ctx: Context, args: Namespace) -> int:
+    """A page on this PC for a person aiming the camera: the publisher's
+    frame every second, upright, with a Rotate button, and every camera
+    control (focus, exposure, gain, white balance, ...) applied live; Save
+    writes them to the workspace's [webcam] for the publisher's next start,
+    Reset goes back to the saved set (see auto_rockbox.webcam_aim). Run it
+    from the publisher's workspace."""
+    try:
+        webcam_aim.serve(webcam_aim.Aim(ctx.ws), args.port, args.minutes,
+                         opened=webbrowser.open if args.open else None)
+    except (OSError, webcam.ControlError) as e:
+        print(f"arb webcam aim: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+group("webcam", help="the bench camera: publish a frame a second, set its focus, aim it")
 
 command("webcam serve", target=False, help="publish frames (a daemon)", args=[
     arg("--device", help="V4L2 device (default [webcam] device, /dev/video0)"),
@@ -72,3 +89,8 @@ command("webcam focus", target=False, help="read or set the focus, or sweep it",
     arg("--out", type=Path, help="where --sweep saves (default focus/ beside latest)"),
 ])(focus)
 
+command("webcam aim", target=False, help="a page to aim the camera and set its controls", args=[
+    arg("--port", type=int, default=8765, help="on 127.0.0.1 (default 8765)"),
+    arg("--minutes", type=float, default=60, help="stop after this long (0: Ctrl-C only)"),
+    arg("--open", action="store_true", help="open it in this PC's browser"),
+])(aim)

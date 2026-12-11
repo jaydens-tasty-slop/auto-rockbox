@@ -30,6 +30,9 @@ white and the room's glare read brighter than its lowest backlight.
     exposure = 0            # exposure_time_absolute the publisher holds, for a
                             # panel that auto exposure blows out in a dark room
                             # (absent: auto exposure)
+
+    [webcam.controls]       # any other V4L2 control the publisher sets at start
+    brightness = 128        # (`arb webcam aim`'s Save writes this table)
 """
 
 from __future__ import annotations
@@ -44,7 +47,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -70,6 +73,7 @@ class Settings:
     history: int
     backlight_exposure: int | None = None   # None: the camera's auto exposure
     exposure: int | None = None             # held while publishing; None: auto
+    controls: dict[str, int] = field(default_factory=dict)  # set at the start
 
     @classmethod
     def of(cls, ws: Workspace) -> Settings:
@@ -86,10 +90,14 @@ class Settings:
         for key, value in (("backlight_exposure", exposure), ("exposure", held)):
             if value is not None and not isinstance(value, int):
                 raise ConfigError(f"[webcam] {key}: an integer is needed")
+        controls = ws.section("webcam", "controls").data
+        for key, value in controls.items():
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ConfigError(f"[webcam.controls] {key}: an integer is needed")
         return cls(c.path("latest", "analysis/webcam/latest.png"),
                    c.string("device", "/dev/video0"), size,
                    None if focus == "auto" else focus, rotate, c.integer("history", 0),
-                   exposure, held)
+                   exposure, held, dict(controls))
 
 
 def parse_focus(text: str) -> int | None:
@@ -287,6 +295,19 @@ def held_exposure(device: str, exposure: int | None, settle: float = 3.0) -> Gen
         v4l2_ctl(device, f"--set-ctrl=auto_exposure={m[1]}")
 
 
+def set_controls(device: str, values: dict[str, int]) -> list[str]:
+    """Sets VALUES, the automatic modes first (a manual value is refused
+    while its mode is automatic); returns what failed, so one stale name
+    does not stop a camera starting"""
+    failed = []
+    for name in sorted(values, key=lambda n: ("auto" not in n, n)):
+        try:
+            v4l2_ctl(device, f"--set-ctrl={name}={values[name]}")
+        except ControlError as e:
+            failed.append(f"{name}={values[name]}: {e}")
+    return failed
+
+
 def parse_controls(listing: str) -> FocusRange:
     """The focus controls in `v4l2-ctl --list-ctrls` output"""
     names = set(re.findall(r"^\s*([a-z][a-z0-9_]+)\s+0x", listing, re.M))
@@ -374,6 +395,10 @@ def serve(s: Settings, echo: Callable[[str], object] = print) -> None:
           Stream(ffmpeg_command(s)) as stream):
         stream.next()                       # a frame: the camera really streams
         focus, state = _take_focus(s, echo)
+        if s.controls:
+            failed = set_controls(s.device, s.controls)
+            echo(f"controls: {len(s.controls) - len(failed)} of {len(s.controls)} set"
+                 + "".join(f"\n  not set: {f}" for f in failed))
         ready = time.monotonic()            # frames from before the lens settled are stale
         ring = Ring(directory, s.history) if s.history else None
         seq = 0
