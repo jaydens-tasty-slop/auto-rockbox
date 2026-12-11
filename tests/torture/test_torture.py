@@ -59,7 +59,7 @@ SHARED_WEIGHTS = {"codecs": 12, "skips": 6, "plugins": 6, "fs": 4, "db": 4, "usb
                   "monkey": 8, "menus": 6, "dbdeep": 4, "crawl": 16, "recui": 4,
                   "fmui": 4, "rockgpt": 2, "backonce": 6, "backdeep": 4,
                   "longplay": 4, "record": 8, "sdodd": 4, "meta": 4, "theme": 4, "codecmix": 8,
-                  "shuffle": 8, "folders": 4, "decode": 10, "linein": 4, "video": 4, "missing": 2,
+                  "shuffle": 8, "folders": 4, "decode": 10, "heapfloor": 2, "linein": 4, "video": 4, "missing": 2,
                   "volume": 2, "lcdfill": 2, "hang": 1, "dac": 1, "rtc": 1}
 FEATURE_WEIGHTS = {"sleep": 4}
 BT_WEIGHTS = {"bt-onoff": 3, "bt-pcdisc": 2, "bt-pcpower": 0, "bt-avrcp": 2, "bt-churn": 2,

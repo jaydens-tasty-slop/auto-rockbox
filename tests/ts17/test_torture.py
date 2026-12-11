@@ -21,7 +21,7 @@ from auto_rockbox.targets.ts17.torture import Ts17Torture
 from auto_rockbox.workspace import Workspace
 from tests.torture.fakes import DevShell, fast, mounted_at, step
 
-SHARED = {"codecs", "decode", "linein", "video", "codecmix", "shuffle", "skips", "folders",
+SHARED = {"codecs", "decode", "heapfloor", "linein", "video", "codecmix", "shuffle", "skips", "folders",
           "longplay", "theme", "plugins", "db", "record", "fs", "sdodd", "meta", "missing", "usb",
           "usbconfig",
           "pluginsweep", "linein-hour", "endseek",
