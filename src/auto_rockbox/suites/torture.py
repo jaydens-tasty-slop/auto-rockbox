@@ -764,7 +764,7 @@ def scenario(name: str, *, area: str, weight: int = 1, target: Iterable[str] | N
                       '(repeatable)'),
              arg("--set", dest="settings", action="append", default=[], metavar="KEY=VALUE",
                  help="a run setting for every boot, as run's --set (repeatable): "
-                      "speaker=0 for a night, the speaker held off and amp left out"),
+                      "speaker=0 for a night, the speaker held off (amp and wake left out)"),
              arg("--ledger", type=Path, help="CSV the run's line goes to (default: [torture] "
                  "ledger; none: no line)"),
              arg("--no-fsck", action="store_true",

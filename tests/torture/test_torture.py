@@ -685,18 +685,19 @@ def test_real_ledger() -> None:
 def test_night_settings() -> None:
     """--set goes into every boot's run request, over the suite's own; a
     night run's speaker=0 (the image holds the amplifier off) leaves out
-    amp, which needs the speaker on"""
+    amp, which needs the speaker on, and wake, whose alarm boot has no
+    run settings"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         p, _, _ = sim_run(root, ["sim-ok", "sim-crash"], 6, settings={"speaker": "0"})
         assert len(p.launches) >= 2 and all(r.settings.get("speaker") == "0"
                                             for r in p.launches)
     ws = Workspace(Path("/nonexistent"))
-    with mock.patch.object(FakeTorture, "features", frozenset({rt.AMP})):
+    with mock.patch.object(FakeTorture, "features", frozenset({rt.AMP, rt.ALARM_WAKE})):
         day = engine.scenarios_for(FakeTorture(FakePlayer(ws), Path("x.elf")))
         night = engine.scenarios_for(FakeTorture(FakePlayer(ws), Path("x.elf"),
                                                  settings={"speaker": "0"}))
-    assert "amp" in day and "amp" not in night
+    assert {"amp", "wake"} <= set(day) and not {"amp", "wake"} & set(night)
 
 
 def test_simulated_run() -> None:

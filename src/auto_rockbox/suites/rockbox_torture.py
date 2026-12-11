@@ -929,8 +929,10 @@ class RockboxTorture(TortureSuite):
             have |= {BT_PC} | ({BT_BUMBLE} if self.pc.transport and have_bumble() else set())
         self.features = self.features | have
         if self.run_settings.get("speaker") == "0":
-            # a night run (--set speaker=0): the image holds the amplifier off
-            self.features = self.features - {AMP}
+            # a night run (--set speaker=0): the image holds the amplifier
+            # off, so amp can't run; and wake's alarm boots it through the
+            # boot chain, with no run settings, so nothing would hold it
+            self.features = self.features - {AMP, ALARM_WAKE}
         self.bt_known = False
         self.bt_off = ""                # why the bt-* scenarios do nothing this run
         self.bt_recovering = False
