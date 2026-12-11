@@ -36,7 +36,10 @@ up, and to confirm, each of these. Do not start a run on an assumption:
   USB is in and play on the speaker (an M7 on the power meter did): such a
   run can't be compared with a headphone one. A metered stock run is on USB
   by definition, so check every time, and note that its current includes
-  the charger until the charge ends.
+  the charger until the charge ends. Some stock players put the speaker
+  signal on the jack while USB is in (a mono feed, L/R correlation 1.0 on
+  Line In) and have no setting to stop it: such a player can only be
+  baselined by a rundown off USB.
 - **Stock's own settings and Play**: stock has no dev shell, so its volume
   step, repeat mode, backlight, Bluetooth and the start are pressed by hand.
   Give the user the exact steps, and read the level on Line In while they
