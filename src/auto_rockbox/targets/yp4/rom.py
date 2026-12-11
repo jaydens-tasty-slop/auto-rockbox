@@ -14,6 +14,7 @@ once the SL6806 side has its NOR operations.
 from __future__ import annotations
 
 import binascii
+import contextlib
 import hashlib
 import os
 import struct
@@ -51,6 +52,9 @@ CSW_SIG = 0x53425355
 CSW_LEN = 13
 EP_OUT, EP_IN = 0x01, 0x81
 CMD_RUNRAM = 10
+WRITE_TIMEOUT_MS = 5000             # smtlink_dump's USB timeout for flash writes
+WRITE_ATTEMPTS = 3
+PROBE_S = 2.0                       # usb-storage's probe of the ROM device takes ~1 s
 CDB_TAG = 0x59
 SETTLE_S = 10.0                     # longest wait for the kernel's storage probe
 PAYLOAD_BASE = 0x8F0000
@@ -386,6 +390,10 @@ class Rom:
             dev.detach_kernel_driver(0)
         usb.util.claim_interface(dev, 0)
         try:
+            # A status a failed command left behind would answer this one
+            with contextlib.suppress(usb.core.USBTimeoutError):
+                while dev.read(EP_IN, 512, timeout=50):
+                    pass
             dev.write(EP_OUT, cbw, timeout=timeout_ms)
             raw = bytes(dev.read(EP_IN, reply + CSW_LEN, timeout=timeout_ms))
             if len(raw) == reply:
@@ -395,7 +403,9 @@ class Rom:
         finally:
             usb.util.release_interface(dev, 0)
             usb.util.dispose_resources(dev)
-        sig, ctag, residue, status = struct.unpack("<IIIB", raw[reply:reply + CSW_LEN])
+        if len(raw) != reply + CSW_LEN:
+            raise DeviceError(f"{what}: {len(raw)} bytes back, not {reply} + {CSW_LEN}")
+        sig, ctag, residue, status = struct.unpack("<IIIB", raw[reply:])
         if (sig, ctag, residue, status) != (CSW_SIG, tag, 0, 0):
             raise DeviceError(f"{what}: status {raw[reply:].hex()}")
         return raw[:reply]
@@ -594,7 +604,22 @@ class Rom:
                              f"NOR [{lo:#x}, {hi:#x})")
         f = self.tmp / "write.bin"
         f.write_bytes(data)
-        self.smtlink("write_flash", hex(addr), 0, 0, f, timeout=60.0 + len(data) / 5000)
+        # A 4 KiB erase or program can outlast smtlink_dump's 1 s default.
+        # Now and then a block's command fails ("unexpected status") and
+        # leaves the ROM's USB out of step; a USB reset puts it back, and
+        # the next pass skips the blocks already written (2026-12-11).
+        for attempt in range(WRITE_ATTEMPTS):
+            try:
+                self.smtlink("write_flash", hex(addr), 0, 0, f,
+                             timeout=60.0 + len(data) / 5000,
+                             usb_timeout_ms=WRITE_TIMEOUT_MS)
+                return
+            except DeviceError as e:
+                if attempt == WRITE_ATTEMPTS - 1:
+                    raise
+                print(f"flash write: {str(e).splitlines()[-1]}; USB reset, again")
+                usbport.revive(self.device())
+                time.sleep(PROBE_S)     # usb-storage probes it again after the reset
 
     def reset(self, op: Op) -> Port:
         """BOOT or RESET_TO_ROM, by the watchdog half a second after the
