@@ -38,6 +38,11 @@ SMTLINK_CHIP = "6806"               # smtlink_dump's chip selector
 
 # Load address: above the boot loader (0x81fc00..0x83e870, Y4-F-0009), which
 # is live when download mode was entered through it, and the ROM's own data
+# NOR sector the ROM's WRITERAM at 0x3fb000 erases and programs: smtlink_dump
+# stages every 6806 stub through it (at most 0x100 bytes: stub + chunk)
+STAGING_SECTOR = 0x3FB000
+STAGING_STUBS = (bytes.fromhex("6269d4f81d10e28040f68f43"),  # read_mem's, from byte 0
+                 bytes.fromhex("220023e380d4f81d0040f68f43"))  # write_mem's, from byte 1
 SETTLE_S = 10.0                     # longest wait for the kernel's storage probe
 PAYLOAD_BASE = 0x8F0000
 PAYLOAD_ENTRY = PAYLOAD_BASE | 1    # Thumb entry, run by exec_ret
@@ -265,6 +270,7 @@ class Rom:
         self._build = payload
         self._port = port
         self.marker = marker
+        self._staging_ok = False
         self._tmp = tempfile.TemporaryDirectory(prefix="arb-yp4-")
         self.tmp = Path(self._tmp.name)
 
@@ -366,6 +372,22 @@ class Rom:
             raise DeviceError("the player is in the boot loader's download mode (arb reset it), "
                               "where staging code wedges the ROM: hold M and connect USB, "
                               "then `arb yp4 mkey`")
+        if not self._staging_ok:
+            self._check_staging_sector()
+            self._staging_ok = True
+
+    def _check_staging_sector(self) -> None:
+        """Staging rewrites NOR STAGING_SECTOR, so before the first staging of
+        a session it must be blank or hold only one of smtlink_dump's stubs
+        (checked by a ROM read, which writes nothing): on a board whose
+        sector holds data, staging would destroy it"""
+        d = self.read_flash(STAGING_SECTOR, SECTOR, init=True)
+        if d == b"\xff" * SECTOR:
+            return
+        stub = d.startswith(STAGING_STUBS[0]) or d[1:].startswith(STAGING_STUBS[1])
+        if not (stub and d[0x100:] == b"\xff" * (SECTOR - 0x100)):
+            raise DeviceError(f"NOR {STAGING_SECTOR:#x} holds data (not blank, not a staging "
+                              "stub): staging code would erase it; back it up first")
 
     def read_ram(self, addr: int, n: int) -> bytes:
         """SRAM through smtlink_dump's read stub (staged like the payload)"""
