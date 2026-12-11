@@ -1,0 +1,99 @@
+"""The YP4's own commands in download mode: the payload's view, words, PMU
+registers, ROM routines and resets."""
+
+from __future__ import annotations
+
+import time
+from argparse import Namespace
+from pathlib import Path
+
+from ...registry import Context, arg, command
+from . import Yp4
+from .rom import PMU_REASON_HI, PMU_REASON_LO, PMU_RESET, Op, wait_rom
+
+YP4 = {"yp4"}
+
+
+def _yp4(ctx: Context) -> Yp4:
+    t = ctx.t
+    if not isinstance(t, Yp4):
+        raise TypeError(f"{t.name}: not a YP4")
+    return t
+
+
+def num(s: str) -> int:
+    return int(s, 0)
+
+
+@command("state", help="the payload's view (MSP, IPSR, VTOR, ...) and the boot reason",
+         target=YP4)
+def state(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        info = rom.info()
+        hi, lo, f20 = (rom.pmu_read(i) for i in (PMU_REASON_HI, PMU_REASON_LO, PMU_RESET))
+    print(" ".join(f"{n}={v:#x}" for n, v in info.items()))
+    print(f"pmu13={hi:#x} pmu14={lo:#x} pmu20={f20:#x} reason={((hi & 3) << 1) | (lo & 1)}")
+    return 0
+
+
+@command("r32", help="read a word", target=YP4, args=[arg("addr", type=num)])
+def r32(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        print(hex(rom.read32(args.addr)))
+    return 0
+
+
+@command("w32", help="write a word (prints it read back)", target=YP4,
+         args=[arg("addr", type=num), arg("value", type=num)])
+def w32(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        print(hex(rom.write32(args.addr, args.value)))
+    return 0
+
+
+@command("pmu", help="read (or write, then read) a PMU register", target=YP4,
+         args=[arg("index", type=num), arg("value", type=num, nargs="?")])
+def pmu(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        if args.value is not None:
+            rom.pmu_write(args.index, args.value)
+        print(hex(rom.pmu_read(args.index)))
+    return 0
+
+
+@command("call", help="call a ROM routine (Thumb address) with up to three arguments",
+         target=YP4, args=[arg("fn", type=num), arg("a", type=num, nargs="*")])
+def call(ctx: Context, args: Namespace) -> int:
+    if len(args.a) > 3:
+        raise ValueError("at most three arguments")
+    with _yp4(ctx).session() as rom:
+        print(hex(rom.rom_call(args.fn, *args.a)))
+    return 0
+
+
+@command("read-ram", help="read SRAM through the ROM's own reader into a file", target=YP4,
+         args=[arg("addr", type=num), arg("length", type=num), arg("out", type=Path)])
+def read_ram(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        args.out.write_bytes(rom.read_ram(args.addr, args.length))
+    return 0
+
+
+@command("rom", help="reset into a fresh download mode (boot reason 7)", target=YP4,
+         args=[arg("seconds", type=float, nargs="?", default=30.0)])
+def rom_cmd(ctx: Context, args: Namespace) -> int:
+    t = _yp4(ctx)
+    with t.session() as rom:
+        old = rom.reset(Op.RESET_TO_ROM)
+        print("reset sent")
+        back = wait_rom(time.monotonic() + args.seconds, old, port=t.usb_port)
+    print(f"download mode on {back.name} (device {back.devnum})" if back else "did not return")
+    return 0 if back else 1
+
+
+@command("boot", help="reset into the flashed firmware (clears the boot reason)", target=YP4)
+def boot(ctx: Context, args: Namespace) -> int:
+    with _yp4(ctx).session() as rom:
+        rom.reset(Op.BOOT)
+    print("reset sent")
+    return 0
