@@ -54,7 +54,7 @@ EP_OUT, EP_IN = 0x01, 0x81
 CMD_RUNRAM = 10
 WRITE_TIMEOUT_MS = 5000             # smtlink_dump's USB timeout for flash writes
 WRITE_ATTEMPTS = 3
-PROBE_S = 2.0                       # usb-storage's probe of the ROM device takes ~1 s
+PROBE_S = 2.0                       # usb-storage probes the ROM again after a USB reset (~1 s)
 CDB_TAG = 0x59
 SETTLE_S = 10.0                     # longest wait for the kernel's storage probe
 PAYLOAD_BASE = 0x8F0000
@@ -399,16 +399,29 @@ class Rom:
             if len(raw) == reply:
                 raw += bytes(dev.read(EP_IN, CSW_LEN, timeout=timeout_ms))
         except usb.core.USBError as e:
-            raise DeviceError(f"{what}: {e}") from e
+            self._resync()
+            raise DeviceError(f"{what}: {e} (USB reset)") from e
         finally:
             usb.util.release_interface(dev, 0)
             usb.util.dispose_resources(dev)
         if len(raw) != reply + CSW_LEN:
-            raise DeviceError(f"{what}: {len(raw)} bytes back, not {reply} + {CSW_LEN}")
+            self._resync()
+            raise DeviceError(f"{what}: {len(raw)} bytes back, not {reply} + {CSW_LEN} "
+                              "(USB reset)")
         sig, ctag, residue, status = struct.unpack("<IIIB", raw[reply:])
-        if (sig, ctag, residue, status) != (CSW_SIG, tag, 0, 0):
+        if (sig, ctag) != (CSW_SIG, tag):
+            self._resync()
+            raise DeviceError(f"{what}: status {raw[reply:].hex()} (USB reset)")
+        if (residue, status) != (0, 0):
             raise DeviceError(f"{what}: status {raw[reply:].hex()}")
         return raw[:reply]
+
+    def _resync(self) -> None:
+        """A reply out of step (a failed command's status left behind) answers
+        every later command wrongly; a USB reset puts the ROM back in step
+        and the next arb command finds it so"""
+        usbport.revive(self.device())
+        time.sleep(PROBE_S)
 
     def run_resident(self, op: Op, a0: int = 0, a1: int = 0, *, timeout_ms: int = 3000) -> Reply:
         """One op of the payload already in SRAM, its request in the run
@@ -616,10 +629,10 @@ class Rom:
                 return
             except DeviceError as e:
                 if attempt == WRITE_ATTEMPTS - 1:
+                    self._resync()
                     raise
                 print(f"flash write: {str(e).splitlines()[-1]}; USB reset, again")
-                usbport.revive(self.device())
-                time.sleep(PROBE_S)     # usb-storage probes it again after the reset
+                self._resync()
 
     def reset(self, op: Op) -> Port:
         """BOOT or RESET_TO_ROM, by the watchdog half a second after the
