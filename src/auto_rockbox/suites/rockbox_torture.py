@@ -45,11 +45,13 @@ card by the target, Target.dev_dir):
                    alarm-wake    the alarm wakes a real power-off (wake)
                    bt-hid        Bluetooth game controllers and keyboards
                                  (HAVE_BLUETOOTH_HID)
-                   touch-gestures  the edges' swipes go Home and Back, drawn
-                                 along with Screen Transitions on
-                                 (HAVE_UI_TRANSITIONS; homeswipe, backswipe)
+                   touch-gestures  the edges' swipes go Home and Back and
+                                 pull Now Playing down, drawn with Screen
+                                 Transitions on (HAVE_UI_TRANSITIONS;
+                                 homeswipe, backswipe, pullswipe)
     home_swipe     with touch-gestures: the key-script stroke that goes Home
-    back_swipe     ...and the one that goes Back, in the panel's pixels
+    back_swipe     ...the one that goes Back
+    pull_swipe     ...and the one that pulls Now Playing down, in the panel's pixels
 
 and hooks: boot_settings, put_card_files, prepare, gate_on, fm_tune,
 bt_link_table, bt_fail_details, and TortureSuite's records, wait_host and
@@ -125,7 +127,7 @@ BT_PC = "bt-pc"                 # this PC can be the player's headset
 BT_BUMBLE = "bt-bumble"         # and its adapter can be lent to a Bumble peer
 BT_HID = "bt-hid"               # the build takes Bluetooth input devices
 HOME_ANYWHERE = "home-anywhere" # one Home from any screen a menu opens gives the main menu
-TOUCH_GESTURES = "touch-gestures"   # the edges' swipes: home_swipe, back_swipe
+TOUCH_GESTURES = "touch-gestures"   # the edges' swipes: home_swipe, back_swipe, pull_swipe
 USB_CYCLE = "usb-cycle"         # usbcycle()'s unplug and replug: not through the FNB58
 
 # The card (the dev folder's files are the suite's: card_path())
@@ -154,8 +156,9 @@ CFGS = {
                      "lang: /.rockbox/langs/english.lng\nroot menu order: -\n"
                      "speaker mode: auto\n",   # amp's "on" must not outlive a lost run
 }
-# homeswipe, backswipe (TOUCH_GESTURES): Screen Transitions on, the swipes
-# drawn along with the finger, or off, undrawn (settings_list.c "screen
+# homeswipe, backswipe, pullswipe (TOUCH_GESTURES): Screen Transitions on,
+# the swipes drawn (Home and Back along with the finger, Now Playing dropping
+# in after the pull), or off, undrawn (settings_list.c "screen
 # transitions"; `set` would save it unapplied)
 GESTURE_CFGS = {"t_anim.cfg": "screen transitions: slide\n",
                 "t_noanim.cfg": "screen transitions: off\n"}
@@ -449,6 +452,12 @@ def parse_sel(lines: Iterable[str]) -> Sel | None:
         if m := re.match(r"sel (-?\d+)/(\d+) draw (\d+) \|(.*)\|(.*)$", ln):
             return Sel(int(m[1]), int(m[2]), int(m[3]), m[5].strip(), m[4].strip())
     return None
+
+
+def parse_setting(lines: Iterable[str], name: str) -> str | None:
+    """`set NAME`: the setting's value as a .cfg line gives it, "NAME:
+    VALUE" (None: no setting by that config name)"""
+    return next((ln[len(name) + 2:] for ln in lines if ln.startswith(f"{name}: ")), None)
 
 
 def message_problems(msgs: list[tuple[str, str]],
@@ -915,7 +924,8 @@ class RockboxTorture(TortureSuite):
     health_words: ClassVar[tuple[str, ...]] = ("plugin",)
     line_max: ClassVar[int] = SHELL_LINE
     home_swipe: ClassVar[str] = ""      # TOUCH_GESTURES: the stroke that goes Home
-    back_swipe: ClassVar[str] = ""      # ...and the one that goes Back
+    back_swipe: ClassVar[str] = ""      # ...the one that goes Back
+    pull_swipe: ClassVar[str] = ""      # ...and the one that pulls Now Playing down
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:
         super().__init__(target, image, **kw)
@@ -3294,6 +3304,30 @@ def homedeep(t: RockboxTorture) -> str | None:
 BACKDEEP_LEVELS = 2         # backdeep's tree items: this many levels down or more
 SWIPE_WAIT_MS = 2500        # a swipe let go: the rest of its slide (a spring, up to
                             # 1 s; transition.c) and the screen it gave drawn
+# The swipes' screens inside a function item's own menu, which `menutree`
+# doesn't walk into (as backdeep reaches Debug's): the item, and the entry in
+# its list that opens the screen. Set Time/Date (screens.c set_time_screen(),
+# the alarm's too) took no swipe back before gesture-fixes.
+SWIPE_INNER = {"Time & Date": "Set Time/Date"}
+SWIPE_INNER_P = 0.125       # the share of the swipes' steps that open one, where there is one
+# The menu tree's items that open the keyboard for a name to save under
+# (settings_save_config(): Save .cfg File; CRAWL_SKIP drops the others): a
+# pull from the top does nothing there, by design (keyboard.c)
+KEYBOARD_ITEMS = re.compile(r"(?i)^save\b")
+# backswipe: the settings a screen of its own sets as it is touched, by the
+# menu tree's name for its item (a swipe in from the left that crossed a
+# slider set it: the graphical EQ's band gains before gesture-fixes). A
+# setting's choices set that setting (touched_settings()).
+EQ_FILTERS = tuple(f"eq filter {i}" for i in range(10))     # EQ_NUM_BANDS
+TOUCHED_SETTINGS: dict[str, tuple[str, ...]] = {
+    "Graphical EQ": EQ_FILTERS,
+    "Primary Colour": ("line selector start color",),
+    "Secondary Colour": ("line selector end color",),
+    "Text Colour": ("line selector text color",),
+    "Line Separator Colour": ("list separator color",),
+    "Background Colour": ("background color",),
+    "Foreground Colour": ("foreground color",),
+}
 
 
 @dataclass(frozen=True)
@@ -3341,20 +3375,17 @@ def open_item(t: RockboxTorture, n: MenuNode) -> Opened | None:
     return open_selected(t)
 
 
-def left_out(t: RockboxTorture, o: Opened, *, own: bool, nothing: bool) -> str:
+def left_out(t: RockboxTorture, o: Opened, *, nothing: bool) -> str:
     """Why the step judges no Back or Home from O ("": it judges): a
     plugin's screens (its keys are its own) and a question, as homeonce;
     Now Playing and the radio (a pad's Left skips or tunes there, and the
-    swipe up leaves them); unless OWN, a screen of its own, and unless
-    NOTHING, an item that opened nothing"""
+    swipe up leaves them); unless NOTHING, an item that opened nothing"""
     if o.act == ACT_PLUGIN:
         return "a plugin"
     if any(kind == "yesno" for kind, _ in t.msgs()):
         return "a question"
     if o.act in (ACT_WPS, ACT_FM):
         return f"{ACT_NAMES[o.act]}, a playing screen"
-    if not own and o.own_screen:
-        return "a screen of its own"
     if not nothing and o.nothing:
         return "it opened nothing"
     return ""
@@ -3409,7 +3440,7 @@ def backonce(t: RockboxTorture) -> str | None:
     if (o := open_item(t, n)) is None:
         return None
     what = f"{n.path} {n.kind} {n.name}: act {o.act}"
-    if why := left_out(t, o, own=True, nothing=False):
+    if why := left_out(t, o, nothing=False):
         what += f", left out: {why}"
     else:
         what += f", Back by {press_back(t, o)}"
@@ -3455,7 +3486,7 @@ def backdeep(t: RockboxTorture) -> str | None:
         label, chain = f"{n.path} {n.kind} {n.name} > {item}", [(item, ""), (n.name, n.kind)]
     chain += [(m.name, m.kind) for m in ancestors(n) if m]
     what = f"{label}: act {o.act}"
-    if why := left_out(t, o, own=True, nothing=True):
+    if why := left_out(t, o, nothing=True):
         restore(t)
         return f"{what}, left out: {why}"
     if o.nothing:
@@ -3487,56 +3518,140 @@ def gesture_transitions(t: RockboxTorture) -> str:
     return "drawn (Screen Transitions on)" if drawn else "undrawn (Screen Transitions off)"
 
 
-@rockbox_scenario("homeswipe", area="ui", weight=4, needs={TOUCH_GESTURES, HOME_ANYWHERE})
-def homeswipe(t: RockboxTorture) -> str | None:
-    """homeonce with the swipe up from the bottom edge (home_swipe) for its
-    Home, drawn along with the finger or not (Screen Transitions on or off,
-    at random). Left out too: Now Playing and the radio (the swipe leaves
-    them) and screens of their own, whose edges are theirs (the keyboard,
-    the recording screen)."""
+def swipe_left_out(t: RockboxTorture, o: Opened, *, nothing: bool) -> str:
+    """Why a swipe step judges nothing from O ("": it judges): left_out's,
+    and the recording screen, whose edges are its own (its context gets no
+    edges' swipes, sb_touch_to_button(), and recording.c takes no swipe
+    back). Other screens of their own take the swipes since gesture-fixes:
+    the EQ, the colour picker, the keyboard, Set Time."""
+    if why := left_out(t, o, nothing=nothing):
+        return why
+    return "the recording screen, whose edges are its own" if o.act == ACT_RECORDING else ""
+
+
+def touched_settings(name: str, kind: str, o: Opened) -> tuple[str, ...]:
+    """The settings, by config name, that the screen O opened from the item
+    NAME (of KIND) sets as it is touched: a setting's choices that setting
+    (the menu tree's name runs on into its config name after the text its
+    list shows, "Precut eq precut"), a screen of its own TOUCHED_SETTINGS'"""
+    shown = o.parent.item if o.parent else ""
+    if kind == "S" and shown and name.startswith(shown + " "):
+        return (name[len(shown) + 1:],)
+    return TOUCHED_SETTINGS.get(name, ())
+
+
+def read_settings(t: RockboxTorture, names: Iterable[str]) -> dict[str, str]:
+    """NAMES' values on the player (`set NAME`), of those it has"""
+    return {name: value for name in names
+            if (value := parse_setting(t.sh(f"set {name}"), name)) is not None}
+
+
+def swipe_step(t: RockboxTorture, swipe: Callable[[str, str, str, Opened], str], *,
+               nothing: bool) -> str | None:
+    """The swipes' step: Screen Transitions on or off at random
+    (gesture_transitions), then a random menu tree item opened as open_item
+    opens it, or in SWIPE_INNER_P of the steps a screen inside one's own
+    menu (SWIPE_INNER). Unless swipe_left_out() leaves it out (NOTHING as
+    left_out's), SWIPE(the step's text, the opened item's name and kind as
+    its list shows them, what it opened) swipes, judges and gives the
+    step's text. The settings put back after."""
     nodes = [n for n in t.menu_tree() if not CRAWL_SKIP.search(n.name)]
     if not nodes:
         t.fail("no menu tree")
         return None
-    n = t.rng.choice(nodes)
+    inner = [n for n in nodes if n.name in SWIPE_INNER]
+    deep = bool(inner) and t.rng.random() < SWIPE_INNER_P
+    n = t.rng.choice(inner if deep else nodes)
     how = gesture_transitions(t)
     if (o := open_item(t, n)) is None:
         restore(t)
         return how
-    what = f"{how}; {n.path} {n.kind} {n.name}: act {o.act}"
-    if why := left_out(t, o, own=False, nothing=True):
+    name, kind, label = n.name, n.kind, f"{n.path} {n.kind} {n.name}"
+    if deep:
+        name, kind = SWIPE_INNER[n.name], ""
+        label += f" > {name}"
+        if (s := t.selection()) is None or not t.down_to(s, name):
+            restore(t)
+            return t.skip(f"{how}; no {name} in {n.name}'s list")
+        o = open_selected(t)
+    what = f"{how}; {label}: act {o.act}"
+    if why := swipe_left_out(t, o, nothing=nothing):
         what += f", left out: {why}"
     else:
+        what = swipe(what, name, kind, o)
+    restore(t)
+    return what
+
+
+@rockbox_scenario("homeswipe", area="ui", weight=4, needs={TOUCH_GESTURES, HOME_ANYWHERE})
+def homeswipe(t: RockboxTorture) -> str | None:
+    """homeonce with the swipe up from the bottom edge (home_swipe) for its
+    Home, drawn along with the finger or not (Screen Transitions on or off,
+    at random), from a list or a screen of its own (swipe_step): it must
+    give the main menu. A keyboard that typed the key under the release
+    stays, and fails. Left out too: Now Playing and the radio (the swipe
+    leaves them) and the recording screen (swipe_left_out)."""
+
+    def home(what: str, *_: object) -> str:
         t.keys(f"{t.home_swipe} {SWIPE_WAIT_MS}")
         if (after := t.health().num("act")) != ACT_MAINMENU:
             t.fail(f"{what}: the swipe up left act {after} ({t.screen('home')})")
-    restore(t)
-    return what
+        return what
+
+    return swipe_step(t, home, nothing=True)
 
 
 @rockbox_scenario("backswipe", area="ui", weight=4, needs={TOUCH_GESTURES})
 def backswipe(t: RockboxTorture) -> str | None:
     """backonce with the swipe in from the left edge (back_swipe) for its
     Back, drawn along with the finger or not (Screen Transitions on or off,
-    at random; on, it is drawn when the screen beneath was kept). Lists take
-    the swipe: screens of their own are left out too."""
-    nodes = [n for n in t.menu_tree() if not CRAWL_SKIP.search(n.name)]
-    if not nodes:
-        t.fail("no menu tree")
-        return None
-    n = t.rng.choice(nodes)
-    how = gesture_transitions(t)
-    if (o := open_item(t, n)) is None:
-        restore(t)
-        return how
-    what = f"{how}; {n.path} {n.kind} {n.name}: act {o.act}"
-    if why := left_out(t, o, own=False, nothing=False):
-        what += f", left out: {why}"
-    else:
+    at random; on, it is drawn when the screen beneath was kept), from a
+    list or a screen of its own (swipe_step). It must land as backonce's
+    Back (back_landed: a keyboard that typed the key under the release, or
+    an EQ that took it as its slider, stays and fails) and set nothing: the
+    settings the screen sets as it is touched (touched_settings(): a
+    setting's own, the EQ's bands, a colour) are read before and after, and
+    one that changed fails (a swipe taken as a tap on a choice closes the
+    choices as Back does). Left out as in homeswipe, and an item that
+    opened nothing."""
+
+    def back(what: str, name: str, kind: str, o: Opened) -> str:
+        names = touched_settings(name, kind, o)
+        before = read_settings(t, names)
+        if unread := [k for k in names if k not in before]:
+            t.note(f"{what}: no setting {', '.join(unread)} to compare")
         t.keys(f"{t.back_swipe} {SWIPE_WAIT_MS}")
-        back_landed(t, n.name, n.kind, o.shown, f"{what}, swiped back")
-    restore(t)
-    return what
+        after = read_settings(t, before)
+        back_landed(t, name, kind, o.shown, f"{what}, swiped back")
+        for k, v in before.items():
+            if k in after and after[k] != v:
+                t.fail(f"{what}, swiped back: it set {k} from {v!r} to {after[k]!r}")
+        return what
+
+    return swipe_step(t, back, nothing=False)
+
+
+@rockbox_scenario("pullswipe", area="ui", weight=4, needs={TOUCH_GESTURES})
+def pullswipe(t: RockboxTorture) -> str | None:
+    """The pull down from the top edge (pull_swipe), music playing, must
+    give Now Playing from any screen a menu opens outside plugins (the
+    lists and screens of their own homeswipe opens: swipe_step), with
+    Screen Transitions on (Now Playing drops in) or off, at random. Left
+    out: what homeswipe leaves out, and the keyboard (KEYBOARD_ITEMS), where
+    a pull does nothing by design. Skipped when nothing plays (no library,
+    or a screen that stopped it): the pull has no Now Playing to give."""
+
+    def pull(what: str, name: str, _kind: str, o: Opened) -> str:
+        if o.own_screen and KEYBOARD_ITEMS.search(name):
+            return f"{what}, left out: the keyboard, where a pull does nothing"
+        if t.health().num("audio") not in (AUDIO_PLAYING, AUDIO_PAUSED):
+            return t.skip(f"{what}: nothing playing")
+        t.keys(f"{t.pull_swipe} {SWIPE_WAIT_MS}")
+        if (after := t.health().num("act")) != ACT_WPS:
+            t.fail(f"{what}: the pull down left act {after} ({t.screen('pull')})")
+        return what
+
+    return swipe_step(t, pull, nothing=True)
 
 
 # ---------------------------------------------------------------- the card and USB

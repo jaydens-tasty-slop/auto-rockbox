@@ -562,36 +562,48 @@ def test_homedeep() -> None:
 @dataclass
 class Item:
     """A menu item in MenuUI: what its Select opens (a list of ITEMS, a
-    screen of its own that draws no list, nothing, a plugin, or "toggle":
-    its value changed in place, an item shown after it)"""
+    screen of its own that draws no list, the keyboard or the recording
+    screen, also screens of their own, nothing, a plugin, or "toggle": its
+    value changed in place, an item shown after it). SETTING: the config
+    name of the setting its choices set, or that its screen of its own sets
+    as it is touched."""
     name: str
     opens: str = "list"
     items: list[Item] = field(default_factory=list)
+    setting: str = ""
 
 
 MENUS = Item("Rockbox", items=[
     Item("Files", items=[Item("Music", "nothing")]),
     Item("Settings", items=[
-        Item("Sound Settings", items=[Item("Graphical EQ", "own"),
-                                      Item("Precut", items=[Item("0 dB", "nothing")])]),
+        Item("Sound Settings", items=[
+            Item("Graphical EQ", "own", setting="eq filter 0"),
+            Item("Precut", items=[Item("0 dB", "nothing")], setting="eq precut")]),
         Item("General Settings", items=[Item("Display", items=[Item("Brightness", items=[
-            Item("10", "nothing")])])]),
+            Item("10", "nothing")], setting="brightness")])]),
         Item("Shuffle Now", "nothing"),
-        Item("Bluetooth: Off", "toggle")]),
+        Item("Bluetooth: Off", "toggle"),
+        Item("Time & Date", items=[Item("Time Format", items=[Item("24 Hour", "nothing")]),
+                                   Item("Set Time/Date", "own")]),
+        Item("Save .cfg File", "keyboard")]),
     Item("System", items=[
         Item("Rockbox Info", items=[Item("Version", "nothing")]),
         Item("Credits", "plugin"),
         Item("Debug (Keep Out!)", items=[
             Item("View OS stacks", "own"),
-            Item("View battery", items=[Item("3.9 V", "nothing")])])])])
-# MENUS as `menutree` names it (a setting's config name after its own)
+            Item("View battery", items=[Item("3.9 V", "nothing")])])]),
+    Item("Recording", "recording")])
+# MENUS as `menutree` names it (a setting's config name after its own; no
+# further into a function item's own list)
 MENUS_TREE = {"0": "V Files", "1": "V Settings", "1.0": "M Sound Settings",
               "1.0.0": "F Graphical EQ", "1.0.1": "S Precut eq precut",
               "1.1": "M General Settings", "1.1.0": "M Display",
               "1.1.0.0": "S Brightness brightness", "1.2": "F Shuffle Now",
-              "1.3": "F Bluetooth: Off", "2": "V System", "2.0": "F Rockbox Info",
-              "2.1": "F Credits", "2.2": "F Debug (Keep Out!)"}
-STROKES = ("@64:150>64:20", "@5:80>120:80")     # home and back on the fake's 128x160 panel
+              "1.3": "F Bluetooth: Off", "1.4": "F Time & Date", "1.5": "F Save .cfg File",
+              "2": "V System", "2.0": "F Rockbox Info", "2.1": "F Credits",
+              "2.2": "F Debug (Keep Out!)", "3": "V Recording"}
+# home, back and pull on the fake's 128x160 panel
+STROKES = ("@64:150>64:20", "@5:80>120:80", "@64:2>64:120")
 
 
 def menus_tree(*paths: str) -> list[rt.MenuNode]:
@@ -600,28 +612,50 @@ def menus_tree(*paths: str) -> list[rt.MenuNode]:
 
 
 class MenuUI:
-    """MENUS as `keys`, `sel` and `health` see them: Down moves the
+    """MENUS as `keys`, `sel`, `set` and `health` see them: Down moves the
     selection, Select opens the selected item, Back (Left, Left held, the
-    back stroke) closes the top screen and Home (UL, the home stroke) gives
-    the main menu, its first item selected. A Back in a list goes one level
+    back stroke) closes the top screen, Home (UL, the home stroke) gives
+    the main menu, its first item selected, and the pull stroke Now Playing
+    while music plays (but in the keyboard). A Back in a list goes one level
     up (BACK "up"), two ("skip") or nowhere ("stay"); a screen of its own
-    takes a Left tap as a value step with OWN_TAP (a pad's EQ). `sel` names
-    the list on top; a screen of its own leaves its opener's there."""
+    takes a Left tap as a value step with OWN_TAP (a pad's EQ). With SLIPS,
+    as before gesture-fixes, screens of their own take the home and back
+    strokes as their own touches (the EQ sets its band, the keyboard types:
+    they stay) and ignore the pull; with TAPS a setting's choices take the
+    back stroke as a tap on the selected choice (set, and closed as by
+    Back). `sel` names the list on top; a screen of its own leaves its
+    opener's there. The recording screen stops playback."""
 
     def __init__(self, dev: DevShell, back: str = "up", own_tap: bool = False,
-                 strokes: tuple[str, str] = STROKES) -> None:
+                 strokes: tuple[str, str, str] = STROKES, *, slips: bool = False,
+                 taps: bool = False) -> None:
         self.dev, self.back, self.own_tap = dev, back, own_tap
-        self.home_stroke, self.back_stroke = strokes
+        self.home_stroke, self.back_stroke, self.pull_stroke = strokes
+        self.slips, self.taps = slips, taps
         self.root = copy.deepcopy(MENUS)
         self.stack: list[list[Any]] = [[self.root, 0]]     # [list, selected index]
         self.own: Item | None = None
-        self.plugin = False
+        self.plugin = self.wps = False
         self.draws = 0
+        self.settings = {"eq precut": "-10", "brightness": "8",
+                         **dict.fromkeys(rt.EQ_FILTERS, "2, 32, 7, 0")}
 
     def press(self, k: str) -> None:
         lst, at = self.stack[-1]
-        if k in ("UL", self.home_stroke):
-            self.stack, self.own, self.plugin = [[self.root, 0]], None, False
+        if k == self.pull_stroke:
+            if self.dev.audio in (1, 3) and not self.plugin and not (
+                    self.own and (self.own.opens == "keyboard" or self.slips)):
+                self.stack, self.own, self.wps = [[self.root, 0]], None, True
+                self.draws += 1
+        elif self.slips and self.own and k in (self.home_stroke, self.back_stroke):
+            if self.own.setting:
+                self.settings[self.own.setting] = "slipped"
+        elif self.taps and k == self.back_stroke and not self.own and lst.setting:
+            self.settings[lst.setting] = lst.items[at].name
+            del self.stack[-1]
+            self.draws += 1
+        elif k in ("UL", self.home_stroke):
+            self.stack, self.own, self.plugin, self.wps = [[self.root, 0]], None, False, False
             self.draws += 1
         elif k in ("L", "L*", self.back_stroke):
             if self.own and not (k == "L" and self.own_tap):
@@ -630,7 +664,7 @@ class MenuUI:
             elif not self.own and self.back != "stay":
                 del self.stack[max(1, len(self.stack) - (2 if self.back == "skip" else 1)):]
                 self.draws += 1
-        elif self.own or self.plugin:
+        elif self.own or self.plugin or self.wps:
             pass
         elif k in ("D", "U"):
             self.stack[-1][1] = (at + (1 if k == "D" else -1)) % len(lst.items)
@@ -639,8 +673,10 @@ class MenuUI:
             item = lst.items[at]
             if item.opens == "list":
                 self.stack.append([item, 0])
-            elif item.opens == "own":
+            elif item.opens in ("own", "keyboard", "recording"):
                 self.own = item
+                if item.opens == "recording":
+                    self.dev.audio, self.dev.path = 0, "-"
             elif item.opens == "toggle":
                 item.name = item.name.replace("Off", "On")
                 lst.items.insert(at + 1, Item("Bluetooth Devices", "nothing"))
@@ -657,26 +693,31 @@ class MenuUI:
             lst, at = self.stack[-1]
             return [f"sel {at}/{len(lst.items)} draw {self.draws} | {lst.name} | "
                     f"{lst.items[at].name}"]
-        self.dev.act = (rt.ACT_PLUGIN if self.plugin else 6 if self.own or len(self.stack) > 1
-                        else rt.ACT_MAINMENU)
+        if line.startswith("set ") and (setting := line[4:]) in self.settings:
+            return [f"{setting}: {self.settings[setting]}"]
+        recording = self.own is not None and self.own.opens == "recording"
+        self.dev.act = (rt.ACT_PLUGIN if self.plugin else rt.ACT_WPS if self.wps
+                        else rt.ACT_RECORDING if recording
+                        else 6 if self.own or len(self.stack) > 1 else rt.ACT_MAINMENU)
         return DevShell.answer(self.dev, line)
 
 
 def menu_step(name: str, tree: list[rt.MenuNode], seed: int = 1,
               features: frozenset[str] = frozenset(), *, back: str = "up",
-              own_tap: bool = False, strokes: tuple[str, str] = STROKES
-              ) -> tuple[list[str], str, list[str]]:
+              own_tap: bool = False, strokes: tuple[str, str, str] = STROKES,
+              slips: bool = False, taps: bool = False) -> tuple[list[str], str, list[str]]:
     """Scenario NAME's problems, note and commands, with the menu tree TREE
-    over MenuUI (BACK, OWN_TAP, STROKES: its options) on a player with
-    FEATURES too and the strokes STROKES"""
+    over MenuUI (BACK, OWN_TAP, STROKES, SLIPS, TAPS: its options) on a
+    player with FEATURES too and the strokes STROKES"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         s.features |= features
         s.tree = tree
-        model = MenuUI(p.dev, back, own_tap, strokes)
+        model = MenuUI(p.dev, back, own_tap, strokes, slips=slips, taps=taps)
         sent = len(p.dev.sent)
         with mock.patch.object(p.dev, "answer", model.reply), \
                 mock.patch.object(FakeTorture, "home_swipe", STROKES[0]), \
                 mock.patch.object(FakeTorture, "back_swipe", STROKES[1]), \
+                mock.patch.object(FakeTorture, "pull_swipe", STROKES[2]), \
                 mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
             out = step_outcome(s, name, seed)
         return out.problems, out.note, p.dev.sent[sent:]
@@ -688,14 +729,15 @@ def test_back_and_swipe_scenarios_registered() -> None:
     gets the Screen Transitions .cfgs"""
     ws = Workspace(Path("/nonexistent"))
     plain = FakeTorture(FakePlayer(ws), Path("x.elf"))
+    all_swipes = {"homeswipe", "backswipe", "pullswipe"}
     assert {"backonce", "backdeep"} <= set(engine.scenarios_for(plain))
-    assert not {"homeswipe", "backswipe"} & set(engine.scenarios_for(plain))
+    assert not all_swipes & set(engine.scenarios_for(plain))
     assert not set(rt.GESTURE_CFGS) & set(plain.cfgs())
-    for have, swipes in (({rt.TOUCH_GESTURES}, {"backswipe"}),
-                         ({rt.TOUCH_GESTURES, rt.HOME_ANYWHERE}, {"homeswipe", "backswipe"})):
+    for have, swipes in (({rt.TOUCH_GESTURES}, {"backswipe", "pullswipe"}),
+                         ({rt.TOUCH_GESTURES, rt.HOME_ANYWHERE}, all_swipes)):
         with mock.patch.object(FakeTorture, "features", frozenset(have)):
             s = FakeTorture(FakePlayer(ws), Path("x.elf"))
-        assert {"homeswipe", "backswipe"} & set(engine.scenarios_for(s)) == swipes
+        assert all_swipes & set(engine.scenarios_for(s)) == swipes
         assert set(rt.GESTURE_CFGS) <= set(s.cfgs())
 
 
@@ -751,15 +793,18 @@ def test_backdeep() -> None:
     assert text.endswith(", 3 Backs") and cmds.count("keys L 1500") == 3, (text, cmds)
 
 
+GESTURES = frozenset({rt.TOUCH_GESTURES, rt.HOME_ANYWHERE})
+SWIPES = ("homeswipe", "backswipe", "pullswipe")       # in STROKES' order
+
+
 def test_swipes() -> None:
-    """homeswipe and backswipe: the target's stroke for Home or Back, with
-    Screen Transitions on or off at random (the step says which, the
-    settings put back after); a stroke the screen ignored fails; a screen
-    of its own is left out"""
-    gestures = frozenset({rt.TOUCH_GESTURES, rt.HOME_ANYWHERE})
+    """homeswipe, backswipe and pullswipe: the target's stroke for Home,
+    Back or Now Playing, with Screen Transitions on or off at random (the
+    step says which, the settings put back after); a stroke the screen
+    ignored fails; a list and a screen of its own are judged alike"""
     modes = set()
     for seed in range(1, 9):
-        problems, text, cmds = menu_step("homeswipe", menus_tree("1.0.1"), seed, gestures)
+        problems, text, cmds = menu_step("homeswipe", menus_tree("1.0.1"), seed, GESTURES)
         drawn = text.startswith("drawn (Screen Transitions on)")
         modes.add(drawn)
         assert problems == [] and f"keys {STROKES[0]} {rt.SWIPE_WAIT_MS}" in cmds, (problems, cmds)
@@ -767,19 +812,112 @@ def test_swipes() -> None:
         assert anim == [f"cfg /rbtest/{'t_anim' if drawn else 't_noanim'}.cfg"], anim
         assert [c for c in cmds if c.startswith("cfg ")][-1] == "cfg /rbtest/t_base.cfg", cmds
     assert modes == {True, False}
-    problems, _, _ = menu_step("homeswipe", menus_tree("1.0.1"), features=gestures,
-                               strokes=("", STROKES[1]))
+    problems, _, _ = menu_step("homeswipe", menus_tree("1.0.1"), features=GESTURES,
+                               strokes=("", *STROKES[1:]))
     assert any("the swipe up left act 6" in q for q in problems), problems
-    problems, text, cmds = menu_step("homeswipe", menus_tree("1.0.0"), features=gestures)
-    assert problems == [] and "left out: a screen of its own" in text, text
-    assert not any(STROKES[0] in c for c in cmds)
-    problems, text, cmds = menu_step("backswipe", menus_tree("1.0.1"), features=gestures)
-    assert problems == [] and f"keys {STROKES[1]} {rt.SWIPE_WAIT_MS}" in cmds, (problems, cmds)
-    problems, _, _ = menu_step("backswipe", menus_tree("1.0.1"), features=gestures,
-                               strokes=(STROKES[0], ""))
+    problems, _, _ = menu_step("backswipe", menus_tree("1.0.1"), features=GESTURES,
+                               strokes=(STROKES[0], "", STROKES[2]))
     assert any("swiped back: no list drawn after it" in q for q in problems), problems
-    problems, text, _ = menu_step("backswipe", menus_tree("1.0.0"), features=gestures)
-    assert problems == [] and "left out: a screen of its own" in text, text
+    problems, _, _ = menu_step("pullswipe", menus_tree("1.0.1"), features=GESTURES,
+                               strokes=(*STROKES[:2], ""))
+    assert any("the pull down left act 6" in q for q in problems), problems
+    # a list, the EQ, the keyboard: each gesture taken (but the keyboard's pull)
+    for path in ("1.0.1", "1.0.0", "1.5"):
+        for name, stroke in zip(SWIPES, STROKES, strict=True):
+            if (name, path) == ("pullswipe", "1.5"):
+                continue                # test_swipes_left_out
+            problems, text, cmds = menu_step(name, menus_tree(path), features=GESTURES)
+            assert problems == [] and "left out" not in text, (name, path, problems, text)
+            assert f"keys {stroke} {rt.SWIPE_WAIT_MS}" in cmds, cmds
+
+
+def test_swipes_left_out() -> None:
+    """The swipes leave out the recording screen (its edges are its own) and
+    a plugin; the pull the keyboard too (it does nothing there), and is
+    skipped with nothing playing; no stroke is sent then"""
+    cases = [(name, "3", "left out: the recording screen") for name in SWIPES]
+    cases += [(name, "2.1", "left out: a plugin") for name in SWIPES]
+    cases += [("pullswipe", "1.5", "left out: the keyboard, where a pull does nothing")]
+    for name, path, note in cases:
+        problems, text, cmds = menu_step(name, menus_tree(path), features=GESTURES)
+        assert problems == [] and note in text, (name, path, problems, text)
+        assert not any(s in c for c in cmds for s in STROKES), cmds
+    with mock.patch.object(FakeTorture, "library_track", return_value=None):
+        problems, text, cmds = menu_step("pullswipe", menus_tree("1.0.1"), features=GESTURES)
+    assert problems == [] and text.startswith("skipped: ") and text.endswith(": nothing playing")
+    assert not any(STROKES[2] in c for c in cmds)
+    assert [c for c in cmds if c.startswith("cfg ")][-1] == "cfg /rbtest/t_base.cfg", cmds
+
+
+def test_swipes_before_gesture_fixes() -> None:
+    """Screens of their own that took the strokes as their own touches (the
+    keyboard typed, the EQ set its band; both stayed) and ignored the pull
+    fail every swipe; the EQ's band set by the Back fails it twice"""
+    for path in ("1.0.0", "1.5"):
+        problems, _, _ = menu_step("homeswipe", menus_tree(path), features=GESTURES, slips=True)
+        assert any("the swipe up left act 6" in q for q in problems), (path, problems)
+        problems, _, _ = menu_step("backswipe", menus_tree(path), features=GESTURES, slips=True)
+        assert any("swiped back: no list drawn after it" in q for q in problems), problems
+        assert any("it set eq filter 0 from '2, 32, 7, 0' to 'slipped'" in q
+                   for q in problems) == (path == "1.0.0"), (path, problems)
+    problems, _, _ = menu_step("pullswipe", menus_tree("1.0.0"), features=GESTURES, slips=True)
+    assert any("the pull down left act 6" in q for q in problems), problems
+
+
+def test_backswipe_settings() -> None:
+    """backswipe reads the settings the screen sets as it is touched before
+    and after the stroke (`set NAME`): a setting's choices that took the
+    stroke as a tap on a choice closed as on Back, but set it, and fail; a
+    screen that sets nothing reads none"""
+    problems, _, cmds = menu_step("backswipe", menus_tree("1.0.1"), features=GESTURES)
+    reads = [i for i, c in enumerate(cmds) if c == "set eq precut"]
+    stroke = cmds.index(f"keys {STROKES[1]} {rt.SWIPE_WAIT_MS}")
+    assert problems == [] and len(reads) == 2 and reads[0] < stroke < reads[1], (problems, cmds)
+    problems, _, _ = menu_step("backswipe", menus_tree("1.0.1"), features=GESTURES, taps=True)
+    assert len(problems) == 1 and problems[0].endswith(
+        "swiped back: it set eq precut from '-10' to '0 dB'"), problems
+    problems, _, cmds = menu_step("backswipe", menus_tree("1.0.0"), features=GESTURES)
+    assert problems == [] and [c for c in cmds if c.startswith("set ")] == \
+        [f"set {f}" for f in rt.EQ_FILTERS] * 2, cmds
+    problems, _, cmds = menu_step("backswipe", menus_tree("1.5"), features=GESTURES)
+    assert problems == [] and not any(c.startswith("set ") for c in cmds), cmds
+
+
+def test_touched_settings() -> None:
+    """A setting's config name is its menu tree name after the text its list
+    shows; a screen of its own's by its item's name; none otherwise"""
+    def opened(shown: str) -> rt.Opened:
+        sel = rt.Sel(1, 3, 10, shown, "Sound Settings")
+        return rt.Opened(6, sel, rt.Sel(0, 2, 11, "0 dB", shown))
+    assert rt.touched_settings("Precut eq precut", "S", opened("Precut")) == ("eq precut",)
+    assert rt.touched_settings("Prevent Track Skipping prevent track skip", "S",
+                               opened("Prevent Track Skipping")) == ("prevent track skip",)
+    assert rt.touched_settings("Precut eq precut", "S", opened("Pre")) == ()
+    assert rt.touched_settings("Graphical EQ", "F", opened("Graphical EQ")) == rt.EQ_FILTERS
+    assert rt.touched_settings("Foreground Colour", "F", opened("Foreground Colour")) == \
+        ("foreground color",)
+    assert rt.touched_settings("Rockbox Info", "F", opened("Rockbox Info")) == ()
+    assert rt.parse_setting(["eq precut: -10", "ok"], "eq precut") == "-10"
+    assert rt.parse_setting(["foreground color: FFFFFF"], "foreground color") == "FFFFFF"
+    assert rt.parse_setting(["err set"], "eq precut") is None
+
+
+def test_swipes_inner_screen() -> None:
+    """In some steps the swipes open a screen inside a function item's own
+    list, which the menu tree doesn't hold (Time & Date > Set Time/Date):
+    Back lands on that list with it selected; Home and the pull leave it"""
+    with mock.patch.object(rt, "SWIPE_INNER_P", 1.0):
+        for name, stroke in zip(SWIPES, STROKES, strict=True):
+            problems, text, cmds = menu_step(name, menus_tree("1.4"), features=GESTURES)
+            assert problems == [] and "1.4 F Time & Date > Set Time/Date: act 6" in text, \
+                (name, problems, text)
+            assert f"keys {stroke} {rt.SWIPE_WAIT_MS}" in cmds, cmds
+        with mock.patch.object(rt, "SWIPE_INNER", {"Time & Date": "Set Alarm"}):
+            problems, text, _ = menu_step("backswipe", menus_tree("1.4"), features=GESTURES)
+        assert problems == [] and text.endswith("no Set Alarm in Time & Date's list"), text
+    with mock.patch.object(rt, "SWIPE_INNER_P", 0.0):
+        problems, text, _ = menu_step("backswipe", menus_tree("1.4"), features=GESTURES)
+    assert problems == [] and text.endswith("1.4 F Time & Date: act 6"), text
 
 
 def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True

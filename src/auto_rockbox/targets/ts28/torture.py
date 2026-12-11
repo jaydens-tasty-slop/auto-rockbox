@@ -31,17 +31,20 @@ class Ts28Torture(Ts17Torture):
 
     # the alarm's wake from power-off proven with USB in (2026-11-19);
     # Home from any screen a menu opens (HAVE_UI_TRANSITIONS, ts28 b4e0a85e);
-    # the edges' swipes (ts28 3bbefd7a)
+    # the edges' swipes (ts28 3bbefd7a), on screens of their own too and the
+    # pull from every screen a menu opens (gesture-fixes, 51afe8c0)
     features = Ts17Torture.features | {AMP, ALARM_WAKE, HOME_ANYWHERE, TOUCH_GESTURES}
-    # The swipes as key-script drags (150 ms, ~1400 px/s), each starting in
-    # its edge's zone (apps/gui/transition.c: the scroll threshold, 16 px at
-    # 160 dpi; edge_zone() two of them, back_zone() two and a half): Home up
-    # from the bottom strip (y >= 288), Back rightwards from x < 40 outside
-    # that strip's corners. Let go, each is taken past 24 px or flung over
-    # 500 px/s (swipe_taken()); a Back drawn along past a quarter of the
-    # panel or over 250 px/s (transition_swipe_back()).
+    # The swipes as key-script drags (150 ms, ~1300-1400 px/s), each starting
+    # in its edge's zone (apps/gui/transition.c: the scroll threshold, 16 px
+    # at 160 dpi; edge_zone() two of them, back_zone() two and a half): Home
+    # up from the bottom strip (y >= 288), Back rightwards from x < 40
+    # outside that strip's corners, Now Playing pulled down from the top
+    # strip (y < 32; while something plays). Let go, each is taken past 24 px
+    # or flung over 500 px/s (swipe_taken()); a Back drawn along past a
+    # quarter of the panel or over 250 px/s (transition_swipe_back()).
     home_swipe: ClassVar[str] = "@120:310>120:120"
     back_swipe: ClassVar[str] = "@10:160>200:160"
+    pull_swipe: ClassVar[str] = "@120:4>120:200"
     key_map: ClassVar[Mapping[str, str]] = {
         "UL": "B+",                     # Home: Back held, the main menu
         "S+": "M", "S*": "M",           # the context menu
