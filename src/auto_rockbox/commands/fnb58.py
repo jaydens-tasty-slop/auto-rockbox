@@ -12,7 +12,6 @@ from pathlib import Path
 from types import FrameType
 
 from .. import fnb58, registry, usbport
-from ..errors import UsageError
 from ..lock import DeviceBusy, DeviceLock, lease
 from ..registry import Context, arg, command, group
 
@@ -25,11 +24,13 @@ def _interrupt(signum: int, frame: FrameType | None) -> None:
 
 def _lease(ctx: Context, player: str | None) -> DeviceLock:
     """The meter's lease, naming PLAYER as the one on the meter: while it is
-    held, that target's USB port is the meter's ([fnb58] port)"""
+    held, the target whose `player` (default: its name) is PLAYER, in any
+    workspace, has the meter's USB port ([fnb58] port)"""
     if player is not None:
-        if player not in registry.targets():
-            raise UsageError(f"--player {player}: no such target "
-                             f"({', '.join(registry.targets())})")
+        here = {t(ctx.ws).player for t in registry.targets().values()}
+        if player not in here:
+            print(f"note: no target here is player {player} ({', '.join(sorted(here))}); "
+                  "another workspace's may be", file=sys.stderr)
         if usbport.meter(ctx.ws) is None:
             print(f"note: no [fnb58] port, so {player}'s USB port stays its own",
                   file=sys.stderr)
@@ -101,7 +102,8 @@ def log(ctx: Context, args: Namespace) -> int:
 
 
 PLAYER_ARG = arg("--player", metavar="NAME",
-                 help="the target on the meter: its USB port is [fnb58] port meanwhile")
+                 help="the player on the meter (a target's `player`, default its name): "
+                      "its USB port is [fnb58] port meanwhile")
 
 command("fnb58 read", target=False, help="one mean reading", args=[
     PLAYER_ARG,

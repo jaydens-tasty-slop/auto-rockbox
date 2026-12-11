@@ -14,7 +14,6 @@ from unittest import mock
 
 from auto_rockbox import recovery_request, usbport
 from auto_rockbox.commands import fnb58 as fnb58_cmd
-from auto_rockbox.errors import UsageError
 from auto_rockbox.lock import lease, leased_to
 from auto_rockbox.registry import Context
 from auto_rockbox.shell import NoShell, Shell
@@ -203,9 +202,17 @@ class Bench(unittest.TestCase):
         yp3 = Yp3(Workspace(self.root, ws.data | {"targets": {"yp3": {"usb_port": "5-3.1"}}}))
         with fnb58_cmd._lease(Context(ws), "yp3"):
             assert yp3.usb_port == "5-3.6", yp3.usb_port
+        # boards sharing the yp3 target: only the named one moves
+        s_ws = {"targets": {"yp3": {"usb_port": "5-3.3", "player": "yp3-s"}}}
+        yp3s = Yp3(Workspace(self.root, ws.data | s_ws))
+        with fnb58_cmd._lease(Context(ws), "yp3-s"):
+            assert yp3s.usb_port == "5-3.6" and yp3.usb_port == "5-3.1"
+        with fnb58_cmd._lease(Context(ws), "yp3"):
+            assert yp3s.usb_port == "5-3.3"
         assert yp3.usb_port == "5-3.1", yp3.usb_port
-        with self.assertRaises(UsageError):
-            fnb58_cmd._lease(Context(ws), "nosuch")
+        # a name no target here has (another workspace's player): a note, no move
+        with fnb58_cmd._lease(Context(ws), "nosuch"):
+            assert yp3.usb_port == "5-3.1" and yp3s.usb_port == "5-3.3"
 
     def test_recovery_request(self) -> None:
         sent = FakeDevice(5, (3, 4), 14)

@@ -129,11 +129,19 @@ class Target(ABC):
     def usb_port(self) -> str | None:
         """The player's USB port now (sysfs name, e.g. "5-3.1.2"), the only
         one its tools talk to: config `usb_port`, or the meter's port while
-        the meter's lease names this player (usbport.meter); None: unpinned"""
+        the meter's lease names this player (self.player, usbport.meter);
+        None: unpinned"""
         m = usbport.meter(self.ws)
-        if m and m.player == self.name:
+        if m and m.player == self.player:
             return m.port
         return self.conf.string("usb_port", "") or None
+
+    @property
+    def player(self) -> str:
+        """This player's name on the bench: config `player`, default the
+        target's name. Boards that share a target (the SL6801s, each in its own
+        workspace) need their own, or one meter lease would move them all."""
+        return self.conf.string("player", "") or self.name
 
     def usb_device(self, vid: int, pid: int) -> usb.core.Device:
         """The player's VID:PID device: the one on its port when pinned, and

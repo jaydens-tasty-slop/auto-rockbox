@@ -91,6 +91,9 @@ class Yp3(Target):
                        chip there is refused; pinned, the device lock is the
                        port's (usb-PORT) and `lock` is not used (default: none:
                        the one 301a:2800 on the bus, refusing two)
+        player         this board's name on the bench (default "yp3"): each SL6801
+                       board's workspace sets its own ("yp3-s", "yp3-t28m"), which
+                       `arb fnb58 log --player` names to move it to the meter's port
         bt_address     the player's BD_ADDR: torture's bt-* scenarios (with
                        [bluetooth] sink and adapter) and `bt-peer hid`; default none
         menu_coverage = "<paths.build>/menu-coverage-yp3.json"
