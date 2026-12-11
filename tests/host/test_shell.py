@@ -19,3 +19,11 @@ def test_hung_up_port() -> None:
     r = Shell("fake", "0", "0")._talk(ours.fileno(), "health", 30, None)
     ours.close()
     assert r.timed_out and not r.ok and time.monotonic() - t0 < 5
+
+
+def test_shell_lock_per_port() -> None:
+    """Pinned, each port's shell has its own lock; unpinned, the config's file"""
+    assert Shell("yp3", "1209", "0001", usb_port=lambda: "5-3.3").lock().path.name \
+        == "auto-rockbox-usb-5-3.3-shell.lock"
+    assert Shell("yp3", "1209", "0001", lock_file="yp3dev-sh.lock").lock().path.name \
+        == "yp3dev-sh.lock"

@@ -83,6 +83,10 @@ class Shell:
         return p
 
     def lock(self) -> DeviceLock:
+        """Pinned, one per USB port (usb-PORT-shell), like Target.lock: two
+        players of one chip run their shells at once. Unpinned, LOCK_FILE."""
+        if port := self.usb_port():
+            return DeviceLock(f"usb-{port}-shell")
         return DeviceLock(f"{self.name}-shell", file=self.lock_file)
 
     def hold(self) -> Session:
