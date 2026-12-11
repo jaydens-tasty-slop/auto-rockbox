@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
-from ...suites.rockbox_torture import BT_HID, HOME_ANYWHERE, TOUCH_GESTURES, image_has
+from ...suites.rockbox_torture import BT_HID, HOME_ANYWHERE, MAIN_MENU, TOUCH_GESTURES, image_has
 from ...suites.torture import player_suite
 from ...target import Target
 from ..ts28.torture import Ts28Torture
@@ -56,6 +56,9 @@ class Yp3T28mTorture(Yp3Torture):
     wps_up_swipe: ClassVar[str] = Ts28Torture.wps_up_swipe
     wps_back_key: ClassVar[str] = Ts28Torture.wps_back_key
     key_map: ClassVar[Mapping[str, str]] = Ts28Torture.key_map
+    # No database (config/yp3.h leaves HAVE_TAGCACHE out of the T28M for
+    # heap): no Database in the main menu, db and dbdeep skip
+    main_menu: ClassVar[tuple[str, ...]] = tuple(i for i in MAIN_MENU if i != "database")
     playing_key_map: ClassVar[Mapping[str, str]] = Ts28Torture.playing_key_map
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:

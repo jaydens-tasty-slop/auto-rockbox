@@ -44,9 +44,9 @@ def test_capabilities() -> None:
 
 def test_key_scripts() -> None:
     t = _target()
-    for ok in ("9000 B S M V v P+", "BM", "S* V+++", "@120:160", "@120:300>120:40+ 500 @5:5"):
+    for ok in ("9000 B S M V v B+", "BM", "S* V+++", "@120:160", "@120:300>120:40+ 500 @5:5"):
         t.check_keys(ok)
-    for bad in ("U", "D L R", "b", "@240:10", "@10:320"):
+    for bad in ("U", "D L R", "b", "P", "@240:10", "@10:320"):
         try:
             t.check_keys(bad)
         except KeyScriptError:

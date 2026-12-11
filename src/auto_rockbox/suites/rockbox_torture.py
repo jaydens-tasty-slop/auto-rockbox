@@ -206,6 +206,7 @@ LIBRARY_LS = 12                 # and the listings it may take
 # The player
 MAIN_MENU = ("files", "database", "resume", "settings", "recording", "fm",
              "playlists", "plugins", "system", "shortcuts")    # root_menu.c's order
+NO_DATABASE = "no database in this build (main_menu)"
 # enum current_activity (misc.h), `health` act
 ACT_MAINMENU, ACT_RECORDING, ACT_FM, ACT_DATABASE, ACT_PLUGIN = 1, 3, 4, 8, 14
 ACT_WPS = 2
@@ -3128,7 +3129,8 @@ def menus(t: RockboxTorture) -> str:
     must bring the main menu back (no screen that traps the keys)"""
     t.music()
     # not Plugins: a game started by random keys need not quit on Back
-    item = t.rng.choice(["files", "database", "settings", "playlists", "system", "shortcuts"])
+    item = t.rng.choice([i for i in ("files", "database", "settings", "playlists", "system",
+                                     "shortcuts") if i in t.main_menu])
     h = t.health()
     act = t.menu(item)
     walk = " ".join(t.rng.choices(["D", "D", "U", "S", "L", "300"], k=12))
@@ -3143,6 +3145,8 @@ def menus(t: RockboxTorture) -> str:
 def dbdeep(t: RockboxTorture) -> str | None:
     """Deep into the database, Home, Database again: the next visit must
     start at the root (a stale table once spun the UI until the watchdog)"""
+    if "database" not in t.main_menu:
+        return t.skip(NO_DATABASE)
     t.music()
     h = t.health()
     act = t.menu("database")
@@ -3183,6 +3187,8 @@ def dbdeep(t: RockboxTorture) -> str | None:
 def db(t: RockboxTorture) -> str:
     """The database browsed while playing; sometimes a foreground update
     (stops playback and holds the UI until done)"""
+    if "database" not in t.main_menu:
+        return t.skip(NO_DATABASE)
     h = t.health()
     t.sh(f"play {PROBE}")
     t.keys("L L L L D S 1000 D S 1000 S 2000 L L L L")

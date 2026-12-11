@@ -35,7 +35,8 @@ class Yp3T28m(Yp3):
     # the shell's `shot` prints each pixel through LCD_PIXELFORMAT, which the
     # T28M leaves at the YP3's RGB565SWAPPED (config/yp3.h)
     lcd = Lcd(240, 320, "rgb565-swapped")
-    key_letters = "SBMVvP"
+    # no P: the Power key is Back (button-target.h), which B already presses
+    key_letters = "SBMVv"
     # The YP3's, and the touch panel (the key script's @X:Y). Not "framebuffer":
     # that reads the buffer out of RAM through the host's transport, which the
     # YP3 does not do; `shot` goes through the shell.
