@@ -1,6 +1,7 @@
 """`arb ports`: every USB device this PC sees, by port, with what it is (a
 player's boot ROM or dev build, the power meter, a disk and its card) and
-the targets pinned to it: the bench's port-to-player map. From sysfs only
+the targets pinned to it: the bench's port-to-player map. `arb cards`: the
+bench's microSD cards and where each is now. From sysfs only
 (usbport.devices); no device is opened.
 
 The workspace can name the sockets, so the map reads like the labels on
@@ -9,6 +10,19 @@ the hub; a labelled socket with nothing in it is listed too:
     [ports]
     "5-3.2" = "hub 2 (FNB58)"
     "5-4" = "PC front"
+
+and the cards, which move between players and card readers, by filesystem
+UUID (compared case-insensitively): label is the name written on the card,
+player and note are optional:
+
+    [cards]
+    "4A21-0000" = { label = "M7", player = "m7", note = "stock, exFAT" }
+
+A USB disk then shows its card wherever it is, on a reader or a player in
+USB storage mode ("[card M7]"), next to the targets that pin it
+(`[targets.NAME] card_uuid`: "(card of NAME)"); a disk neither names is an
+"(unknown card)". Both commands point out a card_uuid two targets pin, and
+a pin whose [cards] entry names another player.
 """
 
 from __future__ import annotations
@@ -20,7 +34,7 @@ from . import fnb58, usbport
 from .card import ROCKBOX_VID
 from .target import Target
 from .usbport import UsbDevice
-from .workspace import Workspace
+from .workspace import ConfigError, Workspace
 
 # Recovery modes by IDs and iSerial (None: any): the boot ROMs' own
 KINDS: dict[tuple[str, str | None], str] = {
@@ -30,21 +44,53 @@ KINDS: dict[tuple[str, str | None], str] = {
     ("10d6:10d6", None): "Actions download mode",
 }
 MASS_STORAGE = "08"                 # bInterfaceClass
+CARD_KEYS = {"label", "player", "note"}
+
+
+@dataclass(frozen=True)
+class Card:
+    """A [cards] entry: a microSD card by the name written on it"""
+
+    uuid: str                   # its filesystem UUID, as the workspace writes it
+    label: str
+    player: str = ""
+    note: str = ""
+
+
+def cards(ws: Workspace) -> dict[str, Card]:
+    """The workspace's [cards], by UUID in lower case"""
+    out: dict[str, Card] = {}
+    for uuid, e in ws.section("cards").data.items():
+        if not isinstance(e, dict) or not isinstance(e.get("label"), str) or not e["label"]:
+            raise ConfigError(f'[cards] "{uuid}": a table with label, the name on the card, '
+                              "is needed")
+        if extra := e.keys() - CARD_KEYS:
+            raise ConfigError(f'[cards] "{uuid}": {", ".join(sorted(extra))}? '
+                              "label, player and note are all a card has")
+        if not all(isinstance(e.get(k, ""), str) for k in CARD_KEYS):
+            raise ConfigError(f'[cards] "{uuid}": label, player and note are strings')
+        if other := out.get(uuid.lower()):
+            raise ConfigError(f'[cards] "{other.uuid}" and "{uuid}": one UUID twice '
+                              "(UUIDs compare case-insensitively)")
+        out[uuid.lower()] = Card(uuid, e["label"], e.get("player", ""), e.get("note", ""))
+    return out
 
 
 @dataclass
 class Bench:
-    """What the workspace and the targets say about the ports"""
+    """What the workspace and the targets say about the ports and cards"""
 
     pins: dict[str, str] = field(default_factory=dict)          # target: its usb_port
     meter: usbport.Meter | None = None
-    cards: dict[str, str] = field(default_factory=dict)         # card UUID (lower case): target
+    card_pins: dict[str, list[str]] = field(default_factory=dict)  # card UUID (lower): who pins it
+    cards: dict[str, Card] = field(default_factory=dict)        # card UUID (lower case): [cards]
     builds: dict[str, list[str]] = field(default_factory=dict)  # Rockbox USB product: targets
     labels: dict[str, str] = field(default_factory=dict)        # port: its socket's label
+    conflicts: list[str] = field(default_factory=list)          # between card_pins and cards
 
     @classmethod
     def of(cls, ws: Workspace, targets: Mapping[str, type[Target]]) -> Bench:
-        b = cls(meter=usbport.meter(ws),
+        b = cls(meter=usbport.meter(ws), cards=cards(ws),
                 labels={k: v for k, v in ws.section("ports").data.items() if isinstance(v, str)})
         for name, conf in sorted(ws.section("targets").data.items()):
             if not isinstance(conf, dict):
@@ -52,11 +98,25 @@ class Bench:
             if isinstance(port := conf.get("usb_port"), str) and port:
                 b.pins[name] = port
             if isinstance(uuid := conf.get("card_uuid"), str) and uuid:
-                b.cards[uuid.lower()] = name
+                b.card_pins.setdefault(uuid.lower(), []).append(name)
+        for key, names in sorted(b.card_pins.items()):
+            if len(names) > 1:
+                b.conflicts.append(f"{', '.join(names[:-1])} and {names[-1]} pin the same "
+                                   f"card_uuid {key.upper()}")
+            if (c := b.cards.get(key)) and c.player:
+                b.conflicts += [f"{n}'s card_uuid {key.upper()} is card {c.label}, which "
+                                f"[cards] gives to {c.player}" for n in names if n != c.player]
         for name, cls_ in targets.items():
             if cls_.usb_product:
                 b.builds.setdefault(cls_.usb_product, []).append(name)
         return b
+
+    def card(self, uuid: str) -> str:
+        """What the bench knows of the disk with filesystem UUID: its [cards]
+        label and the targets that pin it, else that it is an unknown card"""
+        c, pins = self.cards.get(uuid.lower()), self.card_pins.get(uuid.lower())
+        return " ".join(([f"[card {c.label}]"] if c else [])
+                        + ([f"(card of {', '.join(pins)})"] if pins else [])) or "(unknown card)"
 
 
 def what(d: UsbDevice, bench: Bench) -> list[str]:
@@ -74,9 +134,7 @@ def what(d: UsbDevice, bench: Bench) -> list[str]:
     if int(vid, 16) == fnb58.VID and (model := fnb58.MODELS.get(int(pid, 16))):
         out.append(model)
     if MASS_STORAGE in d.classes:
-        disks = [dev + (f" {uuid}" if uuid else "")
-                 + (f" (card of {bench.cards[uuid.lower()]})" if uuid.lower() in bench.cards
-                    else "") for dev, uuid in d.disks]
+        disks = [dev + (f" {uuid} {bench.card(uuid)}" if uuid else "") for dev, uuid in d.disks]
         out.append(f"USB disk: {', '.join(disks)}" if disks else "mass storage, no disk")
     if d.hub:
         out.append("hub")
@@ -105,4 +163,36 @@ def lines(devices: list[UsbDevice], bench: Bench) -> list[str]:
         else:
             fields.append("(nothing there)")
         out.append("  ".join(f for f in [*fields, *marks.get(port, [])] if f))
+    return out
+
+
+def card_lines(devices: list[UsbDevice], bench: Bench) -> list[str]:
+    """`arb cards`: the [cards] table by label, with where each card is now
+    (its USB port, the port's label, the block device and what holds it),
+    then, under "not in [cards]", the cards targets pin that the table
+    lacks and every USB disk with a UUID neither names"""
+    where: dict[str, list[str]] = {}            # UUID (lower case): where it is
+    uuids: dict[str, str] = {}                  # UUID (lower case): as the disk gives it
+    for d in devices:
+        for dev, uuid in d.disks:
+            if uuid:
+                label = f" [{bench.labels[d.name]}]" if d.name in bench.labels else ""
+                where.setdefault(uuid.lower(), []).append(
+                    f"{d.name}{label} {dev}" + (f' "{d.product}"' if d.product else ""))
+                uuids.setdefault(uuid.lower(), uuid)
+
+    def place(key: str) -> str:
+        return ", ".join(where.get(key, ["not on USB"]))
+
+    rows = [["LABEL", "UUID", "PLAYER", "NOTE", "WHERE"]] + [
+        [c.label, c.uuid, c.player, c.note, place(key)]
+        for key, c in sorted(bench.cards.items(), key=lambda kc: kc[1].label.lower())]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)]
+    out = ["  ".join([*(f.ljust(w) for f, w in zip(r, widths, strict=False)), r[-1]])
+           for r in rows] if bench.cards else ["no [cards] in the workspace"]
+    rest = sorted((bench.card_pins.keys() | where.keys()) - bench.cards.keys())
+    if rest:
+        out.append("not in [cards]:")
+        out += [f"  {uuids.get(key, key.upper())}  {bench.card(key)}  {place(key)}"
+                for key in rest]
     return out

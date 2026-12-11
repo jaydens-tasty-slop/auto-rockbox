@@ -109,6 +109,15 @@ the reset clears the dev log.
   `[fnb58] port` set, `arb fnb58 log --player NAME` moves NAME's port to
   the meter's while the log runs. Don't move the meter or a cable under a
   running tool: its lock is the old port's.
+- Cards move between players and the card reader, so name them by what is
+  written on them: `[ports]` labels the sockets (`"5-3.4" = "H1"`) and
+  `[cards]` the cards by filesystem UUID (`"4A21-0000" = { label = "M7",
+  player = "m7", note = "stock, exFAT" }`; player and note optional).
+  `arb ports` then shows `[card M7]` on whichever reader or player holds
+  it and `(unknown card)` on a disk neither `[cards]` nor a `card_uuid`
+  names; `arb cards` lists the cards and where each is now, then the
+  unknown disks: put a new card in the reader to read its UUID. Both point
+  out a `card_uuid` two targets pin, or one `[cards]` gives another player.
 - This PC's one Bluetooth adapter is leased the same way (`bt-radio`): one
   torture run or bt-peer command at a time may lend it to Bumble, and a
   lend waits for no other run's links (testing.md, Bluetooth peers).
