@@ -4,10 +4,12 @@ sequence number, with synthetic seconds."""
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -151,3 +153,65 @@ class TestAnalysis(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakePactl:
+    """pactl over one source: list sources (JSON), set-source-volume and
+    set-source-mute. STICKY: the source stays muted (a hardware switch)."""
+
+    def __init__(self, muted: bool, sticky: bool = False) -> None:
+        self.muted, self.sticky = muted, sticky
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        self.calls.append(argv)
+        if argv[1:3] == ["--format=json", "list"]:
+            out = json.dumps([{"name": "line.in", "mute": self.muted,
+                               "base_volume": {"value": 6554}}])
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        if argv[1] == "set-source-mute" and not self.sticky:
+            self.muted = argv[3] == "1"
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+class TestMute(unittest.TestCase):
+    """A muted source records digital silence, which reads as a stopped
+    player: capture starts unmuted and stays so"""
+
+    def test_unity_unmutes(self) -> None:
+        pactl = FakePactl(muted=True)
+        with mock.patch.object(linein.subprocess, "run", pactl):
+            base = linein.unity({"name": "line.in", "base_volume": {"value": 6554}})
+        self.assertEqual(base, 6554)
+        self.assertFalse(pactl.muted)
+        self.assertIn(["pactl", "set-source-volume", "line.in", "6554"], pactl.calls)
+
+    def test_unity_refuses_a_source_that_stays_muted(self) -> None:
+        with (mock.patch.object(linein.subprocess, "run", FakePactl(muted=True, sticky=True)),
+              self.assertRaisesRegex(linein.CaptureError, "stays muted")):
+            linein.unity({"name": "line.in"})
+
+    def test_keep_unmuted_says_so(self) -> None:
+        said: list[str] = []
+        pactl = FakePactl(muted=True)
+        with mock.patch.object(linein.subprocess, "run", pactl):
+            linein.keep_unmuted("line.in", said.append)
+            self.assertFalse(pactl.muted)
+            self.assertIn("was muted", said[0])
+            linein.keep_unmuted("line.in", said.append)
+        self.assertEqual(len(said), 1)
+
+    def test_keep_unmuted_survives_a_failed_check(self) -> None:
+        said: list[str] = []
+
+        def broken(argv: list[str], **_: object) -> None:
+            raise subprocess.CalledProcessError(1, argv)
+
+        with mock.patch.object(linein.subprocess, "run", broken):
+            linein.keep_unmuted("line.in", said.append)
+        self.assertIn("could not check", said[0])
+
+    def test_no_such_source(self) -> None:
+        with (mock.patch.object(linein.subprocess, "run", FakePactl(muted=False)),
+              self.assertRaisesRegex(linein.CaptureError, "no source other")):
+            linein.source_named("other")

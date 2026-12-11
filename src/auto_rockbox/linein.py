@@ -19,7 +19,12 @@ of an earlier run, with older stamps.
     port = "analog-input-linein"                          # with a line port
 
 The source must stay at its base volume (unity gain): a Line In source at
-100% adds up to ~60 dB and the player's output clips. The publisher sets it.
+100% adds up to ~60 dB and the player's output clips. It must also stay
+unmuted: a muted source records digital silence, which reads as a stopped
+player. The publisher (and `arb bench level-log`) sets the volume, unmutes
+the source and refuses one that stays muted; every MUTE_CHECK_S it unmutes
+the source again if something muted it (a desktop's microphone mute mutes
+every input) and says so.
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ from .workspace import Workspace
 RATE = 48000
 CHANNELS = 2
 LAG_S = 3.0                 # a second's stamp trails the player by about this
+MUTE_CHECK_S = 10           # how often a capture checks its source is still unmuted
 TONES = (1000.0, 1500.0)    # the test tone: 1 kHz left, 1.5 kHz right
 TONE_TOLERANCE_HZ = 8.0
 SILENT_DB = -60.0           # a second this quiet (RMS, left) carries nothing
@@ -79,11 +85,23 @@ def running(directory: Path) -> bool:
 
 # ---------------------------------------------------------------- capture
 
-def sources() -> list[dict[str, Any]]:
-    """The recording inputs, without the sinks' monitors"""
+def _all_sources() -> list[dict[str, Any]]:
     out = subprocess.run(["pactl", "--format=json", "list", "sources"], check=True,
                          capture_output=True, text=True).stdout
-    return [s for s in json.loads(out)
+    return json.loads(out)
+
+
+def source_named(name: str) -> dict[str, Any]:
+    """The source called NAME, a sink's monitor included"""
+    match = [s for s in _all_sources() if s["name"] == name]
+    if not match:
+        raise CaptureError(f"no source {name}:\n" + describe(sources()))
+    return match[0]
+
+
+def sources() -> list[dict[str, Any]]:
+    """The recording inputs, without the sinks' monitors"""
+    return [s for s in _all_sources()
             if not s["name"].endswith(".monitor")
             and s.get("properties", {}).get("device.class") != "monitor"
             and str(s.get("monitor_of_sink", "n/a")) in ("n/a", "4294967295", "-1", "None")]
@@ -131,11 +149,32 @@ def choose(items: list[dict[str, Any]], name: str | None,
 
 
 def unity(source: dict[str, Any]) -> int | None:
-    """Puts SOURCE at its base volume (unity gain); returns that volume"""
+    """Puts SOURCE at its base volume (unity gain), unmuted; returns that
+    volume. Refuses a source that stays muted: it would record digital
+    silence, which reads as a stopped player."""
+    name = source["name"]
     base = source.get("base_volume", {}).get("value")
     if base:
-        subprocess.run(["pactl", "set-source-volume", source["name"], str(base)], check=True)
+        subprocess.run(["pactl", "set-source-volume", name, str(base)], check=True)
+    subprocess.run(["pactl", "set-source-mute", name, "0"], check=True)
+    if source_named(name).get("mute"):
+        raise CaptureError(f"{name} stays muted after `pactl set-source-mute {name} 0`; "
+                           "unmute it (a desktop's microphone mute mutes every input)")
     return base
+
+
+def keep_unmuted(name: str, echo: Callable[[str], object]) -> None:
+    """Unmutes NAME again if something muted it mid-capture, and says so.
+    A failed check is reported, not raised: it must not end a long run."""
+    try:
+        if not source_named(name).get("mute"):
+            return
+        subprocess.run(["pactl", "set-source-mute", name, "0"], check=True)
+    except (subprocess.CalledProcessError, CaptureError, ValueError, KeyError) as e:
+        echo(f"{datetime.now():%H:%M:%S} could not check {name} is unmuted: {e}")
+        return
+    echo(f"{datetime.now():%H:%M:%S} {name} was muted (not by arb); unmuted it. Up to "
+         f"{MUTE_CHECK_S} s before this are digital silence, not the player.")
 
 
 def parec_argv(target: str, rate: int = RATE, latency_ms: int | None = None) -> list[str]:
@@ -290,6 +329,8 @@ def serve(directory: Path, history: int, *, source: str | None = None,
             pub.publish(seq, raw, datetime.now(UTC), time.monotonic() - t0)
             if seq == 1:
                 echo(f"first second in {directory / 'latest.wav'}; keeping {history} s")
+            if seq % MUTE_CHECK_S == 0:
+                keep_unmuted(src["name"], echo)
 
 
 # ---------------------------------------------------------------- reading

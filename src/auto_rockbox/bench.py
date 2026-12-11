@@ -59,11 +59,16 @@ def _now() -> datetime:
 
 # ---------------------------------------------------------------- level log
 
-def level_log(source: str, log: Path, rate: int = A2DP_RATE) -> None:
-    """Appends a level line a second (linein.level_row) until parec stops"""
+def level_log(source: str, log: Path, rate: int = A2DP_RATE,
+              echo: Callable[[str], object] = print) -> None:
+    """Appends a level line a second (linein.level_row) until parec stops.
+    SOURCE goes to unity gain, unmuted, and is kept unmuted (linein.unity)."""
+    linein.unity(linein.source_named(source))
     with log.open("a", buffering=1) as f:
         for seq, raw in enumerate(linein.parec(source, rate, latency_ms=500), 1):
             f.write(linein.level_row(_now(), seq, linein.levels(raw)))
+            if seq % linein.MUTE_CHECK_S == 0:
+                linein.keep_unmuted(source, echo)
 
 
 @dataclass(frozen=True)
