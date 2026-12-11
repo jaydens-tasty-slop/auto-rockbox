@@ -23,6 +23,7 @@ from tests.torture.fakes import DevShell, fast, mounted_at, step
 
 SHARED = {"codecs", "decode", "linein", "video", "codecmix", "shuffle", "skips", "folders",
           "longplay", "theme", "plugins", "db", "record", "fs", "sdodd", "meta", "missing", "usb",
+          "usbconfig",
           "pluginsweep", "linein-hour", "endseek",
           "menus", "monkey", "dbdeep", "recui", "fmui", "crawl", "volume",
           "lcdfill", "hang", "dac", "rtc", "rockgpt", "backonce", "backdeep"}

@@ -52,6 +52,7 @@ LEDGER = PORT / "docs/torture-runs.csv"
 
 # Every player's scenarios, and those that need a feature of the player's build
 SHARED_WEIGHTS = {"codecs": 12, "skips": 6, "plugins": 6, "fs": 4, "db": 4, "usb": 2,
+                  "usbconfig": 1,
                   "pluginsweep": 0, "linein-hour": 0, "endseek": 4,
                   "monkey": 8, "menus": 6, "dbdeep": 4, "crawl": 16, "recui": 4,
                   "fmui": 4, "rockgpt": 2, "backonce": 6, "backdeep": 4,
@@ -1090,14 +1091,16 @@ def test_night_settings() -> None:
 
 def test_on_the_meter() -> None:
     """A player whose USB port is the FNB58's leaves out the USB cycles (usb,
-    bt-disturb's) and says so in the report; on its own port it keeps them"""
+    usbconfig's session, bt-disturb's) and says so in the report; on its own
+    port it keeps them"""
     pin = {"targets": {FakePlayer.name: {"usb_port": "5-3.2"}}}
     own = FakeTorture(FakePlayer(Workspace(Path("/nonexistent"), pin)), Path("x.elf"))
     metered = FakeTorture(FakePlayer(Workspace(Path("/nonexistent"),
                                                pin | {"fnb58": {"port": "5-3.2"}})),
                           Path("x.elf"))
-    assert "usb" in engine.scenarios_for(own) and not own.on_meter
-    assert "usb" not in engine.scenarios_for(metered) and rt.USB_CYCLE not in metered.features
+    assert {"usb", "usbconfig"} <= set(engine.scenarios_for(own)) and not own.on_meter
+    assert not {"usb", "usbconfig"} & set(engine.scenarios_for(metered))
+    assert rt.USB_CYCLE not in metered.features
     assert any("On the FNB58 (USB port 5-3.2)" in ln for ln in metered.report_lines())
 
 
@@ -1848,3 +1851,131 @@ def test_stack_peaks_keep_the_runs_highest() -> None:
     assert s.add(["  thread 3 dev shell      prio 10/10 stack peak 95%"]) == []
     assert s.line() == "Stack peaks (% used, the run's highest): dev shell 95, main 41"
     assert rt.StackPeaks().line() is None
+
+
+# ---------------------------------------------------------------- usbconfig
+
+USB_CONFIG = {"scrollbar": ("off", "left", "right")}
+USB_CONFIG_NOTE = re.compile(r"scrollbar: (\w+) -> (\w+) in config\.cfg\.new over USB: \2 after "
+                             r"the session")
+
+
+def usbconfig_step(s: rt.RockboxTorture, reloads: bool = True) -> engine.Outcome:
+    """usbconfig on the fake card, the build's symbol taken as there
+    (RELOADS), only the scrollbar to change"""
+    with (mock.patch.object(rt.card, "find", return_value=None),
+          mock.patch.object(rt.card, "wait", return_value=Path("/dev/sdz1")),
+          mock.patch.object(rt, "reloads_config", return_value=reloads),
+          mock.patch.dict(rt.USB_CONFIG_SETTINGS, USB_CONFIG, clear=True)):
+        return step_outcome(s, "usbconfig")
+
+
+def test_usbconfig() -> None:
+    """The setting set first (the player's save, config.cfg.new), its line
+    changed there over the live USB session, which the shell beside the
+    disk ends: read back changed after it, and put back as it was"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        out = usbconfig_step(s)
+        assert out.problems == [] and not out.skipped, out
+        m = USB_CONFIG_NOTE.fullmatch(out.note)
+        assert m and m[1] != "right" and m[2] != m[1], out.note
+        cmds = p.dev.sent
+        assert cmds.index(f"set scrollbar: {m[1]}") < cmds.index(f"usbstorage {rt.USBSTORAGE_S}") \
+            < cmds.index("usbstorage end") < len(cmds) - cmds[::-1].index("set scrollbar")
+        # the edit, renamed in by the reload; the setting as the step found it
+        assert f"scrollbar: {m[2]}\r\n".encode() in (p.card / ".rockbox/config.cfg").read_bytes()
+        assert p.dev.settings["scrollbar"] == "right"
+        assert (m[2] == "right") == ("set scrollbar: right" not in cmds)
+
+
+def test_usbconfig_lost_edit() -> None:
+    """A build that keeps the settings it has over the edit fails the step,
+    the setting named with what it read; one whose session never reached
+    the USB screen (the connect's SYS_USB_CONNECTED) says so too"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        p.dev.reloads = False
+        out = usbconfig_step(s)
+        m = re.fullmatch(r"scrollbar: (\w+) -> (\w+) in config\.cfg\.new over USB, but \1 after "
+                         r"the session", out.problems[0])
+        assert m and len(out.problems) == 1, out.problems
+        p.dev.usb_screen = False
+        out = usbconfig_step(s)
+        assert out.problems[0].endswith("after the session (the session never reached the "
+                                        "USB screen)"), out.problems
+
+
+def test_usbconfig_by_its_time() -> None:
+    """No shell beside the disk: the session ends at the player's own time
+    and the step waits for the shell to come back"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        p.dev.serial_beside_disk = False
+        t0 = p.dev.clock.now
+        out = usbconfig_step(s)
+        assert out.problems == [] and USB_CONFIG_NOTE.fullmatch(out.note), out
+        assert "usbstorage end" not in p.dev.sent
+        assert p.dev.clock.now - t0 >= rt.USBSTORAGE_S
+
+
+def test_usbconfig_skips() -> None:
+    """Skipped, nothing changed, on a build that does not reload (no ELF
+    symbol) and on one whose shell has no usbstorage"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        sent = len(p.dev.sent)
+        out = usbconfig_step(s, reloads=False)
+        assert (out.skipped, out.note) == (
+            True, "skipped: the build does not load a config.cfg changed over USB")
+        p.dev.missing.add("usbstorage")
+        out = usbconfig_step(s)
+        assert (out.skipped, out.note) == (True, "skipped: the shell has no usbstorage")
+        assert not any(c.startswith("set ") for c in p.dev.sent[sent:])
+    assert not rt.reloads_config(Path("rockbox.bin"))
+    assert not rt.reloads_config(Path("/nonexistent/rockbox.elf"))
+
+
+def test_set_cfg_line() -> None:
+    """A .cfg's lines of that name set (any case, its line ends kept), other
+    lines and comments as they were; appended, in the file's line ends,
+    when it has none"""
+    cfg = ("# .cfg file created by rockbox - http://www.rockbox.org\r\n\r\n"
+           "# scrollbar: left\r\nScrollbar : left\r\nshow icons: off\r\n")
+    assert rt.set_cfg_line(cfg, "scrollbar", "right") == (
+        "# .cfg file created by rockbox - http://www.rockbox.org\r\n\r\n"
+        "# scrollbar: left\r\nscrollbar: right\r\nshow icons: off\r\n")
+    assert rt.set_cfg_line("show icons: off\r\n", "scrollbar", "off") == \
+        "show icons: off\r\nscrollbar: off\r\n"
+    assert rt.set_cfg_line("show icons: off\n", "scrollbar", "off") == \
+        "show icons: off\nscrollbar: off\n"
+    assert rt.set_cfg_line("show icons: off", "scrollbar", "off") == \
+        "show icons: off\r\nscrollbar: off\r\n"
+    assert rt.set_cfg_line("scrollbar: left", "scrollbar", "off") == "scrollbar: off"
+    assert rt.set_cfg_line("", "scrollbar", "off") == "scrollbar: off\r\n"
+
+
+def test_edit_config() -> None:
+    """Both of config.cfg and its .new that are there, nothing else; bytes
+    that are not UTF-8 kept"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rb = root / ".rockbox"
+        assert rt.edit_config(root, "scrollbar", "off") == []
+        rb.mkdir()
+        latin1 = b"start directory: /M\xfcsic\r\n"
+        (rb / "config.cfg").write_bytes(latin1 + b"scrollbar: left\r\n")
+        (rb / "config.cfg.old").write_bytes(b"scrollbar: left\r\n")
+        assert rt.edit_config(root, "scrollbar", "off") == ["config.cfg"]
+        assert (rb / "config.cfg").read_bytes() == latin1 + b"scrollbar: off\r\n"
+        (rb / "config.cfg.new").write_bytes(b"show icons: off\r\n")
+        assert rt.edit_config(root, "scrollbar", "right") == ["config.cfg", "config.cfg.new"]
+        assert (rb / "config.cfg.new").read_bytes() == b"show icons: off\r\nscrollbar: right\r\n"
+        assert (rb / "config.cfg.old").read_bytes() == b"scrollbar: left\r\n"
+
+
+def test_usb_screen_seen() -> None:
+    """The last session's lines decide"""
+    first = ["usbstorage: the card on USB for at most 120 s", "usbstorage: USB screen",
+             "usbstorage: unplugged"]
+    second = ["usbstorage: the card on USB for at most 120 s",
+              "usbstorage: unplugged; the USB screen never came"]
+    assert rt.usb_screen_seen(first)
+    assert not rt.usb_screen_seen(first + second)
+    assert not rt.usb_screen_seen(["sh: log"])

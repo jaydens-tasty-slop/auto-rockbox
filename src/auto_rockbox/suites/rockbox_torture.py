@@ -110,6 +110,7 @@ from ..audioq.dsp import arr
 from ..bt import bluez, hcitrace
 from ..btpeer import analysis, have_bumble, pcsink
 from ..btpeer.options import HeadsetOptions, HidOptions
+from ..elf import Elf
 from ..errors import ArbError
 from ..registry import Context, arg, command
 from ..shot import missing_runs, parse_rows, screenshot
@@ -270,6 +271,12 @@ FILL_COLOURS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255), (0, 0, 0
 FILL_TRIES = 3                  # fills and reads again of the rows the UI redrew
 HANG_WAIT_S = 30                # the shell's wait on `hang` before the player counts as gone
 USBCYCLE_BACK_S = 90            # the shell back within this of a `usbcycle` (and 15 s)
+USBSTORAGE_S = 120              # usb_disk(): the player ends its USB session after this...
+USBSTORAGE_CARD_S = 60          # ...and the card shows up on this PC within this of its start
+# usbconfig: harmless settings with a visible effect, by config name, and their values
+USB_CONFIG_SETTINGS = {"show icons": ("on", "off"), "scrollbar": ("off", "left", "right")}
+RELOAD_SYMBOL = "settings_usb_disconnected"     # builds that load a config.cfg changed over USB
+CONFIG_FILES = ("config.cfg", "config.cfg.new")     # the settings, and the .new a save leaves
 WAKE_ALARM_MIN = 2              # wake: the alarm this many minutes on (its minute's start)
 WAKE_OFF_S = 60                 # ...the player off within this of `poweroff`
 WAKE_BACK_S = 420               # ...and back on the host within this: the alarm, the
@@ -564,6 +571,53 @@ def mass_storage_up(vid: str, pid: str, port: str | None = None) -> bool:
     pinned) is a mass storage device (class 08) instead"""
     return any(d.ids == f"{vid}:{pid}" and "08" in d.classes and (port is None or d.name == port)
                for d in usbport.devices())
+
+
+def reloads_config(image: Path) -> bool:
+    """IMAGE loads a config.cfg changed over USB as the session ends
+    (HAVE_USB_SETTINGS_RELOAD, apps/settings.c): an ELF with RELOAD_SYMBOL"""
+    return image.suffix == ".elf" and image.is_file() and RELOAD_SYMBOL in Elf(image).symbols
+
+
+def set_cfg_line(text: str, name: str, value: str) -> str:
+    """TEXT, a .cfg file, with NAME's lines set to VALUE, their line ends
+    kept; one appended if it has none (a save leaves out a setting at its
+    default)"""
+    eol = "\n" if "\n" in text and "\r\n" not in text else "\r\n"
+    out, found = [], False
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        key, colon, _ = body.partition(":")
+        mine = bool(colon) and key.strip().lower() == name.lower()
+        out.append(f"{name}: {value}{line[len(body):]}" if mine else line)
+        found |= mine
+    if not found:
+        if out and not out[-1].endswith("\n"):
+            out[-1] += eol
+        out.append(f"{name}: {value}{eol}")
+    return "".join(out)
+
+
+def edit_config(root: Path, name: str, value: str) -> list[str]:
+    """NAME set to VALUE in the card's /.rockbox/config.cfg and the .new a
+    save leaves for the next boot (settings_load() renames it in: it is the
+    newer), those of them there, with the card mounted at ROOT: their names"""
+    done = []
+    for f in CONFIG_FILES:
+        path = root / ".rockbox" / f
+        if path.is_file():
+            text = path.read_bytes().decode(errors="surrogateescape")
+            path.write_bytes(set_cfg_line(text, name, value).encode(errors="surrogateescape"))
+            done.append(f)
+    return done
+
+
+def usb_screen_seen(log: Iterable[str]) -> bool:
+    """The dev log's last `usbstorage` session reached the USB screen: its
+    connect went through SYS_USB_CONNECTED, whose handler does the reload"""
+    lines = list(log)
+    starts = [i for i, ln in enumerate(lines) if "usbstorage: the card on USB" in ln]
+    return bool(starts) and any("usbstorage: USB screen" in ln for ln in lines[starts[-1]:])
 
 
 class DecodeHashes:
@@ -1632,6 +1686,50 @@ class RockboxTorture(TortureSuite):
                 break
             time.sleep(3)
         raise Lost("shell did not come back after usbcycle"
+                   + (" (Rockbox is in USB mass storage mode)"
+                      if mass_storage_up(self.shell.vid, self.shell.pid, self.shell.usb_port())
+                      else ""))
+
+    @contextmanager
+    def usb_disk(self) -> Generator[Path]:
+        """The card mounted on this PC while the build runs (`usbstorage`):
+        USB mass storage through the player's USB screen, as a cable plugged
+        in in that mode would give it; on exit unmounted, the session ended
+        as an unplug ends it (nothing else does) and the shell back. The
+        card by `card_uuid`, else by the build's USB IDs. ArbError if the
+        shell refuses or the card never shows up; Lost if the shell never
+        comes back."""
+        t = self.target
+        uuid = t.conf.string("card_uuid", "") or None
+        if card.find(uuid, t.usb_product, port=t.usb_port):
+            raise card.CardError("the card is on this PC already: unmount or unplug it first")
+        if not self.reply(f"usbstorage {USBSTORAGE_S}", 10).ok:
+            raise ArbError("usbstorage refused: a session on already?")
+        try:
+            dev = card.wait(uuid, USBSTORAGE_CARD_S, product=t.usb_product, port=t.usb_port)
+            with card.mounted(dev) as mp:
+                yield mp
+        finally:
+            self.usb_disk_end()
+
+    def usb_disk_end(self) -> None:
+        """The `usbstorage` session ended (`usbstorage end` if the shell
+        answers beside the disk, else at its time) and the shell back in
+        its own mode, its session off"""
+        if self.shell_up():
+            with suppress(Lost):
+                self.reply("usbstorage end", 10)
+        end = usbport.Deadline(time.monotonic() + USBSTORAGE_S + USBCYCLE_BACK_S,
+                               self.target.usb_port)
+        while True:
+            time.sleep(3)
+            if self.shell_up():
+                with suppress(Lost):
+                    if "usbstorage: off" in self.sh("usbstorage", 10):
+                        return
+            if end.passed():
+                break
+        raise Lost("shell did not come back after usbstorage"
                    + (" (Rockbox is in USB mass storage mode)"
                       if mass_storage_up(self.shell.vid, self.shell.pid, self.shell.usb_port())
                       else ""))
@@ -3753,6 +3851,48 @@ def usb(t: RockboxTorture) -> str:
     t.usbcycle()
     t.check_health(h)
     return "usbcycle during playback"
+
+
+@rockbox_scenario("usbconfig", area="usb", weight=1, needs={USB_CYCLE, "storage"})
+def usbconfig(t: RockboxTorture) -> str:
+    """A setting's line in config.cfg (and its .new) changed over USB mass
+    storage while the build runs, as an installer resets a theme's keys,
+    holds once the session ends, with no reboot (HAVE_USB_SETTINGS_RELOAD;
+    without it the running build kept its own and wrote them back). The
+    setting is set first, so that the player's own save comes before the
+    session; it is put back after."""
+    if not reloads_config(t.image):
+        return t.skip("the build does not load a config.cfg changed over USB")
+    if not t.reply("usbstorage", 10).ok:
+        return t.skip("the shell has no usbstorage")
+    name = t.rng.choice(sorted(USB_CONFIG_SETTINGS))
+    was = parse_setting(t.sh(f"set {name}"), name)
+    if was is None:
+        return t.skip(f"the build has no setting {name!r}")
+    values = USB_CONFIG_SETTINGS[name]
+    old = t.rng.choice([v for v in values if v != was])
+    new = t.rng.choice([v for v in values if v != old])
+    t.sh(f"set {name}: {old}")
+    if t.health().text("plugin") != "-":
+        t.home()            # a plugin's buffers may hold fonts and skins: no reload there
+    what = f"{name}: {old} -> {new}"
+    try:
+        with t.usb_disk() as root:
+            files = edit_config(root, name, new)
+    except (ArbError, OSError) as e:
+        t.fail(f"{what}: the card over USB: {e}")
+        return what
+    if not files:
+        t.fail(f"{what}: no /.rockbox/config.cfg or .new on the card (the set saved none)")
+        return what
+    got = parse_setting(t.sh(f"set {name}"), name)
+    if got != new:
+        t.fail(f"{what} in {' and '.join(files)} over USB, but {got} after the session"
+               + ("" if usb_screen_seen(t.sh("log")) else
+                  " (the session never reached the USB screen)"))
+    if new != was:
+        t.sh(f"set {name}: {was}")
+    return f"{what} in {' and '.join(files)} over USB: {got} after the session"
 
 
 # ---------------------------------------------------------------- Bluetooth

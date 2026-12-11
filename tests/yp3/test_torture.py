@@ -24,6 +24,7 @@ from auto_rockbox.workspace import Workspace
 from tests.torture.fakes import PC, PLAYER, DevShell, FakePcLink, fast, step
 
 YP3_WEIGHTS = {"codecs": 12, "skips": 6, "monkey": 8, "plugins": 6, "fs": 4, "db": 4, "usb": 2,
+               "usbconfig": 1,
                "pluginsweep": 0, "linein-hour": 0, "fm-hour": 0, "endseek": 4,
                "longplay": 4, "record": 8, "recui": 4, "fm": 6, "sleep": 4,
                "sdodd": 4,

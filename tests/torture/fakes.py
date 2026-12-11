@@ -251,6 +251,15 @@ class DevShell(Shell):
         self.stays_on = False               # `poweroff` does nothing
         self.fm_fault = ""                  # fmmon: "over", "dry" rise each read; "frozen"
         self.fm_over = self.fm_under = 0
+        # settings by config name (`set`); a change saves them all to the
+        # card's config.cfg.new (CARD_ROOT, the card on this PC), as a save does
+        self.settings = {"bluetooth": "on", "show icons": "on", "scrollbar": "right"}
+        self.card_root: Path | None = None
+        self.missing: set[str] = set()      # commands the build lacks: "err COMMAND"
+        self.disk_until: float | None = None    # a `usbstorage` session's end (the clock's)
+        self.serial_beside_disk = True      # the shell answers during the session
+        self.usb_screen = True              # the session's connect reaches the USB screen
+        self.reloads = True                 # ...and a config.cfg changed over USB loads at its end
         self.reset()
 
     def reset(self) -> None:
@@ -266,7 +275,9 @@ class DevShell(Shell):
         self.up = True
 
     def port(self) -> str:
-        if not self.up:
+        if self.disk_until is not None and self.clock.now >= self.disk_until:
+            self.disk_end()
+        if not self.up or (self.disk_until is not None and not self.serial_beside_disk):
             raise NoShell(f"{self.name}: no shell")
         return "/dev/ttyACM0"
 
@@ -279,6 +290,8 @@ class DevShell(Shell):
         assert len(line) <= rt.SHELL_LINE, line
         self.sent.append(line)
         self.log.append(f"sh: {line}")
+        if (cmd := line.split(" ", 1)[0]) in self.missing:
+            return Reply(False, [f"err {cmd}"])
         if line == "!rom":
             self.up = False
         if line.split(" ", 1)[0] == self.glitch_on:
@@ -346,8 +359,10 @@ class DevShell(Shell):
             self.up = False                 # off, and back: dry, or woken by the alarm
             woke = f"rtc: state 1; RTC lost 1, counter kept 1, alarm woke {int(self.alarm)}"
             self.log.append("power_off() (dry run): back to the host" if self.dry else woke)
-        elif line == "set bluetooth":
-            return ["bluetooth: on"]
+        elif cmd == "set":
+            return self.set(arg)
+        elif cmd == "usbstorage":
+            return self.usbstorage(arg)
         elif cmd == "run":
             self.plugin, self.act = arg, 14
         elif cmd == "keys" and self.act == 14 and "SU*" in arg.split():
@@ -358,6 +373,49 @@ class DevShell(Shell):
         elif cmd == "keys" and "S" in arg.split() and self.audio == 3:
             self.audio = 1                  # the WPS resumes
         return []
+
+    def set(self, arg: str) -> list[str]:
+        """`set NAME` reads one; `set NAME: VALUE` sets and saves"""
+        name, colon, value = arg.partition(":")
+        if not colon:
+            return [f"{name}: {self.settings[name]}"] if name in self.settings else []
+        self.settings[name] = value = value.strip()
+        if self.card_root:
+            cfg = self.card_root / ".rockbox" / "config.cfg.new"
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            cfg.write_text("# .cfg file created by rockbox\r\n\r\n" + "".join(
+                f"{k}: {v}\r\n" for k, v in self.settings.items()), newline="")
+        return [f"set {name}: {value} -> 1"]
+
+    def usbstorage(self, arg: str) -> list[str]:
+        """The card on USB for at most ARG s (`end`: now), as mass storage"""
+        if not arg:
+            return [f"usbstorage: {'off' if self.disk_until is None else 'on'}"]
+        if arg == "end":
+            self.disk_end()
+            return []
+        self.disk_until = self.clock.now + int(arg)
+        self.log += [f"usbstorage: the card on USB for at most {arg} s",
+                     "usbstorage: plugged in as mass storage"]
+        if self.usb_screen:
+            self.log.append("usbstorage: USB screen")
+        return []
+
+    def disk_end(self) -> None:
+        """Unplugged and back as the shell's; the settings loaded again from
+        the card as at boot (the .new renamed in) if it reloads"""
+        self.disk_until = None
+        self.log += ["usbstorage: unplugged", "usbstorage: plugged in as the shell's"]
+        if not (self.reloads and self.usb_screen and self.card_root):
+            return
+        rb = self.card_root / ".rockbox"
+        if (rb / "config.cfg.new").is_file():
+            (rb / "config.cfg.new").replace(rb / "config.cfg")
+        if (rb / "config.cfg").is_file():
+            for ln in (rb / "config.cfg").read_text().splitlines():
+                name, colon, value = ln.partition(":")
+                if colon and not ln.startswith("#"):
+                    self.settings[name.strip()] = value.strip()
 
     def bt(self, line: str) -> list[str]:
         """`bt stack ...`: a link to this PC needs both keys or its pairing agent"""
@@ -497,6 +555,7 @@ class FakePlayer(Target):
         self.requests: list[RunRequest] = []
         self.dev = DevShell(self.name, "1209", "00ff", self.dev_dir)
         self.card = ws.root / "card"
+        self.dev.card_root = self.card
         self.storage_boots: list[Path | None] = []
 
     def lock(self) -> DeviceLock:

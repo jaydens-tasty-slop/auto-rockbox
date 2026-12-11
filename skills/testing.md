@@ -281,6 +281,15 @@ Shared torture tests that need set-up on this PC:
   `baseline` (a `result.json` of `arb audio analyze`), `volume`.
 - `hang` spins the shell's thread; the recovery watchdog must bring the
   player back by itself (`expect_return` makes that return no failure).
+- `usbconfig` changes a setting's line in the card's /.rockbox/config.cfg
+  (and its .new) over USB mass storage while the build runs, and reads the
+  setting back once the session ends: no reboot (HAVE_USB_SETTINGS_RELOAD;
+  a build without `settings_usb_disconnected` skips it). The session is the
+  shell's `usbstorage`: mass storage through the USB screen, as a cable
+  plugged in in that mode, with the serial shell beside the disk; only an
+  unplug ends the USB screen (a host's eject does not), so it ends with a
+  simulated one. The card is mounted by `card_uuid` through udisks, as for
+  the card check. It needs `usb-cycle`: left out on the FNB58.
 
 A torture run ends with the card's filesystem check over USB mass storage
 (`--no-fsck` leaves it out); its verdict goes into report.md.
