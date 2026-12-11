@@ -921,12 +921,15 @@ def test_swipes_inner_screen() -> None:
     assert problems == [] and text.endswith("1.4 F Time & Date: act 6"), text
 
 
-def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True
+def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True, left_open: bool = False
                  ) -> tuple[list[str], list[str]]:
     """rockgpt's problems and commands on a player with keys or a touchscreen:
     its screen with three chips or none, then a reply's sparkle or none. A
-    held key (its menu's Quit) quits it."""
+    held key (its menu's Quit) quits it. LEFT_OPEN: the text viewer still
+    runs from the step before, and `run` starts nothing over it."""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        if left_open:
+            p.dev.plugin, p.dev.act = "text_viewer.rock", rt.ACT_PLUGIN
         w, h = s.target.lcd.width, s.target.lcd.height
         empty = Image.new("RGB", (w, h), (24, 24, 28))
         for y in (60, 80, 100) if chips else ():
@@ -939,19 +942,21 @@ def rockgpt_case(touch: bool, replies: bool = True, chips: bool = True
         if replies:
             ImageDraw.Draw(answer).rectangle((1, 40, 7, 46), fill=rt.rgb565(*rt.ROCKGPT_SPARK))
         sent = {"keys S", f"keys @{w // 2}:106"}
-        state = {"asked": False}
+        state = {"asked": False, "running": False}
         dev_answer = p.dev.answer
 
         def reply(line: str) -> list[str]:
             if line == f"ls {rt.ROCKS}/apps":
                 return [f"ls {rt.ROCKS}/apps:", "  rockgpt.rock 38212", "  rockgpt.llm 982016"]
             if line == f"run {rt.ROCKGPT}":
-                p.dev.act = rt.ACT_PLUGIN
+                if p.dev.plugin != "-":
+                    return []       # nothing starts over a running plugin
+                p.dev.act, state["running"] = rt.ACT_PLUGIN, True
                 return []
-            if p.dev.act == rt.ACT_PLUGIN and line in sent:
+            if state["running"] and p.dev.act == rt.ACT_PLUGIN and line in sent:
                 state["asked"] = True
-            elif p.dev.act == rt.ACT_PLUGIN and re.match(r"keys .*[*+]", line):
-                p.dev.act = 1
+            elif state["running"] and p.dev.act == rt.ACT_PLUGIN and re.match(r"keys .*[*+]", line):
+                p.dev.act, state["running"] = 1, False
             return dev_answer(line)
 
         def shot(send: object, lcd: object) -> tuple[Image.Image, list[int]]:
@@ -987,6 +992,11 @@ def test_rockgpt() -> None:
     problems, cmds = rockgpt_case(False, chips=False)
     assert any("no suggestion chips" in q for q in problems), problems
     assert not any(c in ("keys U", "keys S") for c in cmds[:5])
+    # a plugin the step before left open is left first
+    problems, cmds = rockgpt_case(False, left_open=True)
+    assert problems == [], problems
+    run = cmds.index(f"run {rt.ROCKGPT}")
+    assert any(c.startswith("keys") for c in cmds[:run]), cmds
 
 
 def test_rockgpt_replied() -> None:

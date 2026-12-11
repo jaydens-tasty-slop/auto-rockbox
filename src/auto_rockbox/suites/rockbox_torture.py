@@ -1476,6 +1476,14 @@ class RockboxTorture(TortureSuite):
         elif self.health().num("act") in (ACT_RECORDING, ACT_FM):
             self.home()
 
+    def run_plugin(self, path: str) -> None:
+        """PATH started by the shell, out of a plugin the last step's keys
+        left open first: `run` starts nothing over a running plugin, which
+        then passes for PATH (TS17 torture 2026-12-11 step 468: the text
+        viewer, open on a settings.txt, taken for RockGPT)"""
+        self.ready_to_play()
+        self.sh(f"run {path}")
+
     @contextmanager
     def wired(self) -> Generator[None]:
         """Playback stopped and the output on the player's own (wired) sink
@@ -2978,7 +2986,7 @@ def rockgpt(t: RockboxTorture) -> str | None:
     def shot() -> Image.Image:
         return screenshot(lambda line: t.reply(line, 60), t.target.lcd)[0]
 
-    t.sh(f"run {ROCKGPT}")
+    t.run_plugin(ROCKGPT)
     if not t.wait_in_plugin():
         t.fail(f"did not start ({t.screen('rockgpt')})")
         t.sh(f"cfg {t.card_path('t_wake.cfg')}")
@@ -4168,7 +4176,7 @@ def bt_busy(t: RockboxTorture) -> str:
         if not t.bt_gone(what):
             return what
     if game:
-        t.sh(f"run {BUSY_GAME}")
+        t.run_plugin(BUSY_GAME)
         if not t.wait_in_plugin():
             t.fail(f"{what}: {BUSY_GAME} did not start")
             return what
