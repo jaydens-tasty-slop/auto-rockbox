@@ -49,8 +49,10 @@ def log(ctx: Context, args: Namespace) -> int:
     ran ahead of sample time (lost packets). Ctrl-C, SIGTERM or the meter
     staying away past --reopen stops it cleanly; a loss shows as a gap in
     the rows' UTC stamps and in the summary's reopens. --wait: for an
-    unattended start, wait that long for the meter to appear. --until: stop
-    at that local time. Holds the fnb58 lease throughout."""
+    unattended start, wait that long for the meter to appear; with
+    --after-replug, for it to come back from a power-cycle (this meter's
+    stream starts only once per power-up). --until: stop at that local
+    time. Holds the fnb58 lease throughout."""
     out_dir = ctx.ws.section("fnb58").path("dir", "analysis/fnb58")
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
@@ -61,9 +63,13 @@ def log(ctx: Context, args: Namespace) -> int:
         if end <= datetime.now():
             end += timedelta(days=1)
         stop_at = time.monotonic() + (end - datetime.now()).total_seconds()
+    not_at = None
+    if args.after_replug and (not_at := fnb58.address()):
+        print(f"waiting for the FNB58 to come back from a replug (now at {not_at})",
+              flush=True)
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        with (lease("fnb58"), fnb58.Meter(args.wait, args.reopen) as m,
+        with (lease("fnb58"), fnb58.Meter(args.wait, args.reopen, not_at) as m,
               path.open("w", newline="") as f):
             print(f"{m.model} -> {path}", flush=True)
             s = fnb58.record(m.samples(), f, every_s=args.every, seconds=args.seconds,
@@ -92,6 +98,8 @@ command("fnb58 log", target=False, help="log to CSV until stopped", args=[
     arg("--raw", action="store_true", help="a row per sample (100 a second)"),
     arg("--progress", type=float, default=60.0, help="seconds between status lines"),
     arg("--wait", type=float, default=0.0, help="seconds to wait for the meter to appear"),
+    arg("--after-replug", action="store_true",
+        help="open the meter only once it has been replugged (power-cycled)"),
     arg("--reopen", type=float, default=600.0,
         help="seconds to wait for a lost meter to come back (default 600; 0: stop)"),
     arg("--out", type=Path, help="CSV path instead"),

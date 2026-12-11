@@ -106,12 +106,12 @@ class ReopenTest(unittest.TestCase):
             super().__init__(reopen_s=reopen_s)
             self.runs = [2, 2]
             self.opened = 0
+            self.comebacks = 1              # back once, then it stays frozen
 
         def _open(self, wait_s: float) -> None:
+            if self.opened == self.comebacks:
+                raise MeterError(f"the FNB58 did not come back within {wait_s:g} s")
             self.opened += 1
-
-        def _reenumerated(self, lost: tuple[int, int], wait_s: float) -> bool:
-            return self.opened == 0         # back once, then it stays frozen
 
         def _stream(self) -> Iterator[Sample]:
             yield from [Sample(5.0, 0.1, 0, 0, 25)] * self.runs.pop(0)
@@ -122,15 +122,11 @@ class ReopenTest(unittest.TestCase):
         out = io.StringIO()
         s = fnb58.record(m.samples(), out)
         self.assertEqual((s.samples, m.reopens, m.opened), (4, 1, 1))
-        self.assertIn("without re-enumerating", s.stopped)
+        self.assertIn("did not come back", s.stopped)
 
     def test_reopens_are_capped(self) -> None:
-        class Bouncy(self.Flaky):
-            def _reenumerated(self, lost: tuple[int, int], wait_s: float) -> bool:
-                return True
-
-        m = Bouncy(reopen_s=60)
-        m.runs = [1] * 10
+        m = self.Flaky(reopen_s=60)
+        m.runs, m.comebacks = [1] * 10, 10
         s = fnb58.record(m.samples(), io.StringIO())
         self.assertEqual((s.samples, m.reopens), (fnb58.MAX_REOPENS + 1, fnb58.MAX_REOPENS))
         self.assertIn("sent nothing", s.stopped)

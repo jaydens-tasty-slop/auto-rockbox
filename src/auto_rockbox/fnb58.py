@@ -96,6 +96,26 @@ def decode(packet: bytes) -> list[Sample] | None:
     return out
 
 
+def find(wait_s: float = 0.0, not_at: tuple[int, int] | None = None) -> Any:
+    """The meter on USB, waiting up to WAIT_S for one (at another USB address
+    than NOT_AT, i.e. one that was replugged). Reads the bus listing only,
+    never the device."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        dev = usb.core.find(idVendor=VID, custom_match=lambda d: d.idProduct in MODELS)
+        if dev is not None and (dev.bus, dev.address) != not_at:
+            return dev
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(1.0)
+
+
+def address() -> tuple[int, int] | None:
+    """(bus, address) of the meter now, or None"""
+    dev = find()
+    return None if dev is None else (dev.bus, dev.address)
+
+
 class Meter:
     """The FNB58 on USB: `samples()` streams until the caller stops. Opening
     and closing follow the reference logger exactly: a bus reset (the meter's
@@ -103,14 +123,18 @@ class Meter:
     requests; on close, reads until the stream has really stopped. Leaving
     the meter streaming with no one reading freezes it, display and all.
 
-    With REOPEN_S, a meter that drops off the bus and comes back (a new USB
-    address) within REOPEN_S is reopened, at most MAX_REOPENS times. A meter
-    that goes silent but stays on the bus is frozen: it is left alone and
-    samples() ends."""
+    This meter's stream won't restart once it has stopped, so a meter is
+    opened once per power-up: NOT_AT (the address it had) waits for it to
+    come back power-cycled, at a new address. With REOPEN_S, a meter that
+    drops off the bus and comes back within REOPEN_S is reopened, at most
+    MAX_REOPENS times. A meter that goes silent but stays on the bus is
+    frozen: it is left alone and samples() ends."""
 
-    def __init__(self, wait_s: float = 0.0, reopen_s: float = 0.0) -> None:
+    def __init__(self, wait_s: float = 0.0, reopen_s: float = 0.0,
+                 not_at: tuple[int, int] | None = None) -> None:
         self.wait_s = wait_s
         self.reopen_s = reopen_s
+        self.not_at = not_at            # open only a meter at another USB address
         self.dev: Any = None
         self.address = (0, 0)
         self.model = ""
@@ -136,14 +160,14 @@ class Meter:
                 self.ep_in.read(PACKET, timeout=DRAIN_IDLE_MS)
 
     def _open(self, wait_s: float) -> None:
-        deadline = time.monotonic() + wait_s
-        while (dev := usb.core.find(idVendor=VID, custom_match=lambda d: d.idProduct in MODELS)
-               ) is None and time.monotonic() < deadline:
-            time.sleep(1.0)
+        dev = find(wait_s, self.not_at)
         if dev is None:
-            raise MeterError(f"no FNB58 ({VID:04x}:{next(iter(MODELS)):04x}) on USB"
-                             + (f" for {wait_s:g} s" if wait_s else "")
-                             + ": is its own USB-C data port connected to this PC?")
+            raise MeterError(
+                f"the FNB58 did not come back at a new USB address within {wait_s:g} s"
+                if self.not_at else
+                f"no FNB58 ({VID:04x}:{next(iter(MODELS)):04x}) on USB"
+                + (f" for {wait_s:g} s" if wait_s else "")
+                + ": is its own USB-C data port connected to this PC?")
         self.dev, self.model = dev, MODELS[dev.idProduct]
         self.address = (dev.bus, dev.address)
         try:
@@ -183,24 +207,13 @@ class Meter:
             except MeterError as e:
                 if not self.reopen_s or self.reopens >= MAX_REOPENS:
                     raise
-                lost = self.address
+                self.not_at = self.address
                 self._release()
-                if not self._reenumerated(lost, self.reopen_s):
-                    raise MeterError(f"{e}, and it stayed on USB without re-enumerating "
-                                     "(frozen? replug it)") from e
-                self._open(0)
+                try:
+                    self._open(self.reopen_s)
+                except MeterError as gone:
+                    raise MeterError(f"{e}; {gone} (frozen? replug it)") from e
                 self.reopens += 1
-
-    def _reenumerated(self, lost: tuple[int, int], wait_s: float) -> bool:
-        """Has a meter shown up at another USB address than LOST within
-        WAIT_S? Looks at the bus listing only, never at the device."""
-        deadline = time.monotonic() + wait_s
-        while time.monotonic() < deadline:
-            dev = usb.core.find(idVendor=VID, custom_match=lambda d: d.idProduct in MODELS)
-            if dev is not None and (dev.bus, dev.address) != lost:
-                return True
-            time.sleep(1.0)
-        return False
 
     def _stream(self) -> Iterator[Sample]:
         try:
