@@ -2495,6 +2495,39 @@ def decode(t: RockboxTorture) -> str | None:
     return f"{f} ({load})"
 
 
+@rockbox_scenario("heapfloor", area="playback", weight=2)
+def heapfloor(t: RockboxTorture) -> str | None:
+    """Free memory while a /codectest file plays (Now Playing up half the
+    time) against the workspace's `heap_floor` (bytes): a low-RAM port whose
+    theme, Bluetooth or codec leaves less fails here before the user meets
+    "Not enough memory". Only for a port that caps its playback buffer: one
+    whose buffer takes all free memory reads near 0 while playing by design,
+    so without the key the step skips. The note keeps free memory at rest
+    (after a stop) and while playing, the buffer's size and the output
+    sink, for the port's memory ledger."""
+    if not (floor := t.target.conf.integer("heap_floor", 0)):
+        return t.skip("no heap_floor in the workspace config")
+    if not (f := t.pick_codec_file()):
+        return None
+    t.ready_to_play()
+    t.sh("stop")
+    rest = t.health()
+    t.sh(f"play {CODECTEST}/{f}")
+    wps = t.rng.random() < 0.5
+    if wps:
+        t.sh("wps")
+    time.sleep(t.wait_within(t.rng.uniform(6, 12)))
+    playing = t.check_health(rest)
+    t.expect_playing(f"{CODECTEST}/{f}", f"play {CODECTEST}/{f}")
+    free = playing.num("free")
+    if free < floor:
+        t.fail(f"{free} B free while playing {f}, under the floor {floor}")
+    bt = parse_bt_status(t.sh("bt stack status")) if t.pc else None
+    sink = "" if bt is None else f", sink {bt.sink}{' to ' + bt.addr if bt.addr else ''}"
+    return (f"{f}{' (wps)' if wps else ''}: free {rest.num('free')} at rest, {free} playing "
+            f"(abuf {playing.num('abuf')}){sink}; floor {floor}")
+
+
 @rockbox_scenario("linein", area="audio", weight=4)
 def linein_tone(t: RockboxTorture) -> str | None:
     """The wired output on this PC's Line In (`arb linein serve`): the tone
