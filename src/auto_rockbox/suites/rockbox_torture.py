@@ -2812,6 +2812,8 @@ def try_plugin(t: RockboxTorture, p: str) -> str:
 ROCKGPT = f"{ROCKS}/apps/rockgpt.rock"
 ROCKGPT_CHIP = (54, 55, 68)
 ROCKGPT_SPARK = (170, 110, 255)
+ROCKGPT_DIM = (92, 92, 106)     # the bot's thoughts and a reply's action row (C_DIM)
+ROCKGPT_INPUT = (46, 46, 56)    # the message box (C_INPUT), below the chat
 ROCKGPT_START_S = 10            # the model loads, the greeting toast goes
 ROCKGPT_ANSWER_S = 60           # the bot's turn begun (a sparkle)
 ROCKGPT_REPLY_S = 20            # its thinking (up to ~10 s), then the reply runs on
@@ -2842,9 +2844,21 @@ def rockgpt_chips(im: Image.Image) -> list[int]:
 
 
 def rockgpt_replied(im: Image.Image) -> bool:
-    """The bot's sparkle at the left, below the header: its turn began (it
-    shows while it thinks)"""
-    return bool(colour_mask(im, ROCKGPT_SPARK)[im.height // 10:, :im.width // 12].any())
+    """Whether the bot's turn began: its sparkle at the left, below the
+    header (it shows while it thinks), or dim lines in the bot's column
+    above the message box (its thoughts; a finished reply's action row). A
+    long reply scrolls the sparkle away before the next shot (TS17 torture
+    2026-12-11 step 231: the reply on screen, no sparkle). Before the bot's
+    turn nothing dim is drawn there: the empty screen's chips are centred
+    and bright, the placeholder is in the message box."""
+    top = im.height // 10
+    if colour_mask(im, ROCKGPT_SPARK)[top:, :im.width // 12].any():
+        return True
+    box = np.flatnonzero(colour_mask(im, ROCKGPT_INPUT)[top:].any(axis=1))
+    if not box.size:                # not the chat (its loading screen is dim)
+        return False
+    chat = colour_mask(im, ROCKGPT_DIM)[top:top + int(box[0]), im.width // 12:im.width // 3]
+    return bool(chat.any())
 
 
 @rockbox_scenario("rockgpt", area="plugins", weight=2)

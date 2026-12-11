@@ -988,6 +988,29 @@ def test_rockgpt() -> None:
     assert not any(c in ("keys U", "keys S") for c in cmds[:5])
 
 
+def test_rockgpt_replied() -> None:
+    """The bot's turn: its sparkle, or, once a long reply scrolled that away,
+    dim lines in its column above the message box. Dim text in the message
+    box or below it (placeholder, disclaimer) is not the bot's, and a screen
+    with no message box (loading) never counts."""
+    w, h = 128, 160
+
+    def screen(*rects: tuple[tuple[int, int, int, int], tuple[int, int, int]]) -> Image.Image:
+        im = Image.new("RGB", (w, h), rt.rgb565(24, 24, 28))
+        for box, rgb in rects:
+            ImageDraw.Draw(im).rectangle(box, fill=rt.rgb565(*rgb))
+        return im
+    message_box = ((3, 112, 124, 124), rt.ROCKGPT_INPUT)
+    placeholder = ((8, 116, 60, 120), rt.ROCKGPT_DIM)
+    chip = ((40, 60, 88, 70), rt.ROCKGPT_CHIP)
+    action_row = ((12, 95, 18, 101), rt.ROCKGPT_DIM)
+    assert not rt.rockgpt_replied(screen(chip, message_box, placeholder))
+    assert rt.rockgpt_replied(screen(((1, 40, 7, 46), rt.ROCKGPT_SPARK), message_box))
+    assert rt.rockgpt_replied(screen(action_row, message_box, placeholder))
+    assert not rt.rockgpt_replied(screen(((12, 130, 60, 136), rt.ROCKGPT_DIM), message_box))
+    assert not rt.rockgpt_replied(screen(action_row))       # no message box: not the chat
+
+
 def test_coverage_file_per_player() -> None:
     ws = Workspace(Path("/w"), {"paths": {"build": "out"}})
     assert rt.coverage_file(FakePlayer(ws)) == Path("/w/out/menu-coverage-rbfake.json")
