@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
-from ... import card, fb
+from ... import card, fb, usbport
 from ...elf import Elf, Symbolizer
 from ...registry import register_target
 from ...shell import Shell
@@ -174,7 +174,8 @@ class Ts17(Target):
             # config and returns after its default time
             deadline = max(deadline, self._launched + devblock.DEFAULT_RETURN_S
                            + self.return_margin)
-        while time.monotonic() < deadline:
+        end = usbport.Deadline(deadline, self.usb_port)     # one reset for a stuck device
+        while not end.passed():
             if self._back():
                 time.sleep(SETTLE_S)
                 return True

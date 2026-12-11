@@ -212,7 +212,8 @@ def test_rom_port() -> None:
             d = Path(tmp) / name
             d.mkdir()
             for attr, value in (("idVendor", "301a"), ("idProduct", "2800"),
-                                ("devnum", devnum), ("serial", serial)):
+                                ("devnum", devnum), ("serial", serial),
+                                ("bConfigurationValue", "1")):
                 (d / attr).write_text(value + "\n")
         argvs: list[list[str]] = []
 

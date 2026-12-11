@@ -21,6 +21,7 @@ def _sysfs(root: Path, devices: dict[str, tuple[str, str, str]]) -> None:
         (d / "idVendor").write_text(vid + "\n")
         (d / "idProduct").write_text(pid + "\n")
         (d / "devnum").write_text(devnum + "\n")
+        (d / "bConfigurationValue").write_text("1\n")
 
 
 def test_two_boot_roms() -> None:

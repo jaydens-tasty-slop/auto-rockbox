@@ -71,9 +71,11 @@ def present(vid: int = VID, pid: int = PID_ADFU) -> usbport.Port | None:
 
 
 def wait_present(pid: int, timeout: float) -> float | None:
-    """Seconds until 10d6:PID shows up, or None after TIMEOUT"""
+    """Seconds until 10d6:PID shows up, or None after TIMEOUT (pinned, with
+    one reset for a device stuck on the port: usbport.Deadline)"""
     t0 = time.monotonic()
-    while time.monotonic() - t0 < timeout:
+    end = usbport.Deadline(t0 + timeout, pinned())
+    while not end.passed():
         if present(VID, pid):
             return time.monotonic() - t0
         time.sleep(0.2)

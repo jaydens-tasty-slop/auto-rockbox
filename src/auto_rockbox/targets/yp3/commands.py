@@ -11,6 +11,7 @@ import time
 from argparse import Namespace
 from pathlib import Path
 
+from ... import usbport
 from ...elf import Elf
 from ...registry import Context, arg, command
 from ...run import parse_settings, report, run
@@ -94,13 +95,14 @@ def run_cmd(ctx: Context, args: Namespace) -> int:
 
 
 def _shell_port(t: Yp3, seconds: float) -> str | None:
-    """The dev shell's serial port once it appears, for up to SECONDS"""
-    end = time.monotonic() + seconds
+    """The dev shell's serial port once it appears, for up to SECONDS (with
+    one reset for a device stuck on a pinned port: usbport.Deadline)"""
+    end = usbport.Deadline(time.monotonic() + seconds, t.usb_port)
     while True:
         try:
             return t.shell().port()
         except NoShell:
-            if time.monotonic() >= end:
+            if end.passed():
                 return None
             time.sleep(1)
 

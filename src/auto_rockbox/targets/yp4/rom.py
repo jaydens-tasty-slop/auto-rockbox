@@ -104,9 +104,12 @@ def wait_rom(deadline: float, previous: Port | None = None, *,
              port: str | None = None) -> Port | None:
     """Until the ROM device other than PREVIOUS is present, accessible and
     stable for three polls (a fresh device can vanish while the ROM
-    re-enumerates, and udev grants access a moment after it appears)"""
+    re-enumerates, and udev grants access a moment after it appears).
+    Pinned, a device stuck on the port gets one reset at the DEADLINE
+    (usbport.Deadline)."""
     stable, last = 0, None
-    while time.monotonic() < deadline:
+    end = usbport.Deadline(deadline, port)
+    while not end.passed():
         cur = rom_device(port)
         if cur and cur != previous:
             ok = cur == last and os.access(cur.node, os.R_OK | os.W_OK)

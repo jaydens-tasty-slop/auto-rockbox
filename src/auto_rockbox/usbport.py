@@ -9,13 +9,26 @@ The same cable is the same port in every mode, so a player's dev shell
 (tty()) and its disk are found by the port too. A player on the FNB58 meter
 shows up on the meter's port instead ([fnb58] port, meter()).
 
-Everything but open() reads sysfs (and /dev/disk/by-uuid's links) only, so it
-never disturbs a device; open() hands the one found to pyusb.
+A device the kernel gave up configuring (error -71 behind a marginal
+passthrough: present, but no configuration, interfaces or tty) counts as
+absent; the way-back waits give a pinned player's one a reset and its
+configuration once before they give up (Deadline, unstick, revive).
+
+Everything but open() and revive() reads sysfs (and /dev/disk/by-uuid's
+links) only, so it never disturbs a device; open() hands the one found to
+pyusb.
 """
 
 from __future__ import annotations
 
+import fcntl
+import os
 import re
+import struct
+import sys
+import time
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +45,10 @@ BLOCKS = Path("/sys/block")
 BY_UUID = Path("/dev/disk/by-uuid")
 PORT_NAME = re.compile(r"\d+-\d+(\.\d+)*")     # a device's sysfs name: bus, then the port path
 METER = "fnb58"                     # the power meter's config section and lease
+USBDEVFS_SETCONFIGURATION = 0x80045505  # _IOR('U', 5, unsigned int), linux/usbdevice_fs.h
+USBDEVFS_RESET = 0x5514                 # _IO('U', 20), linux/usbdevice_fs.h
+REVIVE_S = 5.0                      # how long revive() waits for the configuration to show
+REVIVE_GRACE_S = 15.0               # how much longer a wait goes on after a revive that took
 
 
 class PortError(ArbError):
@@ -62,8 +79,9 @@ def _attr(d: Path, name: str) -> str:
 
 
 def _probe(d: Path, vid: int, pid: int) -> Port | None:
-    """The device at sysfs D if it is VID:PID"""
-    if (_attr(d, "idVendor"), _attr(d, "idProduct")) != (f"{vid:04x}", f"{pid:04x}"):
+    """The device at sysfs D if it is VID:PID and configured (stuck())"""
+    if (_attr(d, "idVendor"), _attr(d, "idProduct")) != (f"{vid:04x}", f"{pid:04x}") \
+            or not _attr(d, "bConfigurationValue"):
         return None
     devnum = _attr(d, "devnum")
     return Port(d.name, devnum, _attr(d, "serial")) if devnum else None
@@ -71,10 +89,11 @@ def _probe(d: Path, vid: int, pid: int) -> Port | None:
 
 def find(vid: int, pid: int, *, port: str | None = None,
          serial: str | None = None) -> Port | None:
-    """The VID:PID device, None if the PC does not see it now. With PORT, the
-    one on that port, and one with another iSerial than SERIAL there is
-    refused. Without, the one on the bus (with SERIAL, if given), and two
-    are refused: nothing tells which is the player's."""
+    """The VID:PID device, None if the PC does not see it now (or the kernel
+    could not configure it: stuck()). With PORT, the one on that port, and
+    one with another iSerial than SERIAL there is refused. Without, the one
+    on the bus (with SERIAL, if given), and two are refused: nothing tells
+    which is the player's."""
     ids = f"{vid:04x}:{pid:04x}"
     if port is not None:
         found = _probe(SYSFS / port, vid, pid)
@@ -140,6 +159,7 @@ class UsbDevice:
     classes: frozenset[str]             # its interfaces' (hex, "08": mass storage)
     ttys: tuple[str, ...]               # its serial ports
     disks: tuple[tuple[str, str], ...]  # (block device, filesystem UUID or "")
+    configured: bool = True             # False: stuck()
 
 
 def port_key(name: str) -> tuple[int, ...]:
@@ -171,7 +191,8 @@ def devices() -> list[UsbDevice]:
             d.name, f"{vid}:{_attr(d, 'idProduct')}", _attr(d, "product"), _attr(d, "serial"),
             _attr(d, "bDeviceClass") == "09",
             frozenset(_attr(i, "bInterfaceClass") for i in d.glob(f"{d.name}:*")),
-            tuple(ttys.get(d.name, ())), tuple(disks.get(d.name, ()))))
+            tuple(ttys.get(d.name, ())), tuple(disks.get(d.name, ())),
+            bool(_attr(d, "bConfigurationValue"))))
     return out
 
 
@@ -187,3 +208,76 @@ def meter(ws: Workspace) -> Meter | None:
     player its lease names (`arb fnb58 log --player`). None: no port set."""
     port = ws.section(METER).string("port", "")
     return Meter(port, leased_to(METER)) if port else None
+
+
+def stuck(port: str) -> Port | None:
+    """The device on PORT if it is there but unconfigured (an empty or no
+    bConfigurationValue): the kernel gave up setting its configuration, so
+    it has no interfaces, no tty and no disk. sysfs only."""
+    d = SYSFS / port
+    devnum = _attr(d, "devnum")
+    if not devnum or not _attr(d, "idVendor") or _attr(d, "bConfigurationValue"):
+        return None
+    return Port(port, devnum, _attr(d, "serial"))
+
+
+def revive(p: Port, config: int = 1) -> bool:
+    """A USB reset and SET_CONFIGURATION CONFIG through P's usbfs node (the
+    players' udev rules make it user-writable), then up to REVIVE_S for the
+    configuration to show; True if it did. Touches that one node only. The
+    reset may re-enumerate the device, which then fails the second ioctl:
+    what counts is the configuration sysfs shows after."""
+    fd = os.open(p.node, os.O_RDWR)
+    try:
+        with suppress(OSError):
+            fcntl.ioctl(fd, USBDEVFS_RESET, 0)
+        with suppress(OSError):
+            fcntl.ioctl(fd, USBDEVFS_SETCONFIGURATION, struct.pack("I", config))
+    finally:
+        os.close(fd)
+    end = time.monotonic() + REVIVE_S
+    while not _attr(SYSFS / p.name, "bConfigurationValue"):
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+def unstick(port: str | None) -> bool:
+    """If a pinned player's device on PORT is stuck(), one revive(), and a
+    line on stderr on what was done; True if it is configured now. Unpinned
+    (None) or not stuck: nothing."""
+    if port is None or (p := stuck(port)) is None:
+        return False
+    try:
+        ok = revive(p)
+        result = "configured" if ok else "still unconfigured"
+    except OSError as e:
+        ok, result = False, f"failed: {e}"
+    print(f"{port} present but unconfigured: reset + set config 1 -> {result}",
+          file=sys.stderr, flush=True)
+    return ok
+
+
+def _now() -> float:
+    return time.monotonic()         # looked up at each call: a patched clock counts
+
+
+class Deadline:
+    """A way-back wait's end, AT on CLOCK (default time.monotonic), with one
+    revive: when it passes, a pinned player's stuck device on PORT gets
+    unstick() once, and one that took gives the wait REVIVE_GRACE_S more"""
+
+    def __init__(self, at: float, port: str | None, clock: Callable[[], float] = _now) -> None:
+        self.at, self.port, self.clock = at, port, clock
+        self.tried = False
+
+    def passed(self) -> bool:
+        if self.clock() < self.at:
+            return False
+        if not self.tried:
+            self.tried = True
+            if unstick(self.port):
+                self.at = self.clock() + REVIVE_GRACE_S
+                return False
+        return True

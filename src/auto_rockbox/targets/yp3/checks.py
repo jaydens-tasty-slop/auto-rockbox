@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ... import usbport
 from ...errors import ArbError
 from ...registry import Context, arg, command
 from ...shell import NoShell, Reply
@@ -51,6 +52,7 @@ class Checks:
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
     now: Callable[[], str] = _host_time
+    usb_port: Callable[[], str | None] = lambda: None   # the player's (Target.usb_port)
 
     def prompt(self, text: str) -> None:
         self.ask(f"\n>>> {text}")
@@ -66,15 +68,16 @@ class Checks:
         return next(iter(self.lines(line, timeout)), "(no reply)")
 
     def wait_shell(self, seconds: float) -> bool:
-        """Until the dev shell answers, for up to SECONDS (0: one try)"""
-        end = self.clock() + seconds
+        """Until the dev shell answers, for up to SECONDS (0: one try; with one
+        reset for a device stuck on a pinned port: usbport.Deadline)"""
+        end = usbport.Deadline(self.clock() + seconds, self.usb_port(), self.clock)
         while True:
             try:
                 if self.sh("uptime", 10.0, None).ok:
                     return True
             except (NoShell, OSError):
                 pass
-            if self.clock() >= end:
+            if end.passed():
                 return False
             self.sleep(2.0)
 
@@ -199,7 +202,7 @@ def checks_cmd(ctx: Context, args: Namespace) -> int:
     t = ctx.t
     if not isinstance(t, Yp3):
         raise TypeError(f"{t.name}: not a YP3")
-    checks = Checks(t.shell(), args.fm_khz)
+    checks = Checks(t.shell(), args.fm_khz, usb_port=lambda: t.usb_port)
     steps = args.steps or STEPS
     if checks.wait_shell(0):
         print("dev build already running with the serial shell")

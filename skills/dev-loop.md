@@ -109,6 +109,12 @@ the reset clears the dev log.
   `[fnb58] port` set, `arb fnb58 log --player NAME` moves NAME's port to
   the meter's while the log runs. Don't move the meter or a cable under a
   running tool: its lock is the old port's.
+- A marginal path (the FNB58 passthrough at high speed) can leave a device
+  the kernel gave up configuring (error -71): listed, but no interfaces and
+  no tty, so `arb ports` marks it "unconfigured". A pinned player's
+  way-back waits (the ROM or download mode after a run, the dev shell after
+  a boot or `usbcycle`, the card) give such a device one USB reset and its
+  configuration before they give up, and say so on stderr.
 - Never leave a player charging unattended in its flashing mode. The guard
   stops the charger after each run, but a player left in the boot ROM for
   hours is not guarded.

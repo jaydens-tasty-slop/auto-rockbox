@@ -4,6 +4,9 @@ real lease) is touched."""
 
 from __future__ import annotations
 
+import contextlib
+import io
+import struct
 import tempfile
 import unittest
 from collections.abc import Callable
@@ -19,15 +22,18 @@ from auto_rockbox.registry import Context
 from auto_rockbox.shell import NoShell, Shell
 from auto_rockbox.target import Lcd, RunRequest, Target
 from auto_rockbox.targets.yp3 import Yp3
+from auto_rockbox.targets.yp3 import commands as yp3_commands
 from auto_rockbox.usbport import Port, PortError, UsbDevice
 from auto_rockbox.workspace import Workspace
+from tests.torture.fakes import Clock, fast
 
 SL6801, SL6806 = "20201111000001", "20220320000001"     # their boot ROMs' iSerials
 
 
 def device(d: Path, ids: str, devnum: str, serial: str = "", product: str = "", *,
            hub: bool = False, interfaces: tuple[str, ...] = ("ff",)) -> None:
-    """A USB device's sysfs directory D, with its interfaces (their classes)"""
+    """A USB device's sysfs directory D, with its interfaces (their classes);
+    none: the kernel could not configure it (an empty bConfigurationValue)"""
     d.mkdir()
     vid, pid = ids.split(":")
     for attr, value in (("idVendor", vid), ("idProduct", pid), ("devnum", devnum),
@@ -35,6 +41,7 @@ def device(d: Path, ids: str, devnum: str, serial: str = "", product: str = "", 
                         ("bDeviceClass", "09" if hub else "00")):
         if value:
             (d / attr).write_text(value + "\n")
+    (d / "bConfigurationValue").write_text("1\n" if interfaces else "\n")
     for n, cls in enumerate(interfaces):
         i = d / f"{d.name}:1.{n}"
         i.mkdir()
@@ -49,7 +56,8 @@ def node(link: Path, target: Path) -> None:
 
 class Bench(unittest.TestCase):
     """Two SL6801 ROMs, an SL6806 ROM, a running player with its serial port,
-    another as a USB disk, a hub; a serial port that is not USB"""
+    another as a USB disk, a third the kernel could not configure, a hub; a
+    serial port that is not USB"""
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -66,6 +74,7 @@ class Bench(unittest.TestCase):
                interfaces=("02", "0a"))
         device(root / "5-3.10", "1209:0003", "20", "", "Rockbox media player",
                interfaces=("08",))
+        device(root / "5-3.6", "1209:0003", "21", "", "Rockbox media player", interfaces=())
         device(root / "5-3", "05e3:0610", "2", hub=True, interfaces=("09",))
         (root / "5-3.1:1.0").mkdir()            # an interface's own entry: no IDs
         (root / "usb5").mkdir()                 # a root hub: not a port
@@ -170,8 +179,10 @@ class Bench(unittest.TestCase):
 
     def test_devices(self) -> None:
         got = usbport.devices()
-        assert [d.name for d in got] == ["5-3", "5-3.1", "5-3.2", "5-3.3", "5-3.4", "5-3.10"]
-        hub, player, disk = got[0], got[4], got[5]
+        assert [d.name for d in got] == ["5-3", "5-3.1", "5-3.2", "5-3.3", "5-3.4", "5-3.6",
+                                         "5-3.10"]
+        hub, player, disk = got[0], got[4], got[6]
+        assert not got[5].configured and got[5].classes == frozenset()
         assert hub.hub and hub.classes == {"09"} and hub.ids == "05e3:0610"
         assert player == UsbDevice("5-3.4", "1209:0001", "Rockbox media player", "", False,
                                    frozenset({"02", "0a"}), ("/dev/ttyACM1",), ())
@@ -213,6 +224,60 @@ class Bench(unittest.TestCase):
         # a name no target here has (another workspace's player): a note, no move
         with fnb58_cmd._lease(Context(ws), "nosuch"):
             assert yp3.usb_port == "5-3.1" and yp3s.usb_port == "5-3.3"
+
+    def test_stuck(self) -> None:
+        assert usbport.stuck("5-3.6") == Port("5-3.6", "21", "")
+        assert usbport.stuck("5-3.4") is None                  # configured
+        assert usbport.stuck("5-3.9") is None                  # nothing there
+        assert usbport.find(0x1209, 0x0003, port="5-3.6") is None
+        assert usbport.find(0x1209, 0x0003) == Port("5-3.10", "20", "")
+
+    def test_revive(self) -> None:
+        conf = self.root / "5-3.6" / "bConfigurationValue"
+        opened: list[object] = []
+        calls: list[tuple[int, int, object]] = []
+
+        def os_open(path: object, flags: int) -> int:
+            opened.append(path)
+            return 7
+
+        def ioctl(fd: int, request: int, arg: object) -> None:
+            calls.append((fd, request, arg))
+            if request == usbport.USBDEVFS_SETCONFIGURATION and configures:
+                conf.write_text("1\n")
+
+        stuck = usbport.stuck("5-3.6")
+        assert stuck is not None
+        with (mock.patch.object(usbport.os, "open", os_open),
+              mock.patch.object(usbport.os, "close", lambda fd: None),
+              mock.patch.object(usbport.fcntl, "ioctl", ioctl),
+              mock.patch.object(usbport, "REVIVE_S", 0.0)):
+            configures = False
+            assert not usbport.revive(stuck)
+            configures = True
+            assert usbport.revive(stuck)
+        assert opened == [Path("/dev/bus/usb/005/021")] * 2
+        assert calls[:2] == [(7, 0x5514, 0), (7, 0x80045505, struct.pack("I", 1))], calls
+        assert usbport.stuck("5-3.6") is None
+
+    def test_one_revive_per_wait(self) -> None:
+        """The dev shell's wait after a boot (`arb yp3 run --usb`): the stuck
+        device on the pinned port gets one revive, then the wait gives up"""
+        revived: list[Port] = []
+
+        def revive(p: Port, config: int = 1) -> bool:
+            revived.append(p)
+            return True                 # configured, yet no serial port came
+
+        pinned = Yp3(Workspace(self.root, {"targets": {"yp3": {"usb_port": "5-3.6"}}}))
+        err = io.StringIO()
+        with (mock.patch.object(usbport, "revive", revive), fast(Clock()),
+              contextlib.redirect_stderr(err)):
+            assert yp3_commands._shell_port(pinned, 30) is None
+            assert usbport.Deadline(0.0, None).passed()        # unpinned: never
+        assert revived == [Port("5-3.6", "21", "")]
+        assert err.getvalue() == ("5-3.6 present but unconfigured: reset + set config 1 -> "
+                                  "configured\n"), err.getvalue()
 
     def test_recovery_request(self) -> None:
         sent = FakeDevice(5, (3, 4), 14)

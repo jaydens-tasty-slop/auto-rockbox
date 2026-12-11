@@ -65,9 +65,10 @@ def wait(uuid: str | None = None, timeout: float = 120,
          alive: Callable[[], bool] | None = None, product: str | None = None,
          port: str | None = None) -> Path:
     """Until the card shows up (find); ALIVE (if given) false stops the wait
-    early"""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    early. Pinned (PORT), a device stuck on the port gets one reset before
+    the wait gives up (usbport.Deadline)."""
+    end = usbport.Deadline(time.monotonic() + timeout, port)
+    while not end.passed():
         dev = find(uuid, product, port=port)
         if dev:
             time.sleep(1)               # let udisks see it too

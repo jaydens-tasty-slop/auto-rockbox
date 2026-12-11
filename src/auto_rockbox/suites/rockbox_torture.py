@@ -261,6 +261,7 @@ FILL_COLOURS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255), (0, 0, 0
                 (255, 255, 0), (0, 255, 255), (128, 64, 192))
 FILL_TRIES = 3                  # fills and reads again of the rows the UI redrew
 HANG_WAIT_S = 30                # the shell's wait on `hang` before the player counts as gone
+USBCYCLE_BACK_S = 90            # the shell back within this of a `usbcycle` (and 15 s)
 WAKE_ALARM_MIN = 2              # wake: the alarm this many minutes on (its minute's start)
 WAKE_OFF_S = 60                 # ...the player off within this of `poweroff`
 WAKE_BACK_S = 420               # ...and back on the host within this: the alarm, the
@@ -1592,11 +1593,14 @@ class RockboxTorture(TortureSuite):
         with suppress(Lost):
             self.reply("usbcycle", 10)          # the reply is usually lost
         time.sleep(15)
-        for _ in range(30):
+        end = usbport.Deadline(time.monotonic() + USBCYCLE_BACK_S, self.target.usb_port)
+        while True:
             if self.shell_up():
                 with suppress(Lost):
                     self.reply("uptime", 10)
                     return
+            if end.passed():
+                break
             time.sleep(3)
         raise Lost("shell did not come back after usbcycle"
                    + (" (Rockbox is in USB mass storage mode)"

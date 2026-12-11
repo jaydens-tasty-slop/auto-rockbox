@@ -65,7 +65,7 @@ from pathlib import Path
 from random import Random
 from typing import ClassVar, cast
 
-from .. import attention, card, engine
+from .. import attention, card, engine, usbport
 from ..engine import Outcome, StepContext, Suite
 from ..errors import ArbError, UsageError
 from ..keys import SUFFIXES
@@ -581,9 +581,9 @@ class TortureSuite(Suite):
         req.settings.update(self.run_settings)
         self.target.before_run(req)
         self.target.launch(req)
-        end = time.monotonic() + SHELL_WAIT_S
+        end = usbport.Deadline(time.monotonic() + SHELL_WAIT_S, self.target.usb_port)
         while not self.shell_up():
-            if time.monotonic() > end:
+            if end.passed():
                 raise TortureError(f"no dev shell {SHELL_WAIT_S} s after the boot")
             time.sleep(3)
         time.sleep(5)

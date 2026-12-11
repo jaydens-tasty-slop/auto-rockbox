@@ -70,6 +70,8 @@ def what(d: UsbDevice, bench: Bench) -> list[str]:
         out.append(f"USB disk: {', '.join(disks)}" if disks else "mass storage, no disk")
     if d.hub:
         out.append("hub")
+    if not d.configured:
+        out.append("unconfigured: the kernel gave up on it")
     return out
 
 

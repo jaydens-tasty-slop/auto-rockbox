@@ -180,7 +180,9 @@ the workspace's `[plugins] modules`.
   SL6806's ROM is 301a:2800 too); pass the port on to an external tool
   (smtlink_dump `--port`) and to the dev shell (`Shell(usb_port=)`), reading
   `usb_port` when it is used (the meter can move it). A pinned target's lock
-  is its port's. Unpinned,
+  is its port's. Waits for the player to come back take their end from
+  `usbport.Deadline(at, usb_port)`, which revives a device stuck
+  unconfigured on the port once before the wait gives up. Unpinned,
   lock the transport, not only the target's name (`gadget.link()`). Check
   the unit's identity (a model string in flash) when a session opens,
   before any other command: even a battery read writes registers on
