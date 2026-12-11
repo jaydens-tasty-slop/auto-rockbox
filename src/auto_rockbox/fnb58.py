@@ -244,13 +244,14 @@ class _Interval:
 
 
 def record(samples: Iterable[Sample], out: TextIO, *, every_s: float = 1.0,
-           seconds: float | None = None, raw: bool = False,
+           seconds: float | None = None, stop_at: float | None = None, raw: bool = False,
            progress: Callable[[str], None] | None = None, progress_s: float = 60.0,
            clock: Callable[[], float] = time.monotonic,
            now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> Summary:
     """Writes SAMPLES to OUT as CSV: a row every EVERY_S of sample time (means,
     current range, running mAh/mWh), or with RAW one row per sample. Stops after
-    SECONDS of sample time, at the end of SAMPLES, on KeyboardInterrupt or on
+    SECONDS of sample time, when CLOCK reaches STOP_AT (checked once a second
+    of samples), at the end of SAMPLES, on KeyboardInterrupt or on
     a MeterError (the meter unplugged), whose text ends up in `stopped`.
     PROGRESS gets a status line every PROGRESS_S."""
     w = csv.writer(out)
@@ -285,6 +286,9 @@ def record(samples: Iterable[Sample], out: TextIO, *, every_s: float = 1.0,
                          f"mean {ma_sum / s.samples:.2f} mA, {s.mah:.3f} mAh")
             if limit is not None and s.samples >= limit:
                 s.stopped = f"{seconds:g} s logged"
+                break
+            if stop_at is not None and s.samples % 100 == 0 and clock() >= stop_at:
+                s.stopped = "stop time reached"
                 break
     except KeyboardInterrupt:
         s.stopped = "interrupted"

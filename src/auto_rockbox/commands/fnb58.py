@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import signal
 import sys
+import time
 from argparse import Namespace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from datetime import time as clock_time
 from pathlib import Path
 from types import FrameType
 
@@ -47,17 +49,25 @@ def log(ctx: Context, args: Namespace) -> int:
     ran ahead of sample time (lost packets). Ctrl-C, SIGTERM or the meter
     staying away past --reopen stops it cleanly; a loss shows as a gap in
     the rows' UTC stamps and in the summary's reopens. --wait: for an
-    unattended start, wait that long for the meter to appear. Holds the fnb58 lease throughout."""
+    unattended start, wait that long for the meter to appear. --until: stop
+    at that local time. Holds the fnb58 lease throughout."""
     out_dir = ctx.ws.section("fnb58").path("dir", "analysis/fnb58")
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     path = args.out or out_dir / f"{stamp}{'-' + args.label if args.label else ''}.csv"
+    stop_at = None
+    if args.until:
+        end = datetime.combine(datetime.now().date(), args.until)
+        if end <= datetime.now():
+            end += timedelta(days=1)
+        stop_at = time.monotonic() + (end - datetime.now()).total_seconds()
     signal.signal(signal.SIGTERM, _interrupt)
     try:
         with (lease("fnb58"), fnb58.Meter(args.wait, args.reopen) as m,
               path.open("w", newline="") as f):
             print(f"{m.model} -> {path}", flush=True)
             s = fnb58.record(m.samples(), f, every_s=args.every, seconds=args.seconds,
+                             stop_at=stop_at,
                              raw=args.raw, progress=lambda line: print(line, flush=True),
                              progress_s=args.progress)
             s.model, s.crc_errors, s.reopens = m.model, m.crc_errors, m.reopens
@@ -76,6 +86,8 @@ command("fnb58 read", target=False, help="one mean reading", args=[
 command("fnb58 log", target=False, help="log to CSV until stopped", args=[
     arg("--label", default="", help="added to the file name (e.g. m7-stock)"),
     arg("--seconds", type=float, help="stop after this much sample time"),
+    arg("--until", type=clock_time.fromisoformat,
+        help="stop at this local time (HH:MM, the next one to come)"),
     arg("--every", type=float, default=1.0, help="seconds per row (default 1)"),
     arg("--raw", action="store_true", help="a row per sample (100 a second)"),
     arg("--progress", type=float, default=60.0, help="seconds between status lines"),

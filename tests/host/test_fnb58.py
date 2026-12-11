@@ -71,6 +71,12 @@ class RecordTest(unittest.TestCase):
         self.assertEqual((s.samples, s.stopped), (300, "3 s logged"))
         self.assertEqual([r["t_s"] for r in rows_of(out)], ["2.00", "3.00"])
 
+    def test_stops_at_the_stop_time(self) -> None:
+        ticks = iter(range(100))        # the clock: read at start, then a second of samples
+        s = fnb58.record(iter([Sample(5.0, 0.1, 0, 0, 25)] * 1000), io.StringIO(),
+                         stop_at=3, clock=lambda: float(next(ticks)))
+        self.assertEqual((s.samples, s.stopped), (300, "stop time reached"))
+
     def test_ends_cleanly_when_the_meter_goes_away(self) -> None:
         def unplugged() -> Iterator[Sample]:
             yield from [Sample(5.0, 0.1, 0, 0, 25)] * 150
