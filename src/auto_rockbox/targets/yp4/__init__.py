@@ -51,8 +51,9 @@ class Yp4(Target):
         if not tool.is_file():
             raise ConfigError(f"[targets.{self.name}] smtlink: {tool} does not exist")
         llvm = self.conf.string("llvm", "")
-        return Rom(tool, lambda: build_payload(self.ws.build_dir / "arb" / self.name, llvm),
-                   lambda: self.usb_port)
+        work = self.ws.build_dir / "arb" / self.name
+        return Rom(tool, lambda: build_payload(work, llvm), lambda: self.usb_port,
+                   work / "bootloader-mode")
 
     @contextmanager
     def session(self) -> Generator[Rom]:

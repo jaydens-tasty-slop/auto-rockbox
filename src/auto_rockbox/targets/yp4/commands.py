@@ -79,6 +79,15 @@ def read_ram(ctx: Context, args: Namespace) -> int:
     return 0
 
 
+@command("mkey", help="declare the M-key download mode (someone held M and plugged USB in): "
+         "payload commands work again", target=YP4)
+def mkey(ctx: Context, args: Namespace) -> int:
+    rom = _yp4(ctx)._transport
+    print(f"was: {rom.marker.read_text().strip()}" if rom.marker.exists() else "no marker")
+    rom.marker.unlink(missing_ok=True)
+    return 0
+
+
 @command("rom", help="reset into a fresh download mode (boot reason 7)", target=YP4,
          args=[arg("seconds", type=float, nargs="?", default=30.0)])
 def rom_cmd(ctx: Context, args: Namespace) -> int:

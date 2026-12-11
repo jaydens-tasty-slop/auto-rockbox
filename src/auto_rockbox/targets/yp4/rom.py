@@ -261,10 +261,11 @@ class Rom:
     the target's device lock around a whole conversation."""
 
     def __init__(self, smtlink: Path, payload: Callable[[], Path],
-                 port: Callable[[], str | None]) -> None:
+                 port: Callable[[], str | None], marker: Path) -> None:
         self.tool = smtlink
         self._build = payload
         self._port = port
+        self.marker = marker
         self._tmp = tempfile.TemporaryDirectory(prefix="arb-yp4-")
         self.tmp = Path(self._tmp.name)
 
@@ -306,7 +307,13 @@ class Rom:
 
     def call(self, op: Op, a0: int = 0, a1: int = 0, a2: int = 0, a3: int = 0, *,
              usb_timeout_ms: int | None = None) -> Reply:
-        """Load the payload, run one op, read its reply"""
+        """Load the payload, run one op, read its reply. Refused in the boot
+        loader's download mode (MARKER): there loading it wedged the ROM's USB,
+        twice (2026-12-11); only the M-key download mode takes a payload."""
+        if self.marker.exists():
+            raise DeviceError("the player is in the boot loader's download mode (arb reset it), "
+                              "where a payload load wedges the ROM: hold M and connect USB, "
+                              "then `arb yp4 mkey`")
         args = self.tmp / "args.bin"
         # Zeros past the request clear RESULT, so a stale reply never passes
         args.write_bytes(struct.pack("<6I", SVC_MAGIC, op, a0, a1, a2, a3)
@@ -412,6 +419,8 @@ class Rom:
         try:
             r = self.call(op, usb_timeout_ms=3000)
         except DeviceError:
+            self.marker.parent.mkdir(parents=True, exist_ok=True)
+            self.marker.write_text(f"{before.name} {before.devnum}\n")
             return before
         raise DeviceError(f"{op.name.lower()} returned {r.status!r} "
                           f"pmu13/14={[hex(x) for x in r.words[3:5]]}")
