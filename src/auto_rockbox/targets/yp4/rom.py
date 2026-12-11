@@ -301,6 +301,7 @@ class Rom:
         self._build = payload
         self._port = port
         self.marker = marker
+        self.resident = marker.with_name("payload-resident")
         self._staging_ok = False
         self._tmp = tempfile.TemporaryDirectory(prefix="arb-yp4-")
         self.tmp = Path(self._tmp.name)
@@ -344,25 +345,31 @@ class Rom:
     def call(self, op: Op, a0: int = 0, a1: int = 0, a2: int = 0, a3: int = 0, *,
              usb_timeout_ms: int | None = None) -> Reply:
         """Load the payload, run one op, read its reply"""
-        self._m_key_mode()
+        dev = self.device()
+        init = self._staging()
         args = self.tmp / "args.bin"
         # Zeros past the request clear RESULT, so a stale reply never passes
         args.write_bytes(struct.pack("<6I", SVC_MAGIC, op, a0, a1, a2, a3)
                          + bytes(RESULT - ARGS - 24 + REPLY_BYTES))
         out = self.tmp / "result.bin"
         out.unlink(missing_ok=True)
-        self.smtlink("write_mem", hex(PAYLOAD_BASE), 0, 0, self.payload,
+        self.smtlink(*init, "write_mem", hex(PAYLOAD_BASE), 0, 0, self.payload,
                      "write_mem", hex(ARGS), 0, 0, args,
                      "exec_ret", hex(PAYLOAD_ENTRY), REPLY_BYTES,
                      "read_mem", hex(RESULT), REPLY_BYTES, out,
                      usb_timeout_ms=usb_timeout_ms)
+        self._note_resident("on", dev)
         return self._reply(op, out.read_bytes() if out.exists() else b"")
 
     def run_resident(self, op: Op, a0: int = 0, a1: int = 0, *, timeout_ms: int = 3000) -> Reply:
-        """One op of the payload already in SRAM (loaded by call() since the
-        player powered up), its request in the run command's block (svc.c):
-        no staging, so no WRITERAM and no NOR write. a2 and a3 are 0."""
-        dev = usbport.open(self.device())
+        """One op of the payload already in SRAM, its request in the run
+        command's block (svc.c): no staging, so no NOR write. a2 and a3 are
+        0. Run into SRAM that does not hold the payload, the ROM's USB is
+        dead until a reset, hence the check."""
+        port = self.device()
+        if not self.payload_resident(port):
+            raise DeviceError("the payload is not known to be in SRAM")
+        dev = usbport.open(port)
         cdb = (struct.pack("<BBII", 0xC0, CMD_RUNRAM, a0, PAYLOAD_ENTRY)
                + bytes((CDB_TAG, op)) + struct.pack("<I", a1))
         tag = time.monotonic_ns() & 0xFFFFFFFF
@@ -397,10 +404,32 @@ class Rom:
         except ValueError:
             return Reply(w[2], w)
 
+    def payload_resident(self, dev: Port) -> bool:
+        """The payload is in SRAM: loaded on this device (RESIDENT "on N"),
+        or there before a watchdog reset, which keeps SRAM, and so on the
+        device after it ("carried N": on N and on the next one). Nothing
+        else counts: a boot of FIRM lost it (2026-12-11)."""
+        try:
+            how, n = self.resident.read_text().split()
+            devnum = int(n)
+        except (OSError, ValueError):
+            return False
+        if how == "carried" and devnum != dev.devnum:
+            self._note_resident("on", dev)
+            return True
+        return how in ("on", "carried") and devnum == dev.devnum
+
+    def _note_resident(self, how: str, dev: Port) -> None:
+        self.resident.parent.mkdir(parents=True, exist_ok=True)
+        self.resident.write_text(f"{how} {dev.devnum}\n")
+
+    def forget_resident(self) -> None:
+        self.resident.unlink(missing_ok=True)
+
     def ok(self, op: Op, a0: int = 0, a1: int = 0, a2: int = 0, a3: int = 0) -> Reply:
-        """One op: staged in the M-key mode, run resident in the boot loader's
-        (where the payload staged before the reset is still in SRAM)"""
-        if self.marker.exists():
+        """One op: run resident in the boot loader's download mode when the
+        payload is known to be in SRAM (no NOR write), else staged"""
+        if self.marker.exists() and self.payload_resident(self.device()):
             if a2 or a3:
                 raise ValueError(f"{op.name.lower()}: a resident request carries a0 and a1 only")
             r = self.run_resident(op, a0, a1)
@@ -448,6 +477,7 @@ class Rom:
         self.write32(PMU_D8, self.read32(PMU_D8) & ~2)
         sel = ((self.read32(PMU_SEL_HI) << 8) & 0x1FFFF00) | (self.read32(PMU_SEL_LO) & 0xFF)
         self.rom_call(WDT_START, WDT_RESET_MODE, sel, code)
+        self._note_resident("carried", self.device())
         return f"code {code:#x} ({wdt_seconds(code):g} s), selector {sel:#x}"
 
     def disarm_watchdog(self) -> None:
@@ -462,20 +492,17 @@ class Rom:
         self.marker.parent.mkdir(parents=True, exist_ok=True)
         self.marker.write_text(f"{dev.name} {dev.devnum}\n")
 
-    def _m_key_mode(self) -> None:
-        """Refuses in the boot loader's download mode (MARKER, set by every
-        reset arb sends): smtlink_dump stages its stubs (write_mem, read_mem)
-        with WRITERAM at 0x3fb000, which also erases and programs NOR sector
-        0x3fb000 (free on the YP4; the stub was found there), and there the
-        first one wedged the ROM's USB, twice (2026-12-11). The M-key mode
-        takes them."""
-        if self.marker.exists():
-            raise DeviceError("the player is in the boot loader's download mode (arb reset it), "
-                              "where staging code wedges the ROM: hold M and connect USB, "
-                              "then `arb yp4 mkey`")
+    def _staging(self) -> list[str]:
+        """Ready to stage code; returns the smtlink commands to send first.
+        smtlink_dump stages its stubs (write_mem, read_mem) with WRITERAM at
+        0x3fb000, a NOR page program (Y4-F-0034), so the NOR gets init first:
+        the M-key mode has not set it up, and in the boot loader's mode a
+        program without it never finished and left the ROM's USB dead
+        (twice, 2026-12-11; Y4-F-0033); ROM writes after init work in both."""
         if not self._staging_ok:
             self._check_staging_sector()
             self._staging_ok = True
+        return ["init"]
 
     def _check_staging_sector(self) -> None:
         """Staging programs the first 0x100 bytes of NOR STAGING_SECTOR (over
@@ -489,10 +516,10 @@ class Rom:
 
     def read_ram(self, addr: int, n: int) -> bytes:
         """SRAM through smtlink_dump's read stub (staged like the payload)"""
-        self._m_key_mode()
+        init = self._staging()
         out = self.tmp / "ram.bin"
         out.unlink(missing_ok=True)
-        self.smtlink("read_mem", hex(addr), n, out, timeout=600.0)
+        self.smtlink(*init, "read_mem", hex(addr), n, out, timeout=600.0)
         data = out.read_bytes() if out.exists() else b""
         if len(data) != n:
             raise DeviceError(f"ram read {addr:#x}+{n:#x}: {len(data)} bytes")
@@ -541,16 +568,16 @@ class Rom:
         self.smtlink("write_flash", hex(addr), 0, 0, f, timeout=60.0 + len(data) / 5000)
 
     def reset(self, op: Op) -> Port:
-        """BOOT or RESET_TO_ROM. The player drops off USB, so no reply is the
-        good outcome; returns the ROM device it was, to wait for a new one."""
+        """BOOT or RESET_TO_ROM, by the watchdog half a second after the
+        reply (svc.c); returns the ROM device it was, to wait for a new one.
+        The payload stays in SRAM into download mode, not through a boot."""
         if op not in (Op.BOOT, Op.RESET_TO_ROM):
             raise ValueError(f"{op.name}: not a reset")
         before = self.device()
-        try:
-            r = (self.run_resident(op) if self.marker.exists()
-                 else self.call(op, usb_timeout_ms=3000))
-        except DeviceError:
-            self.mark_boot_loader_mode(before)
-            return before
-        raise DeviceError(f"{op.name.lower()} returned {r.status!r} "
-                          f"pmu13/14={[hex(x) for x in r.words[3:5]]}")
+        self.ok(op)
+        if op == Op.RESET_TO_ROM:
+            self._note_resident("carried", before)
+        else:
+            self.forget_resident()
+        self.mark_boot_loader_mode(before)
+        return before

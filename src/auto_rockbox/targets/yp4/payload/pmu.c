@@ -20,6 +20,15 @@
 #define PMU_REASON_LO 0x14u
 #define PMU_RESET     0x20u         /* bit 7: software reset (stock's) */
 
+/* The ROM's watchdog start (Y4-F-0041): (mode, selector, timeout code);
+ * reset mode 0x2001 and stock's selector, read before each start, with
+ * bit 1 of WDT_RESET_EN cleared (Y4-F-0006, Y4-F-0010) */
+#define ROM_WDT_START  0xbc90u
+#define WDT_MODE_RESET 0x2001u
+#define WDT_SEL_A      0x400f7084u
+#define WDT_SEL_B      0x400f7088u
+#define WDT_RESET_EN   0x400f70d8u
+
 /* No timer is known yet: space polls with a plain loop (a few us). */
 static void pause(void)
 {
@@ -68,6 +77,14 @@ int pmu_reset(void)
     f20 |= 0x80u;
     pmu_xfer(PMU_RESET, 1, &f20);
     pmu_park();
+}
+
+void wdt_reset(uint32_t code)
+{
+    uint32_t sel = ((R32(WDT_SEL_A) << 8) & 0x1ffff00u) | (R32(WDT_SEL_B) & 0xffu);
+    W32(WDT_RESET_EN, R32(WDT_RESET_EN) & ~2u);
+    ((uint32_t (*)(uint32_t, uint32_t, uint32_t))(uintptr_t)(ROM_WDT_START | 1u))(
+        WDT_MODE_RESET, sel, code);
 }
 
 void pmu_park(void)

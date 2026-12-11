@@ -46,10 +46,16 @@ struct svc_args { uint32_t magic, op, a0, a1, a2, a3; };
 
 static uint32_t reply[16];
 
+/* The reset comes from the watchdog, after the reply: it keeps SRAM, so
+ * the payload is still here in the boot loader's download mode */
+#define WDT_QUICK 0x20u             /* 0.5 s; back in download mode in 2.6 s */
+
 static int op_reset(int to_rom)
 {
     int r = pmu_set_reason(to_rom, &reply[3], &reply[4]);
-    return r ? r : pmu_reset();
+    if (!r)
+        wdt_reset(WDT_QUICK);
+    return r;
 }
 
 static uint32_t le32(const volatile uint8_t *p)

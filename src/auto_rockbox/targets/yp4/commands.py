@@ -106,11 +106,12 @@ def read_ram(ctx: Context, args: Namespace) -> int:
 
 
 @command("mkey", help="declare the M-key download mode (someone held M and plugged USB in): "
-         "payload commands work again", target=YP4)
+         "nothing is known to be in SRAM", target=YP4)
 def mkey(ctx: Context, args: Namespace) -> int:
     rom = _yp4(ctx)._transport
     print(f"was: {rom.marker.read_text().strip()}" if rom.marker.exists() else "no marker")
     rom.marker.unlink(missing_ok=True)
+    rom.forget_resident()
     return 0
 
 
@@ -168,7 +169,7 @@ def watchdog(ctx: Context, args: Namespace) -> int:
             rom.mark_boot_loader_mode(back)
             print(f"reset: download mode on {back.name} (device {back.devnum}) after "
                   f"{time.monotonic() - t0:.1f} s")
-            # The payload staged before the reset may still be in SRAM
+            # The watchdog's reset kept the payload in SRAM
             try:
                 rom.disarm_watchdog()
                 print("resident payload answered: watchdog stopped")

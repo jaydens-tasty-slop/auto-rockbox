@@ -13,25 +13,13 @@
 #include <stdint.h>
 #include "pmu.h"
 
-#define R32(a)   (*(volatile uint32_t *)(uintptr_t)(a))
-#define W32(a,v) (*(volatile uint32_t *)(uintptr_t)(a) = (uint32_t)(v))
-
-#define ROM_WDT_START 0xbc90u       /* (mode, selector, timeout code) */
-#define WDT_MODE_RESET 0x2001u      /* the boot loader's reset mode */
-#define WDT_SEL_A 0x400f7084u       /* selector inputs, read before each start */
-#define WDT_SEL_B 0x400f7088u
-#define WDT_RESET_EN 0x400f70d8u    /* bit 1 cleared for the reset mode */
-
 void firm_main(void)
 {
     uint32_t hi, lo;
     if (pmu_set_reason(1, &hi, &lo))
         return;
 #ifdef WDT_CODE
-    uint32_t sel = ((R32(WDT_SEL_A) << 8) & 0x1ffff00u) | (R32(WDT_SEL_B) & 0xffu);
-    W32(WDT_RESET_EN, R32(WDT_RESET_EN) & ~2u);
-    ((void (*)(uint32_t, uint32_t, uint32_t))(uintptr_t)(ROM_WDT_START | 1u))(
-        WDT_MODE_RESET, sel, WDT_CODE);
+    wdt_reset(WDT_CODE);
     pmu_park();
 #else
     pmu_reset();
