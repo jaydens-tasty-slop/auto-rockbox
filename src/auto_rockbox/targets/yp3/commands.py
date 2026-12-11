@@ -16,13 +16,13 @@ from ...elf import Elf
 from ...registry import Context, arg, command
 from ...run import parse_settings, report, run
 from ...shell import NoShell
-from . import Yp3, Yp3Run, prof
+from . import BOARDS, Yp3, Yp3Run, prof
 from .image import ImageError, parse_blob, parse_push
 from .power import ChargeLog
 from .retained import decode_fault, decode_threads, trace_names
 from .rom import IMAGE_SIZE, PMU_REASON, PMU_RESET, PMU_WAKE, Op, wait_rom
 
-YP3 = {"yp3"}
+YP3 = BOARDS
 SHELL_UP_S = 60                 # a stay-up --usb run's shell port appears within this
 
 

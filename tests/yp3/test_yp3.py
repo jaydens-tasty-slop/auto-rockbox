@@ -478,7 +478,7 @@ def test_commands() -> None:
             "r32", "w32", "pmu", "log", "fault", "threads", "sym", "shot", "stock",
             "charge-log", "profile", "battery", "sh", "keys"}
     assert want <= have, want - have
-    assert registry.commands_for(Yp3)["run"].targets == frozenset({"yp3"})
+    assert registry.commands_for(Yp3)["run"].targets == frozenset({"yp3", "yp3t28m"})
     t = Yp3(ws)
     t.check_keys("S 1500 D S UL+ SU* D~")
     assert t.default_elf == ws.build_dir / "yp3/rockbox.elf"

@@ -43,6 +43,7 @@ from .rom import (
 
 SHELL_VID, SHELL_PID = "1209", "0001"   # the dev build's USB IDs (yp3.h USB_VENDOR_ID, pid.codes)
 CHARGE_LIMIT_MV = 4180                  # the charge guard's default
+BOARDS = {"yp3", "yp3t28m"}             # the targets that share the YP3's commands
 
 
 @dataclass
@@ -69,7 +70,7 @@ class Yp3(Target):
                        stock bootloader); read from the player on first use
         stock_image    a dump of this player's stock firmware, for `stock` (its
                        first 2 MiB); no default
-        elf = "<paths.build>/yp3/rockbox.elf"
+        elf = "<paths.build>/NAME/rockbox.elf"
                        the ELF that names addresses in log, fault, threads, sym,
                        profile and shell traces by default; mass storage boots it
         modules = []   run/flash --modules: "BUILD_PATH=/card/path" pairs, BUILD_PATH
@@ -122,7 +123,7 @@ class Yp3(Target):
 
     @property
     def default_elf(self) -> Path:
-        return self.conf.opt_path("elf") or self.ws.build_dir / "yp3" / "rockbox.elf"
+        return self.conf.opt_path("elf") or self.ws.build_dir / self.name / "rockbox.elf"
 
     @property
     def battery_log(self) -> Path:
