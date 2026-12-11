@@ -3922,15 +3922,20 @@ def same_screen(before: Sel, after: Sel, own: bool) -> str:
 def pullreturn(t: RockboxTorture) -> str | None:
     """Now Playing pulled down (pull_down) over a screen a menu opens
     (swipe_step's), then left as by Back, by one of the Back key
-    (wps_back_key), the back stroke and the stroke up from the bottom
-    (wps_up_swipe), at random: the screen it was pulled from must be back
+    (wps_back_key), the back stroke, the stroke up from the bottom
+    (wps_up_swipe) or a theme switched in it, at random: the screen it was
+    pulled from must be back
     as it was, its activity and its list with the same item selected,
     drawn again (a screen of its own draws itself: its opener's list stays
     as it was), as a phone's does (root_menu_now_playing_over(): builds
     without PULL_OVER_SYMBOL skip). Left out: what pullswipe leaves out, and
     Calibrate, whose raw touches give Now Playing the old way. Now Playing
     already beneath (opened from its context menu) never is: swipe_step
-    starts from the main menu."""
+    starts from the main menu. The theme switch stops playback (as
+    upstream), which ends Now Playing; its skin parse runs on the UI
+    thread on top of the screen beneath and Now Playing over it, the main
+    stack's deepest (the step's `mem` judges it, STACK_FULL_PCT); the
+    step's restore() loads the run's theme again."""
     if not image_has(t.image, PULL_OVER_SYMBOL):
         return t.skip(f"the build has no {PULL_OVER_SYMBOL}: Now Playing goes to the browser")
 
@@ -3943,10 +3948,16 @@ def pullreturn(t: RockboxTorture) -> str | None:
         if (end := pull_down(t, what)) is not None:
             return end
         ways = {"the Back key": t.wps_back_key, "the back stroke": t.back_swipe,
-                "the stroke up from the bottom": t.wps_up_swipe}
+                "the stroke up from the bottom": t.wps_up_swipe,
+                "a theme switched in it": t.rng.choice(t.theme_cfgs)}
         way = t.rng.choice([w for w, keys in ways.items() if keys])
         what += f", Now Playing left by {way}"
-        t.keys(f"{ways[way]} {SWIPE_WAIT_MS}")
+        if way == "a theme switched in it":
+            what += f" ({ways[way]})"
+            t.sh(f"cfg {ways[way]}")
+            time.sleep(4 + SWIPE_WAIT_MS / 1000)
+        else:
+            t.keys(f"{ways[way]} {SWIPE_WAIT_MS}")
         if (act := t.health().num("act")) != o.act:
             t.fail(f"{what}: act {act} after it, not {o.act} as before the pull "
                    f"({t.screen('pull')})")
