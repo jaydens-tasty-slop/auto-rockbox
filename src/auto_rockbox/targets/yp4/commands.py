@@ -45,6 +45,21 @@ def state(ctx: Context, args: Namespace) -> int:
     return 0
 
 
+@command("resident", help="run one op of the payload already in SRAM, with no staging "
+         "(no NOR write): info, read32 ADDR, write32 ADDR VALUE, pmu_read I, pmu_write I V, "
+         "boot, reset_to_rom, call FN", target=YP4,
+         args=[arg("op", choices=[o.name.lower() for o in Op]),
+               arg("a", type=num, nargs="*", help="a0 and a1")])
+def resident(ctx: Context, args: Namespace) -> int:
+    if len(args.a) > 2:
+        raise ValueError("at most two arguments")
+    op = Op[args.op.upper()]
+    with _yp4(ctx).session() as rom:
+        r = rom.run_resident(op, *args.a)
+    print(f"status {r.status!r}; " + " ".join(f"{w:#x}" for w in r.words[3:]))
+    return 0
+
+
 @command("r32", help="read a word", target=YP4, args=[arg("addr", type=num)])
 def r32(ctx: Context, args: Namespace) -> int:
     with _yp4(ctx).session() as rom:
@@ -173,6 +188,13 @@ def watchdog(ctx: Context, args: Namespace) -> int:
             rom.mark_boot_loader_mode(back)
             print(f"reset: download mode on {back.name} (device {back.devnum}) after "
                   f"{time.monotonic() - t0:.1f} s")
+            # The boot loader's mode takes no staging; the payload may still be
+            # in SRAM: stop the watchdog through it if it survived the reset
+            try:
+                r = rom.run_resident(Op.CALL, WDT_STOP)
+                print(f"resident payload answered: watchdog stopped ({r.value:#x})")
+            except DeviceError as e:
+                print(f"resident payload: {e}")
             return 0
         print(f"no reset in {args.seconds:.0f} s: stopping it, clearing the reason")
         rom.rom_call(WDT_STOP)

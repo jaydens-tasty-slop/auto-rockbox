@@ -26,6 +26,9 @@ from enum import IntEnum
 from functools import cached_property
 from pathlib import Path
 
+import usb.core
+import usb.util
+
 from ... import usbport
 from ...errors import ArbError
 from ...usbport import Port
@@ -43,6 +46,14 @@ SMTLINK_CHIP = "6806"               # smtlink_dump's chip selector
 STAGING_SECTOR = 0x3FB000
 STAGING_STUBS = (bytes.fromhex("6269d4f81d10e28040f68f43"),  # read_mem's, from byte 0
                  bytes.fromhex("220023e380d4f81d0040f68f43"))  # write_mem's, from byte 1
+# The run command sent directly (Rom.run_resident): bulk-only transport,
+# the ROM's run command (10) with a request in its block (svc.c)
+CBW_SIG = 0x43425355
+CSW_SIG = 0x53425355
+CSW_LEN = 13
+EP_OUT, EP_IN = 0x01, 0x81
+CMD_RUNRAM = 10
+CDB_TAG = 0x59
 SETTLE_S = 10.0                     # longest wait for the kernel's storage probe
 PAYLOAD_BASE = 0x8F0000
 PAYLOAD_ENTRY = PAYLOAD_BASE | 1    # Thumb entry, run by exec_ret
@@ -325,7 +336,37 @@ class Rom:
                      "exec_ret", hex(PAYLOAD_ENTRY), REPLY_BYTES,
                      "read_mem", hex(RESULT), REPLY_BYTES, out,
                      usb_timeout_ms=usb_timeout_ms)
-        raw = out.read_bytes() if out.exists() else b""
+        return self._reply(op, out.read_bytes() if out.exists() else b"")
+
+    def run_resident(self, op: Op, a0: int = 0, a1: int = 0, *, timeout_ms: int = 3000) -> Reply:
+        """One op of the payload already in SRAM (loaded by call() since the
+        player powered up), its request in the run command's block (svc.c):
+        no staging, so no WRITERAM and no NOR write. a2 and a3 are 0."""
+        dev = usbport.open(self.device())
+        cdb = (struct.pack("<BBII", 0xC0, CMD_RUNRAM, a0, PAYLOAD_ENTRY)
+               + bytes((CDB_TAG, op)) + struct.pack("<I", a1))
+        tag = time.monotonic_ns() & 0xFFFFFFFF
+        cbw = struct.pack("<IIIBBB", CBW_SIG, tag, REPLY_BYTES, 0x80, 0, len(cdb)) + cdb
+        if dev.is_kernel_driver_active(0):
+            dev.detach_kernel_driver(0)
+        usb.util.claim_interface(dev, 0)
+        try:
+            dev.write(EP_OUT, cbw, timeout=timeout_ms)
+            raw = bytes(dev.read(EP_IN, REPLY_BYTES + CSW_LEN, timeout=timeout_ms))
+            if len(raw) == REPLY_BYTES:
+                raw += bytes(dev.read(EP_IN, CSW_LEN, timeout=timeout_ms))
+        except usb.core.USBError as e:
+            raise DeviceError(f"{op.name.lower()} (resident): {e}") from e
+        finally:
+            usb.util.release_interface(dev, 0)
+            usb.util.dispose_resources(dev)
+        sig, ctag, residue, status = struct.unpack("<IIIB", raw[REPLY_BYTES:REPLY_BYTES + CSW_LEN])
+        if (sig, ctag, residue, status) != (CSW_SIG, tag, 0, 0):
+            raise DeviceError(f"{op.name.lower()} (resident): status {raw[REPLY_BYTES:].hex()}")
+        return self._reply(op, raw[:REPLY_BYTES])
+
+    @staticmethod
+    def _reply(op: Op, raw: bytes) -> Reply:
         if len(raw) != REPLY_BYTES:
             raise DeviceError(f"{op.name.lower()}: no reply")
         w = struct.unpack("<16I", raw)

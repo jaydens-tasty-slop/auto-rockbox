@@ -6,6 +6,12 @@
  * `exec_ret BASE+1 64`; the 64-byte reply goes to the ROM's reply buffer and
  * is mirrored at RESULT.
  *
+ * A request can also ride in the run command's own command block, so a
+ * payload already in SRAM runs with no staging (staging writes NOR on this
+ * chip): CDB_TAG in byte 10, the op in byte 11, a0 in bytes 2-5 (where the
+ * ROM's run command keeps its length field) and a1 in bytes 12-15, little
+ * endian; a2 and a3 are 0. The ROM keeps the block at descriptor + 0x1b.
+ *
  * PMU access, boot reason and resets: pmu.c. The NOR goes through the
  * ROM's own USB commands (rom.py).
  */
@@ -19,6 +25,8 @@
 #define RESULT  (BASE + 0xc40u)
 
 #define SVC_MAGIC   0x56533459u     /* "Y4SV" */
+#define CDB_OFFSET  0x1bu           /* the command block in the descriptor */
+#define CDB_TAG     0x59u           /* 'Y' in byte 10: a request in the block */
 #define REPLY_MAGIC 0x50523459u     /* "Y4RP" */
 
 /* Cortex-M4 system control space */
@@ -44,17 +52,31 @@ static int op_reset(int to_rom)
     return r ? r : pmu_reset();
 }
 
+static uint32_t le32(const volatile uint8_t *p)
+{
+    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
 void svc_main(uint32_t caller_msp, uint32_t descriptor)
 {
     const volatile struct svc_args *a = (const volatile struct svc_args *)ARGS;
-    uint32_t op = a->op, a0 = a->a0, a1 = a->a1, a2 = a->a2, a3 = a->a3;
-    int st = ST_OK;
+    const volatile uint8_t *cdb = (const volatile uint8_t *)(descriptor + CDB_OFFSET);
+    uint32_t op, a0, a1, a2 = 0, a3 = 0;
+    int st = ST_OK, valid;
+
+    if (cdb[10] == CDB_TAG) {
+        op = cdb[11]; a0 = le32(cdb + 2); a1 = le32(cdb + 12);
+        valid = 1;
+    } else {
+        op = a->op; a0 = a->a0; a1 = a->a1; a2 = a->a2; a3 = a->a3;
+        valid = a->magic == SVC_MAGIC;
+    }
 
     for (unsigned i = 0; i < 16; ++i) reply[i] = 0;
     reply[0] = REPLY_MAGIC;
     reply[1] = op;
 
-    if (a->magic != SVC_MAGIC) {
+    if (!valid) {
         st = ST_BAD_ARGS;
         op = ~0u;
     }
