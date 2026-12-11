@@ -257,7 +257,9 @@ def recovery_check(ctx: Context, args: Namespace) -> int:
                        args.watchdog)
     with t.session() as rom:
         firm = rom.layout(init=args.init).firm
+        rom.arm_watchdog(WDT_GUARD)         # a wedged write comes back by itself
         rom.write_flash(firm, image, init=args.init)
+        rom.disarm_watchdog()
         print(f"recovery check image ({len(image):#x} bytes) at FIRM {firm:#x}; booting it")
         old = rom.reset(Op.BOOT)
         t0 = time.monotonic()
