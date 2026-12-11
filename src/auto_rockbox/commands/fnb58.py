@@ -45,20 +45,22 @@ def log(ctx: Context, args: Namespace) -> int:
     running mAh and mWh), or every sample with --raw. A summary (.json beside
     it) gives the mean draw, charge, energy, bad packets and how far host time
     ran ahead of sample time (lost packets). Ctrl-C, SIGTERM or the meter
-    going away stops it cleanly. --wait: for an unattended start, wait that
-    long for the meter to appear. Holds the fnb58 lease throughout."""
+    staying away past --reopen stops it cleanly; a loss shows as a gap in
+    the rows' UTC stamps and in the summary's reopens. --wait: for an
+    unattended start, wait that long for the meter to appear. Holds the fnb58 lease throughout."""
     out_dir = ctx.ws.section("fnb58").path("dir", "analysis/fnb58")
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     path = args.out or out_dir / f"{stamp}{'-' + args.label if args.label else ''}.csv"
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        with lease("fnb58"), fnb58.Meter(args.wait) as m, path.open("w", newline="") as f:
+        with (lease("fnb58"), fnb58.Meter(args.wait, args.reopen) as m,
+              path.open("w", newline="") as f):
             print(f"{m.model} -> {path}", flush=True)
             s = fnb58.record(m.samples(), f, every_s=args.every, seconds=args.seconds,
                              raw=args.raw, progress=lambda line: print(line, flush=True),
                              progress_s=args.progress)
-            s.model, s.crc_errors = m.model, m.crc_errors
+            s.model, s.crc_errors, s.reopens = m.model, m.crc_errors, m.reopens
     except (fnb58.MeterError, DeviceBusy) as e:
         print(f"arb fnb58 log: {e}", file=sys.stderr)
         return 1
@@ -78,5 +80,7 @@ command("fnb58 log", target=False, help="log to CSV until stopped", args=[
     arg("--raw", action="store_true", help="a row per sample (100 a second)"),
     arg("--progress", type=float, default=60.0, help="seconds between status lines"),
     arg("--wait", type=float, default=0.0, help="seconds to wait for the meter to appear"),
+    arg("--reopen", type=float, default=600.0,
+        help="seconds to wait for a lost meter to come back (default 600; 0: stop)"),
     arg("--out", type=Path, help="CSV path instead"),
 ])(log)

@@ -89,3 +89,35 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(len(rows), 3)
         self.assertEqual(rows[2], {"t_s": "0.03", "volts": "5.00000", "ma": "100.00",
                                    "dp_v": "0.600", "dn_v": "0.500", "temp_c": "25.3"})
+
+
+class ReopenTest(unittest.TestCase):
+    class Flaky(fnb58.Meter):
+        """Streams 2 samples, loses the meter, comes back for 2 more, then is
+        lost for good"""
+
+        def __init__(self, reopen_s: float) -> None:
+            super().__init__(reopen_s=reopen_s)
+            self.runs = [2, 2]
+            self.opened = 0
+
+        def _open(self, wait_s: float) -> None:
+            self.opened += 1
+            if self.opened > 1:
+                raise MeterError(f"no FNB58 on USB for {wait_s:g} s")
+
+        def _stream(self) -> Iterator[Sample]:
+            yield from [Sample(5.0, 0.1, 0, 0, 25)] * self.runs.pop(0)
+            raise MeterError("the FNB58 sent nothing for 5000 ms")
+
+    def test_a_lost_meter_is_reopened(self) -> None:
+        m = self.Flaky(reopen_s=60)
+        out = io.StringIO()
+        s = fnb58.record(m.samples(), out)
+        self.assertEqual((s.samples, m.reopens), (4, 1))
+        self.assertEqual(s.stopped, "no FNB58 on USB for 60 s")
+
+    def test_without_reopen_a_loss_ends_the_stream(self) -> None:
+        s = fnb58.record(self.Flaky(reopen_s=0).samples(), io.StringIO())
+        self.assertEqual(s.samples, 2)
+        self.assertIn("sent nothing", s.stopped)

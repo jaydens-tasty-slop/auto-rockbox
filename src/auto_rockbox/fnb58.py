@@ -94,39 +94,52 @@ def decode(packet: bytes) -> list[Sample] | None:
 
 
 class Meter:
-    """The FNB58 on USB: `samples()` streams until the caller stops. Takes
-    the meter's HID interface from the kernel and gives it back on exit."""
+    """The FNB58 on USB: `samples()` streams until the caller stops. Opening
+    resets the meter's USB side and takes its HID interface from the kernel,
+    as the reference logger does; a bus reset leaves the meter's power path
+    alone. With REOPEN_S, a stream that stops or a meter that drops off the
+    bus is reopened for up to that long before samples() gives up."""
 
-    def __init__(self, wait_s: float = 0.0) -> None:
+    def __init__(self, wait_s: float = 0.0, reopen_s: float = 0.0) -> None:
         self.wait_s = wait_s
+        self.reopen_s = reopen_s
         self.dev: Any = None
         self.model = ""
-        self.intf = 0
-        self.detached: list[int] = []
         self.crc_errors = 0
+        self.reopens = 0
 
     def __enter__(self) -> Meter:
-        deadline = time.monotonic() + self.wait_s
+        self._open(self.wait_s)
+        return self
+
+    def __exit__(self, et: type[BaseException] | None, ev: BaseException | None,
+                 tb: TracebackType | None) -> None:
+        if self.dev is not None:
+            with contextlib.suppress(usb.core.USBError):    # drain: not left mid-stream
+                for _ in range(50):
+                    self.ep_in.read(PACKET, timeout=200)
+        self._release()
+
+    def _open(self, wait_s: float) -> None:
+        deadline = time.monotonic() + wait_s
         while (dev := usb.core.find(idVendor=VID, custom_match=lambda d: d.idProduct in MODELS)
                ) is None and time.monotonic() < deadline:
             time.sleep(1.0)
         if dev is None:
-            raise MeterError(f"no FNB58 ({VID:04x}:{next(iter(MODELS)):04x}) on USB: is its "
-                             "own USB-C data port connected to this PC?")
+            raise MeterError(f"no FNB58 ({VID:04x}:{next(iter(MODELS)):04x}) on USB"
+                             + (f" for {wait_s:g} s" if wait_s else "")
+                             + ": is its own USB-C data port connected to this PC?")
         self.dev, self.model = dev, MODELS[dev.idProduct]
-        try:                    # no reset(): the meter may be powering a player
+        try:
+            dev.reset()
             hid = [i.bInterfaceNumber for c in dev for i in c if i.bInterfaceClass == 0x03]
             if not hid:
                 raise MeterError(f"the {self.model} has no HID interface")
-            self.intf = hid[0]
-            for c in dev:
-                for i in c:
-                    n = i.bInterfaceNumber
-                    if n not in self.detached and dev.is_kernel_driver_active(n):
-                        dev.detach_kernel_driver(n)
-                        self.detached.append(n)
+            for n in {i.bInterfaceNumber for c in dev for i in c}:
+                if dev.is_kernel_driver_active(n):
+                    dev.detach_kernel_driver(n)
             dev.set_configuration()
-            intf = dev.get_active_configuration()[(self.intf, 0)]
+            intf = dev.get_active_configuration()[(hid[0], 0)]
             direction = usb.util.endpoint_direction
             self.ep_out = usb.util.find_descriptor(
                 intf, custom_match=lambda e: direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT)
@@ -141,27 +154,24 @@ class Meter:
         except MeterError:
             self._release()
             raise
-        return self
-
-    def __exit__(self, et: type[BaseException] | None, ev: BaseException | None,
-                 tb: TracebackType | None) -> None:
-        try:                    # drain, so the meter isn't left mid-stream
-            for _ in range(50):
-                self.ep_in.read(PACKET, timeout=200)
-        except (usb.core.USBError, AttributeError):
-            pass
-        self._release()
 
     def _release(self) -> None:
-        if self.dev is None:
-            return
-        usb.util.dispose_resources(self.dev)
-        for n in self.detached:
-            with contextlib.suppress(usb.core.USBError):
-                self.dev.attach_kernel_driver(n)
-        self.detached = []
+        if self.dev is not None:
+            usb.util.dispose_resources(self.dev)
+            self.dev = None
 
     def samples(self) -> Iterator[Sample]:
+        while True:
+            try:
+                yield from self._stream()
+            except MeterError:
+                if not self.reopen_s:
+                    raise
+                self._release()
+                self._open(self.reopen_s)
+                self.reopens += 1
+
+    def _stream(self) -> Iterator[Sample]:
         try:
             for code in START:
                 self.ep_out.write(request(code))
@@ -202,12 +212,14 @@ class Summary:
     mah: float = 0.0
     mwh: float = 0.0
     crc_errors: int = 0
+    reopens: int = 0            # times the meter was lost and reopened
     stopped: str = ""
 
     def line(self) -> str:
         return (f"{self.meter_s:.0f} s ({self.samples} samples, host {self.host_s:.0f} s): "
                 f"mean {self.mean_ma:.2f} mA {self.mean_mw:.1f} mW; {self.mah:.3f} mAh "
-                f"{self.mwh:.2f} mWh; {self.crc_errors} bad packets; {self.stopped}")
+                f"{self.mwh:.2f} mWh; {self.crc_errors} bad packets, {self.reopens} reopens; "
+                f"{self.stopped}")
 
 
 @dataclass
