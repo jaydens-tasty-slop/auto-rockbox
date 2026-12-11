@@ -361,6 +361,12 @@ class Rom:
     def rom_call(self, fn: int, a1: int = 0, a2: int = 0, a3: int = 0) -> int:
         return self.ok(Op.CALL, fn, a1, a2, a3).value
 
+    def mark_boot_loader_mode(self, dev: Port) -> None:
+        """From now on the player comes back through the boot loader (a reset
+        arb sent, a firmware's way back): no staging until `arb yp4 mkey`"""
+        self.marker.parent.mkdir(parents=True, exist_ok=True)
+        self.marker.write_text(f"{dev.name} {dev.devnum}\n")
+
     def _m_key_mode(self) -> None:
         """Refuses in the boot loader's download mode (MARKER, set by every
         reset arb sends): smtlink_dump stages its stubs (write_mem, read_mem)
@@ -451,8 +457,7 @@ class Rom:
         try:
             r = self.call(op, usb_timeout_ms=3000)
         except DeviceError:
-            self.marker.parent.mkdir(parents=True, exist_ok=True)
-            self.marker.write_text(f"{before.name} {before.devnum}\n")
+            self.mark_boot_loader_mode(before)
             return before
         raise DeviceError(f"{op.name.lower()} returned {r.status!r} "
                           f"pmu13/14={[hex(x) for x in r.words[3:5]]}")

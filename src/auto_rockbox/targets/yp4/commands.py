@@ -119,6 +119,7 @@ def wait(ctx: Context, args: Namespace) -> int:
         print(f"no fresh download mode in {args.seconds:.0f} s"
               + (" (the old one is still there)" if old and rom_device(t.usb_port) == old else ""))
         return 1
+    t._transport.mark_boot_loader_mode(back)
     print(f"download mode on {back.name} (device {back.devnum}) after "
           f"{time.monotonic() - t0:.1f} s")
     return 0
