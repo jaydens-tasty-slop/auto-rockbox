@@ -162,10 +162,18 @@ arb fnb58 log --label m7-stock --until 13:00      # CSV a row a second + .json s
 - `log` writes under `[fnb58] dir` (default `analysis/fnb58`). The summary
   gives the mean draw, mAh, mWh, bad packets and reopens. If its host time
   runs well ahead of its sample time, packets were lost.
-- Unattended: `--wait S` waits for the meter to appear, `--until HH:MM`
-  stops on the clock. `--reopen S` (default 600) rides through a meter that
-  drops off the bus, for example while it is moved to another player. The
-  gap shows in the rows' UTC stamps.
+- **One PC session per meter power-up.** The meter's stream starts on the
+  first open after it powers up. Once a session has stopped it, no later
+  open restarts it, and a stream left running with no one reading freezes
+  the whole meter, display included (both seen 12/10). So a run is one
+  `log`, held to its end. A move to another player power-cycles the meter
+  (data cable and inline side out, then in). `--after-replug` waits for
+  that, at a new USB address, before it opens. A frozen meter still passes
+  power through: the player behind it stays up.
+- Unattended: `--wait S` waits for the meter, `--until HH:MM` stops on the
+  clock. `--reopen S` (default 600) reopens only a meter that came back at
+  a new USB address; `--reopen 0` makes a drop end the run. Keep the meter's
+  own on-device recording as the backup for a run that matters.
 - One user at a time: the command holds the `fnb58` lease.
 - A charge-stop watch is a `log` across the end of charge: the current
   should fall to the player's running draw and stay there.
