@@ -107,6 +107,7 @@ def test_registered_for_yp3() -> None:
     with (tempfile.TemporaryDirectory() as locks, lock_dir(Path(locks)),
           mock.patch.object(rt, "have_bumble", return_value=True)):
         suite = yt.Yp3Torture(Yp3(bt), Path("x.elf"))
+        suite.plan(set(engine.scenarios_for(suite)))
         assert suite.radio is not None      # the adapter's lease
         suite.radio.__exit__(None, None, None)
     table = engine.scenarios_for(suite)

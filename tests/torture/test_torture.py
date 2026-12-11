@@ -124,6 +124,7 @@ def test_registered_for_every_rockbox_player() -> None:
             with mock.patch.object(rt, "have_bumble", return_value=have):
                 suite = FakeTorture(FakePlayer(bt), Path("x.elf"))
             table = engine.scenarios_for(suite)
+            suite.plan(set(table))
             assert {n: s.weight for n, s in table.items()} == SHARED_WEIGHTS | BT_WEIGHTS | extra
             assert (suite.radio is not None) == have
             if suite.radio:
@@ -136,6 +137,7 @@ def test_registered_for_every_rockbox_player() -> None:
         table = engine.scenarios_for(suite)
         assert {n: s.weight for n, s in table.items()} == \
             SHARED_WEIGHTS | BT_WEIGHTS | BUMBLE_WEIGHTS | HID_WEIGHTS
+        suite.plan(set(table))
         assert suite.radio is not None
         suite.radio.__exit__(None, None, None)
     assert table["bt-hid"].needs == {rt.ROCKBOX, rt.BT_PC, rt.BT_BUMBLE, rt.BT_HID}
@@ -1810,16 +1812,20 @@ def test_adapter_lease() -> None:
     """One run per PC may lend its adapter to Bumble: the one that gets the
     lease keeps bt-headset and bt-hid and names its player until it ends;
     one made meanwhile leaves them out, keeps the other bt-* scenarios and
-    says whose the adapter is"""
-    def suite(root: Path, player: str) -> FakeTorture:
+    says whose the adapter is. A run that can draw neither takes no lease."""
+    def suite(root: Path, player: str, names: set[str] | None = None) -> FakeTorture:
         conf = {"targets": {"rbfake": {"bt_address": PLAYER, "player": player}},
                 "bluetooth": {"adapter": "usb:10d7:b012"}}
-        return FakeTorture(FakePlayer(Workspace(root, conf)), Path("x.elf"))
+        t = FakeTorture(FakePlayer(Workspace(root, conf)), Path("x.elf"))
+        t.plan(set(engine.scenarios_for(t)) if names is None else names)
+        return t
 
     with (tempfile.TemporaryDirectory() as tmp, lock_dir(Path(tmp)),
           mock.patch.object(rt, "have_bumble", return_value=True),
           mock.patch.object(FakeTorture, "features", frozenset({rt.BT_HID})),
           mock.patch.object(rt.PcLink, "power"), mock.patch.object(rt.PcLink, "stop_routing")):
+        idle = suite(Path(tmp), "yp4", {"bt-rate", "usb"})    # --only/weights: no Bumble
+        assert idle.radio is None and leased_to(RADIO) is None and not idle.radio_to
         first = suite(Path(tmp), "yp3-s")
         assert {"bt-headset", "bt-hid"} <= set(engine.scenarios_for(first))
         assert leased_to(RADIO) == "yp3-s"

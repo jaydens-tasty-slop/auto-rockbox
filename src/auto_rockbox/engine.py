@@ -180,6 +180,11 @@ class Suite:
     def __init__(self, target: Target) -> None:
         self.target = target
 
+    def plan(self, names: set[str]) -> None:
+        """Before start: NAMES are the scenarios this run can draw. A suite may
+        take what only they need here, or drop features it can't get (their
+        scenarios then leave the run)."""
+
     def start(self, out: Path) -> None:
         """Before the first step (boot the player, set things up)"""
 
@@ -220,8 +225,11 @@ def run(suite: Suite, s: RunSettings, echo: Callable[[str], None] = print) -> li
         return 1 if w == 0 and s.only and n not in s.weights else w
 
     pool = [n for n in names for _ in range(weight(n))]
+    suite.plan(set(pool))
+    table = scenarios_for(suite)            # without what plan() let go
+    pool = [n for n in pool if n in table]
     if not pool:
-        raise SystemExit("every scenario has weight 0")
+        raise SystemExit("every scenario has weight 0 or was left out")
     rng = random.Random(s.seed)
 
     def picks() -> Iterator[str]:
@@ -241,6 +249,9 @@ def run_once(suite: Suite, out: Path, names: list[str], seed: int,
     if unknown := [n for n in names if n not in table]:
         raise SystemExit(f"no such {suite.name} scenario for {suite.target.name}: "
                          f"{', '.join(unknown)}")
+    suite.plan(set(names))
+    table = scenarios_for(suite)            # without what plan() let go
+    names = [n for n in names if n in table]
     return _steps(suite, out, table, iter(names), rng=random.Random(seed), echo=echo,
                   head=f"{suite.name} on {suite.target.name}: seed {seed}, "
                   f"{len(names)} steps: {' '.join(names)}")

@@ -84,8 +84,9 @@ theirs first, and the next step pairs the player with this PC again
 through a bluetoothctl agent.
 
 Several runs on one PC share its one adapter (btpeer.RADIO, RADIO_USE). A
-run with [bluetooth] adapter tries the adapter's lease once as it is made,
-naming its player, and holds it for the run; without it, bt-headset and
+run with [bluetooth] adapter that can draw bt-headset or bt-hid tries the
+adapter's lease once before it starts, naming its player, and holds it for
+the run; without it, bt-headset and
 bt-hid are left out (report.md: "Bumble steps left out: this PC's adapter
 is leased to PLAYER"). Every run with bt-* scenarios holds the use lock
 shared for the run, waiting up to BT_USE_WAIT_S at the start while another
@@ -1051,15 +1052,8 @@ class RockboxTorture(TortureSuite):
         self.bt_ignore: set[str] = set()    # health counters a bt-* case raises on purpose
         self.warming = False            # prepare()'s screen visit (its Home may boot again)
         self.bt_use = SharedLock(RADIO_USE)     # held shared from start(), exclusive while lent
-        # the adapter's lease, tried once here: engine.run draws the pool before start()
-        self.radio: DeviceLock | None = None
+        self.radio: DeviceLock | None = None    # the adapter's lease (plan)
         self.radio_to = ""              # who has the lease that this run did not get
-        if BT_BUMBLE in self.features:
-            try:
-                self.radio = lease(RADIO, 0, player=target.player).__enter__()
-            except DeviceBusy:
-                self.radio_to = leased_to(RADIO) or "another run"
-                self.features = self.features - {BT_BUMBLE}
 
     # ---- the card's dev folder
 
@@ -1094,6 +1088,19 @@ class RockboxTorture(TortureSuite):
         return files
 
     # ---- the suite's hooks
+
+    def plan(self, names: set[str]) -> None:
+        """The adapter's lease, tried once, only if this run can draw a step
+        that lends the adapter: a run that can't would hold it from the runs
+        that can. Without it, those steps leave the run."""
+        table = engine.scenarios_for(self)
+        if not any(BT_BUMBLE in table[n].needs for n in names if n in table):
+            return
+        try:
+            self.radio = lease(RADIO, 0, player=self.target.player).__enter__()
+        except DeviceBusy:
+            self.radio_to = leased_to(RADIO) or "another run"
+            self.features = self.features - {BT_BUMBLE}
 
     def start(self, out: Path) -> None:
         if self.pc:         # the player streams to this PC from its boot on
