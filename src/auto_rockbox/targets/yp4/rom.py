@@ -306,13 +306,8 @@ class Rom:
 
     def call(self, op: Op, a0: int = 0, a1: int = 0, a2: int = 0, a3: int = 0, *,
              usb_timeout_ms: int | None = None) -> Reply:
-        """Load the payload, run one op, read its reply. Refused in the boot
-        loader's download mode (MARKER): there loading it wedged the ROM's USB,
-        twice (2026-12-11); only the M-key download mode takes a payload."""
-        if self.marker.exists():
-            raise DeviceError("the player is in the boot loader's download mode (arb reset it), "
-                              "where a payload load wedges the ROM: hold M and connect USB, "
-                              "then `arb yp4 mkey`")
+        """Load the payload, run one op, read its reply"""
+        self._m_key_mode()
         args = self.tmp / "args.bin"
         # Zeros past the request clear RESULT, so a stale reply never passes
         args.write_bytes(struct.pack("<6I", SVC_MAGIC, op, a0, a1, a2, a3)
@@ -360,8 +355,19 @@ class Rom:
     def rom_call(self, fn: int, a1: int = 0, a2: int = 0, a3: int = 0) -> int:
         return self.ok(Op.CALL, fn, a1, a2, a3).value
 
+    def _m_key_mode(self) -> None:
+        """Refuses in the boot loader's download mode (MARKER, set by every
+        reset arb sends): smtlink_dump stages its stubs (write_mem, read_mem)
+        with WRITERAM at 0x3fb000 and runs them with RUNRAM, and there that
+        wedged the ROM's USB twice (2026-12-11). The M-key mode takes them."""
+        if self.marker.exists():
+            raise DeviceError("the player is in the boot loader's download mode (arb reset it), "
+                              "where staging code wedges the ROM: hold M and connect USB, "
+                              "then `arb yp4 mkey`")
+
     def read_ram(self, addr: int, n: int) -> bytes:
-        """SRAM through the ROM's own reader (no payload)"""
+        """SRAM through smtlink_dump's read stub (staged like the payload)"""
+        self._m_key_mode()
         out = self.tmp / "ram.bin"
         out.unlink(missing_ok=True)
         self.smtlink("read_mem", hex(addr), n, out, timeout=600.0)
