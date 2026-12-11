@@ -31,6 +31,12 @@ up, and to confirm, each of these. Do not start a run on an assumption:
 - **USB out**: unplugged at the start of the run and left out until it
   ends. Tools can stop the charger, but only a person can take VBUS away.
 - **Power off, rest, power on**: after the charge, at the player.
+- **The speaker silent**: with the headphones in, ask the user to confirm
+  the speaker plays nothing. Some stock players misdetect headphones while
+  USB is in and play on the speaker (an M7 on the power meter did): such a
+  run can't be compared with a headphone one. A metered stock run is on USB
+  by definition, so check every time, and note that its current includes
+  the charger until the charge ends.
 - **Stock's own settings and Play**: stock has no dev shell, so its volume
   step, repeat mode, backlight, Bluetooth and the start are pressed by hand.
   Give the user the exact steps, and read the level on Line In while they
