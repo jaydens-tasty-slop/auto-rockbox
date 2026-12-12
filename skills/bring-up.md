@@ -289,8 +289,8 @@ Write the verdict and its numbers at the top of the player's notes.
    and put them back before every return. Prove that with a forced return
    after a USB start that cannot strand the board, for example one that
    writes only words the ROM writes itself. Until then, keep USB out of
-   images that run on hardware. (SL6806: a USB start that cleared a system
-   bit the ROM never sets left download mode with no pull-up, twice.)
+   images that run on hardware. Before blaming the ROM for a board that
+   never came back, check that the timed return was armed at all (below).
 7. **A hand path into recovery mode from your own firmware** (Ground rules:
    a key rule at power-on, a menu entry), in place before an image boots on
    its own from flash. Note which resets keep the recovery word (watchdog
@@ -304,7 +304,11 @@ log and a framebuffer behind. See [adding-a-target.md](adding-a-target.md) for
 the contract and [dev-loop.md](dev-loop.md) for using it. Its parts:
 
 - a **run config** the host writes where the image finds it (return time, key
-  script, settings), consumed once;
+  script, settings), consumed once. Log at boot whether it was found, and
+  prove the timed return fires with a harmless run before any run relies
+  on it. (SL6806: the config sat past the XIP window and read as zeros, so
+  no run had a return time; three USB runs that stayed in Rockbox looked
+  like a dead ROM USB and each needed the user's rescue.)
 - a **log ring** in RAM that survives the return (watchdog resets keep RAM;
   some PMU resets do not);
 - a **timed return** to recovery mode, plus a default for images that boot
@@ -326,7 +330,12 @@ the torture tests.
 
 Boot path first: how the boot chain starts the firmware stage, the image
 format it expects, and XIP or load-to-RAM. Then startup: clocks as the ROM
-leaves them, a tick timer, `udelay`. **Measure `udelay` against the tick for
+leaves them, a tick timer, `udelay`. With XIP, **time one loop run from
+flash against the same loop in RAM** early: a boot loader may leave the
+flash in its slowest mode (SL6806: single-line reads at 6 MHz, about 1000
+times slower than SRAM; quad I/O at the PLL clock gave 19 times, and the
+flash's QE bit was clear on the unit). Everything else, from the panel to
+the boot time, looks broken until that is fixed. **Measure `udelay` against the tick for
 1 µs to 1 s**: an overflow there (the TS17's `us * ticks_per_ms` passed 32
 bits at 44 ms) shows up much later as a panel that looks washed out after
 init.
