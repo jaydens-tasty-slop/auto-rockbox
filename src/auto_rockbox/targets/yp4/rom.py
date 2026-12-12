@@ -17,7 +17,6 @@ import binascii
 import contextlib
 import hashlib
 import os
-import re
 import struct
 import subprocess
 import tempfile
@@ -54,7 +53,7 @@ CSW_LEN = 13
 EP_OUT, EP_IN = 0x01, 0x81
 CMD_RUNRAM = 10
 WRITE_TIMEOUT_MS = 5000             # smtlink_dump's USB timeout for flash writes
-WRITE_ATTEMPTS = 8                  # while each pass gets further
+WRITE_ATTEMPTS = 8                  # each pass skips the blocks already written
 PROBE_S = 2.0                       # usb-storage probes the ROM again after a USB reset (~1 s)
 CDB_TAG = 0x59
 SETTLE_S = 10.0                     # longest wait for the kernel's storage probe
@@ -622,9 +621,7 @@ class Rom:
         # Now and then a block's command fails ("unexpected status") and
         # leaves the ROM's USB out of step; a USB reset puts it back, and
         # the next pass skips the blocks already written (2026-12-11). Some
-        # writes need several passes; one that gets no further than the last
-        # ends the retries.
-        last = -1
+        # writes need several passes, and any pass can fail at its first block.
         for attempt in range(WRITE_ATTEMPTS):
             try:
                 self.smtlink("write_flash", hex(addr), 0, 0, f,
@@ -632,12 +629,9 @@ class Rom:
                              usb_timeout_ms=WRITE_TIMEOUT_MS)
                 return
             except DeviceError as e:
-                m = re.search(r"failed at (0x[0-9a-f]+)", str(e))
-                at = int(m.group(1), 16) if m else None
-                if attempt == WRITE_ATTEMPTS - 1 or (at is not None and at <= last):
+                if attempt == WRITE_ATTEMPTS - 1:
                     self._resync()
                     raise
-                last = at if at is not None else last
                 print(f"flash write: {str(e).splitlines()[-1]}; USB reset, again")
                 self._resync()
 
