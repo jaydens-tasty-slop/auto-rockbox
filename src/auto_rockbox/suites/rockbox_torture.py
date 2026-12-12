@@ -197,6 +197,8 @@ VIDEO_DIR = "/video"
 VIDEO_PLAYER = f"{ROCKS}/viewers/videoplayer.rock"
 VIDEO_CFG = f"{ROCKS}/viewers/videoplayer.cfg"     # its settings, next to it
 VIDEO_EXT = (".avi", ".mkv", ".mp4", ".mov")
+MPEG_PLAYER = f"{ROCKS}/viewers/mpegplayer.rock"
+MPEG_EXT = (".mpg", ".mpeg", ".mpv")
 RECORDINGS = "/recordings"
 CARD_S = 180                    # a mass storage boot that puts the settings files on the card
 LIBRARY_DEPTH = 3               # folder levels library_track() looks in, the root's included
@@ -2752,6 +2754,53 @@ def video(t: RockboxTorture) -> str | None:
         return v
     t.check_health(h)
     return v
+
+
+@rockbox_scenario("mpeg", area="playback", weight=2)
+def mpeg(t: RockboxTorture) -> str | None:
+    """The MPEG player on a random /video MPEG file, opened from the browser
+    as video's are, with music playing first in half the steps (the TS28's
+    hands session: "Out of memory in stream_init" from Files after music,
+    the radio and the Video Player: it takes the largest free block, and
+    the step's messages judge that splash), random keys, then out (video's
+    VIDEO_EXIT: its menu ends in Quit too); none where the build has no
+    MPEG player"""
+    mpgs = [v for v in ls_entries(t.sh(f"ls {VIDEO_DIR}")) if v.lower().endswith(MPEG_EXT)]
+    if not mpgs:
+        return t.skip(f"no MPEG files in {VIDEO_DIR}")
+    viewers = PurePosixPath(MPEG_PLAYER).parent
+    if PurePosixPath(MPEG_PLAYER).name not in ls_entries(t.sh(f"ls {viewers}")):
+        return t.skip(f"no {MPEG_PLAYER}: not built for this player")
+    v = t.rng.choice(mpgs)
+    t.ready_to_play()
+    what = v
+    if t.rng.random() < 0.5 and (f := t.pick_codec_file()):
+        t.sh(f"play {CODECTEST}/{f}")
+        time.sleep(2)
+        what += f", after {f} playing"
+    h = t.health()
+    t.home()
+    t.sh(f"browse {VIDEO_DIR}/{v}")
+    if t.menu("files") != ACT_FILEBROWSER:
+        t.menu_fail(f"Files did not open for {v}")
+        return what
+    t.keys("S")
+    if not t.wait_in_plugin():
+        t.fail(f"Select on {v} in the browser opened no plugin")
+        return what
+    time.sleep(t.rng.uniform(4, 12))
+    t.plugin_keys(t.rng.choices(["U", "D", "L", "R", "S", "200", "1000"],
+                                weights=[2, 2, 2, 2, 2, 3, 3], k=8))
+    time.sleep(2)
+    t.plugin_keys(VIDEO_EXIT.split())
+    shot = t.screen("mpeg") if t.in_plugin() else ""
+    if not t.close_plugin():
+        t.fail(f"did not exit ({shot})")
+        t.boot()
+        return what
+    # the music the player stopped for its buffer is not a fault
+    t.check_health(h, ignore=("underruns",))
+    return what
 
 
 @rockbox_scenario("codecmix", area="playback", weight=8)

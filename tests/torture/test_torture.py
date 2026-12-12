@@ -59,8 +59,9 @@ SHARED_WEIGHTS = {"codecs": 12, "skips": 6, "plugins": 6, "fs": 4, "db": 4, "usb
                   "monkey": 8, "menus": 6, "dbdeep": 4, "crawl": 16, "recui": 4,
                   "fmui": 4, "rockgpt": 2, "backonce": 6, "backdeep": 4,
                   "longplay": 4, "record": 8, "sdodd": 4, "meta": 4, "theme": 4, "codecmix": 8,
-                  "shuffle": 8, "folders": 4, "decode": 10, "linein": 4, "video": 4, "missing": 2,
-                  "heapfloor": 2, "volume": 2, "lcdfill": 2, "hang": 1, "dac": 1, "rtc": 1}
+                  "shuffle": 8, "folders": 4, "decode": 10, "linein": 4, "video": 4, "mpeg": 2,
+                  "missing": 2, "heapfloor": 2, "volume": 2, "lcdfill": 2, "hang": 1, "dac": 1,
+                  "rtc": 1}
 FEATURE_WEIGHTS = {"sleep": 4}
 BT_WEIGHTS = {"bt-onoff": 3, "bt-pcdisc": 2, "bt-pcpower": 0, "bt-avrcp": 2, "bt-churn": 2,
               "bt-rate": 2, "bt-disturb": 2, "bt-reboot": 1, "bt-busy": 2, "bt-forget": 1,
@@ -344,6 +345,46 @@ def test_video_opens_from_the_browser() -> None:
         assert cmds.index("keys UL 500 UL 500") < browse < cmds.index("keys S 2500")
         assert "keys S" in cmds
         assert not any(c.startswith("run ") for c in cmds)
+
+
+def test_mpeg_opens_from_the_browser() -> None:
+    """mpeg: the MPEG file opened from the browser as video's are, then left
+    by VIDEO_EXIT; a Select that opens no plugin (its stream_init failed)
+    fails; no MPEG file or no MPEG player: skipped"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        answer = p.dev.answer
+        files = ["clip.avi", "01_mpeg1.mpg"]
+        have = {"rock": "mpegplayer.rock", "opens": "yes"}
+
+        def reply(line: str) -> list[str]:
+            if line == f"ls {rt.VIDEO_DIR}":
+                return [f"ls {rt.VIDEO_DIR}:", *(f"  {f} 1000" for f in files)]
+            if line == f"ls {rt.ROCKS}/viewers":
+                return [f"ls {rt.ROCKS}/viewers:", f"  {have['rock']} 1000"]
+            if line == "keys S 2500" and p.dev.act == rt.ACT_MAINMENU:
+                p.dev.act = rt.ACT_FILEBROWSER  # Files, the main menu's first item
+                return []
+            if line == "keys S" and p.dev.act == rt.ACT_FILEBROWSER and have["opens"]:
+                p.dev.act = rt.ACT_PLUGIN
+                return []
+            if line.startswith("keys S+"):
+                p.dev.act = rt.ACT_MAINMENU     # the menu's Quit
+                return []
+            return answer(line)
+        with mock.patch.object(p.dev, "answer", reply):
+            sent = len(p.dev.sent)
+            out = step_outcome(s, "mpeg")
+            assert out.problems == [], out.problems
+            cmds = p.dev.sent[sent:]
+            assert cmds.index(f"browse {rt.VIDEO_DIR}/01_mpeg1.mpg") < cmds.index("keys S")
+            have["opens"] = ""
+            out = step_outcome(s, "mpeg")
+            assert out.problems == ["Select on 01_mpeg1.mpg in the browser opened no plugin"], \
+                out.problems
+            have["rock"] = "videoplayer.rock"
+            assert step_outcome(s, "mpeg").note.startswith("skipped: no ")
+            files.remove("01_mpeg1.mpg")
+            assert step_outcome(s, "mpeg").note == f"skipped: no MPEG files in {rt.VIDEO_DIR}"
 
 
 def test_same_item() -> None:
