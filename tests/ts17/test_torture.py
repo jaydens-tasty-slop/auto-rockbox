@@ -89,6 +89,15 @@ def test_suite_for_ts17() -> None:
     assert (req.image, req.seconds, req.usb, req.settings) == (Path("x.elf"), 0, True, {})
 
 
+def test_ts17_keys() -> None:
+    """Home is a tap of on/off on the TS17 (its ring can't press Up+Left),
+    on every screen; the other keys are the pad's"""
+    s = Ts17Torture(Ts17(Workspace(Path("/nonexistent"))), Path("x.elf"))
+    assert s.player_keys("UL 500 U S+ UL 300 L R+ SL") == "P 500 U S+ P 300 L R+ SL"
+    assert s.player_keys("R UL 300", playing=True) == "R P 300"
+    assert "P" in Ts17.key_letters
+
+
 def test_ts17_card_paths() -> None:
     s = Ts17Torture(Ts17(Workspace(Path("/nonexistent"))), Path("x.elf"))
     assert s.card_path("t_sleep.cfg") == "/ts17test/t_sleep.cfg"

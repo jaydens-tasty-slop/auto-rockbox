@@ -13,6 +13,9 @@ no fault record or thread snapshot).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import ClassVar
+
 from ...elf import Elf
 from ...suites.rockbox_torture import ALARM_WAKE, BT_PC, FM_MONITOR, RockboxTorture
 from ...suites.torture import player_suite
@@ -26,6 +29,9 @@ class Ts17Torture(RockboxTorture):
     bt_address, menu_coverage)."""
 
     features = RockboxTorture.features | {FM_MONITOR, ALARM_WAKE}
+    # Home: the ring and centre share one ladder, which reads one key at a
+    # time, so the TS17's keymap takes a tap of on/off for Up+Left
+    key_map: ClassVar[Mapping[str, str]] = {"UL": "P"}
 
     def boot_settings(self) -> dict[str, str]:
         # The TS17 connects to this PC at boot when its Bluetooth is on, and
