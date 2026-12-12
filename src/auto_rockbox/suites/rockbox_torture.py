@@ -207,6 +207,7 @@ LIBRARY_LS = 12                 # and the listings it may take
 MAIN_MENU = ("files", "database", "resume", "settings", "recording", "fm",
              "playlists", "plugins", "system", "shortcuts")    # root_menu.c's order
 NO_DATABASE = "no database in this build (main_menu)"
+HEAP_REFUSED = re.compile(r"(?i)not enough memory")    # a screen's refusal splash
 # enum current_activity (misc.h), `health` act
 ACT_MAINMENU, ACT_RECORDING, ACT_FM, ACT_DATABASE, ACT_PLUGIN = 1, 3, 4, 8, 14
 ACT_WPS = 2
@@ -1340,6 +1341,15 @@ class RockboxTorture(TortureSuite):
         """The step's messages so far, for a scenario (after_step still judges them)"""
         self.pending += self.read_msgs()
         return self.pending
+
+    def heap_refused(self) -> bool:
+        """A screen refused for want of heap this step: its splash (any
+        case: the T28M's says "Not enough memory to record") is then one
+        the step may show"""
+        if any(HEAP_REFUSED.search(text) for _, text in self.msgs()):
+            self.step_expected.append(HEAP_REFUSED)
+            return True
+        return False
 
     def take_messages(self) -> list[str]:
         msgs, self.pending = self.pending + self.read_msgs(), []
@@ -3412,7 +3422,7 @@ def recui(t: RockboxTorture) -> str | None:
     h = t.health()
     act = t.menu("recording")
     if act != ACT_RECORDING:
-        if any("not enough memory" in text.lower() for _, text in t.msgs()):
+        if t.heap_refused():
             return f"refused: not enough memory (free {h.num('free')})"
         t.menu_fail(f"main menu -> Recording gave activity {act}")
         return None
@@ -3496,7 +3506,7 @@ def homedeep(t: RockboxTorture) -> str | None:
         t.sh("stop")
         want = ACT_FM if where == "fm" else ACT_RECORDING
         if (act := t.menu(where)) != want:
-            if any("not enough memory" in text for _, text in t.msgs()):
+            if t.heap_refused():
                 return f"{where}: refused, not enough memory"
             t.menu_fail(f"main menu -> {where} gave activity {act}")
             t.home()
@@ -4389,7 +4399,7 @@ def bt_busy(t: RockboxTorture) -> str:
             return what
         t.bt_ignore.add("ui_late")      # the shell's UI ping is dropped too
     elif (act := t.menu("recording")) != ACT_RECORDING:
-        if any("not enough memory" in text for _, text in t.msgs()):
+        if t.heap_refused():
             return t.skip("busy: the recording screen refused: not enough memory")
         t.menu_fail(f"main menu -> Recording gave activity {act}")
         return what
