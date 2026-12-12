@@ -949,10 +949,13 @@ class PcLink:
         """A USB reset of the adapter, then BlueZ has it again: its links had
         come up with no data on them (LMP ran; the player's L2CAP never
         arrived), which BlueZ's and Bumble's HCI_Resets left as it was (TS17
-        torture 9, 2026-11-05, after a bt-headset step)"""
+        torture 9, 2026-11-05, after a bt-headset step). Then BlueZ powers it
+        off and on: after one such reset the ATS2851 answered no page, even
+        discoverable (HCI 04 from both players), until a power cycle
+        (2026-12-12)"""
         bluez.give_back(self.transport, reset=True)
         time.sleep(6)
-        return self.reclaim()
+        return self.reclaim() and self.power(False) and self.power(True)
 
     def connect(self) -> None:
         self.last_connect = self.ctl("connect", self.player, timeout=40)
