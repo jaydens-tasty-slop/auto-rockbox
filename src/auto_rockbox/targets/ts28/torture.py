@@ -49,7 +49,6 @@ class Ts28Torture(Ts17Torture):
     home_swipe: ClassVar[str] = "@120:310>120:120"
     back_swipe: ClassVar[str] = "@10:160>200:160"
     pull_swipe: ClassVar[str] = "@120:4>120:200"
-    wps_up_swipe: ClassVar[str] = "@120:312>120:150"
     wps_back_key: ClassVar[str] = "B"
     key_map: ClassVar[Mapping[str, str]] = {
         "UL": "B+",                     # Home: Back held, the main menu

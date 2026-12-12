@@ -620,7 +620,7 @@ MENUS_TREE = {"0": "V Files", "1": "V Settings", "1.0": "M Sound Settings",
               "2.2": "F Debug (Keep Out!)", "3": "V Recording"}
 # home, back and pull on the fake's 128x160 panel
 STROKES = ("@64:150>64:20", "@5:80>120:80", "@64:2>64:120")
-WPS_UP, WPS_BACK = "@64:156>64:60", "B"     # Now Playing's Browse: up from the bottom, a key
+WPS_BACK = "B"      # Now Playing's Browse, a key
 
 
 def menus_tree(*paths: str) -> list[rt.MenuNode]:
@@ -641,10 +641,12 @@ class MenuUI:
     they stay) and ignore the pull; with TAPS a setting's choices take the
     back stroke as a tap on the selected choice (set, and closed as by
     Back). The pulled Now Playing comes OVER the screen, which Browse (the
-    back stroke, WPS_UP, WPS_BACK) shows again, its list drawn; not OVER,
+    back stroke, WPS_BACK) shows again, its list drawn (the home stroke is
+    Home there too); not OVER,
     the screens unwind to it and Browse gives the main menu. `sel` names
     the list on top; a screen of its own leaves its opener's there. The
-    recording screen stops playback."""
+    recording screen stops playback, and so does a theme switched (`cfg`),
+    which ends Now Playing as Browse does."""
 
     def __init__(self, dev: DevShell, back: str = "up", own_tap: bool = False,
                  strokes: tuple[str, str, str] = STROKES, *, slips: bool = False,
@@ -662,11 +664,8 @@ class MenuUI:
 
     def press(self, k: str) -> None:
         lst, at = self.stack[-1]
-        if self.wps and k in (self.back_stroke, WPS_UP, WPS_BACK):
-            self.wps = False
-            if not self.over:
-                self.stack, self.own = [[self.root, 0]], None
-            self.draws += self.own is None      # the screen's list drawn again
+        if self.wps and k in (self.back_stroke, WPS_BACK):
+            self.leave_wps()
         elif k == self.pull_stroke:
             if self.dev.audio in (1, 3) and not self.plugin and not (
                     self.own and (self.own.opens == "keyboard" or self.slips)):
@@ -710,7 +709,18 @@ class MenuUI:
             self.plugin = item.opens == "plugin"
             self.draws += item.opens in ("list", "nothing", "toggle")
 
+    def leave_wps(self) -> None:
+        self.wps = False
+        if not self.over:
+            self.stack, self.own = [[self.root, 0]], None
+        self.draws += self.own is None      # the screen's list drawn again
+
     def reply(self, line: str) -> list[str]:
+        if line.startswith("cfg ") and (line[4:] in rt.THEMES or line.endswith("/t_default.cfg")):
+            self.dev.audio = 0
+            if self.wps:
+                self.leave_wps()
+            return ["ok"]
         if line.startswith("keys "):
             for k in line.split()[1:]:
                 if not k.isdigit():
@@ -736,7 +746,7 @@ def menu_step(name: str, tree: list[rt.MenuNode], seed: int = 1,
               ) -> tuple[list[str], str, list[str]]:
     """Scenario NAME's problems, note and commands, with the menu tree TREE
     over MenuUI (BACK, OWN_TAP, STROKES, SLIPS, TAPS, OVER: its options) on
-    a player with FEATURES too and the strokes STROKES, WPS_UP and WPS_BACK"""
+    a player with FEATURES too and the strokes STROKES and WPS_BACK"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         s.features |= features
         s.tree = tree
@@ -746,7 +756,6 @@ def menu_step(name: str, tree: list[rt.MenuNode], seed: int = 1,
                 mock.patch.object(FakeTorture, "home_swipe", STROKES[0]), \
                 mock.patch.object(FakeTorture, "back_swipe", STROKES[1]), \
                 mock.patch.object(FakeTorture, "pull_swipe", STROKES[2]), \
-                mock.patch.object(FakeTorture, "wps_up_swipe", WPS_UP), \
                 mock.patch.object(FakeTorture, "wps_back_key", WPS_BACK), \
                 mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
             out = step_outcome(s, name, seed)
@@ -952,8 +961,8 @@ def test_swipes_inner_screen() -> None:
 
 def test_pullreturn() -> None:
     """pullreturn: Now Playing pulled over a list or a screen of its own,
-    left by the Back key, the back stroke or the stroke up from the bottom
-    (each in some seed, the step says which), gives the screen back as it
+    left by the Back key, the back stroke or a theme switched in it (each
+    in some seed, the step says which), gives the screen back as it
     was; a build whose Now Playing unwinds the screens fails"""
     ways = set()
     with mock.patch.object(rt, "image_has", return_value=True):
@@ -962,13 +971,15 @@ def test_pullreturn() -> None:
                 problems, text, cmds = menu_step("pullreturn", menus_tree(path), seed, GESTURES)
                 assert problems == [] and "left out" not in text, (path, problems, text)
                 pull = cmds.index(f"keys {STROKES[2]} {rt.SWIPE_WAIT_MS}")
-                way = re.search(r"Now Playing left by (.*)$", text)
+                way = re.search(r"Now Playing left by (.*?)(?: \((.*)\))?$", text)
                 assert way, text
                 ways.add(way[1])
-                keys = {"the Back key": WPS_BACK, "the back stroke": STROKES[1],
-                        "the stroke up from the bottom": WPS_UP}[way[1]]
+                if way[2]:      # the theme's .cfg
+                    assert cmds[pull + 1:].count(f"cfg {way[2]}") == 1, cmds
+                    continue
+                keys = {"the Back key": WPS_BACK, "the back stroke": STROKES[1]}[way[1]]
                 assert cmds[pull + 1:].count(f"keys {keys} {rt.SWIPE_WAIT_MS}") == 1, cmds
-        assert ways == {"the Back key", "the back stroke", "the stroke up from the bottom"}
+        assert ways == {"the Back key", "the back stroke", "a theme switched in it"}
         for path in ("1.0.1", "1.0.0"):
             problems, _, _ = menu_step("pullreturn", menus_tree(path), features=GESTURES,
                                        over=False)

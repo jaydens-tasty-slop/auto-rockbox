@@ -106,7 +106,7 @@ def test_swipes() -> None:
     s = _suite()
     lcd = s.target.lcd
     assert (lcd.width, lcd.height) == (240, 320)
-    for stroke in (s.home_swipe, s.back_swipe, s.pull_swipe, s.wps_up_swipe):
+    for stroke in (s.home_swipe, s.back_swipe, s.pull_swipe):
         keys.check_script(stroke, Yp3T28m.key_letters, panel=(lcd.width, lcd.height))
         assert s.player_keys(f"{stroke} 2500") == f"{stroke} 2500"
     zone = lcd.height - EDGE_ZONE
@@ -116,7 +116,5 @@ def test_swipes() -> None:
     assert x0 < BACK_ZONE and y0 < zone and x1 - x0 > abs(y1 - y0) and x1 - x0 > lcd.width // 4
     x0, y0, x1, y1 = map(int, re.findall(r"\d+", s.pull_swipe))
     assert y0 < EDGE_ZONE and y1 - y0 > abs(x1 - x0) and y1 - y0 > EDGE_ZONE * 3 // 4
-    x0, y0, x1, y1 = map(int, re.findall(r"\d+", s.wps_up_swipe))
-    assert y0 >= zone and y0 - y1 > abs(x1 - x0) and y0 - y1 > EDGE_ZONE * 3 // 4
     keys.check_script(s.wps_back_key, Yp3T28m.key_letters)
     assert s.player_keys(s.wps_back_key, playing=True) == s.wps_back_key == "B"

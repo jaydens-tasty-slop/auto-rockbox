@@ -53,7 +53,6 @@ card by the target, Target.dev_dir):
     home_swipe     with touch-gestures: the key-script stroke that goes Home
     back_swipe     ...the one that goes Back
     pull_swipe     ...the one that pulls Now Playing down, in the panel's pixels
-    wps_up_swipe   ...the one up from the bottom that sends Now Playing away
     wps_back_key   ...and the key that leaves Now Playing as Back does (Browse),
                    in the player's keys
 
@@ -1006,7 +1005,6 @@ class RockboxTorture(TortureSuite):
     home_swipe: ClassVar[str] = ""      # TOUCH_GESTURES: the stroke that goes Home
     back_swipe: ClassVar[str] = ""      # ...the one that goes Back
     pull_swipe: ClassVar[str] = ""      # ...the one that pulls Now Playing down
-    wps_up_swipe: ClassVar[str] = ""    # ...the one up from the bottom that sends it away
     wps_back_key: ClassVar[str] = ""    # ...and the key that leaves it as Back (player keys)
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:
@@ -3555,6 +3553,7 @@ SWIPE_WAIT_MS = 2500        # a swipe let go: the rest of its slide (a spring, u
 # its list that opens the screen. Set Time/Date (screens.c set_time_screen(),
 # the alarm's too) took no swipe back before gesture-fixes.
 SWIPE_INNER = {"Time & Date": "Set Time/Date"}
+HOME_PULLED_P = 0.25        # homeswipe's steps that pull Now Playing down first
 SWIPE_INNER_P = 0.125       # the share of the swipes' steps that open one, where there is one
 # The menu tree's items that open the keyboard for a name to save under
 # (settings_save_config(): Save .cfg File, Save EQ Preset; CRAWL_SKIP drops
@@ -3626,16 +3625,16 @@ def open_item(t: RockboxTorture, n: MenuNode) -> Opened | None:
     return open_selected(t)
 
 
-def left_out(t: RockboxTorture, o: Opened, *, nothing: bool) -> str:
+def left_out(t: RockboxTorture, o: Opened, *, nothing: bool, playing: bool = False) -> str:
     """Why the step judges no Back or Home from O ("": it judges): a
     plugin's screens (its keys are its own) and a question, as homeonce;
-    Now Playing and the radio (a pad's Left skips or tunes there, and the
-    swipe up leaves them); unless NOTHING, an item that opened nothing"""
+    unless PLAYING, Now Playing and the radio (a pad's Left skips or tunes
+    there); unless NOTHING, an item that opened nothing"""
     if o.act == ACT_PLUGIN:
         return "a plugin"
     if any(kind == "yesno" for kind, _ in t.msgs()):
         return "a question"
-    if o.act in (ACT_WPS, ACT_FM):
+    if o.act in (ACT_WPS, ACT_FM) and not playing:
         return f"{ACT_NAMES[o.act]}, a playing screen"
     if not nothing and o.nothing:
         return "it opened nothing"
@@ -3769,13 +3768,14 @@ def gesture_transitions(t: RockboxTorture) -> str:
     return "drawn (Screen Transitions on)" if drawn else "undrawn (Screen Transitions off)"
 
 
-def swipe_left_out(t: RockboxTorture, o: Opened, *, nothing: bool) -> str:
+def swipe_left_out(t: RockboxTorture, o: Opened, *, nothing: bool, playing: bool) -> str:
     """Why a swipe step judges nothing from O ("": it judges): left_out's,
     and the recording screen, whose edges are its own (its context gets no
     edges' swipes, sb_touch_to_button(), and recording.c takes no swipe
     back). Other screens of their own take the swipes since gesture-fixes:
-    the EQ, the colour picker, the keyboard, Set Time."""
-    if why := left_out(t, o, nothing=nothing):
+    the EQ, the colour picker, the keyboard, Set Time. PLAYING: Now Playing
+    and the radio are judged too (left_out's)."""
+    if why := left_out(t, o, nothing=nothing, playing=playing):
         return why
     return "the recording screen, whose edges are its own" if o.act == ACT_RECORDING else ""
 
@@ -3798,12 +3798,12 @@ def read_settings(t: RockboxTorture, names: Iterable[str]) -> dict[str, str]:
 
 
 def swipe_step(t: RockboxTorture, swipe: Callable[[str, str, str, Opened], str], *,
-               nothing: bool) -> str | None:
+               nothing: bool, playing: bool = False) -> str | None:
     """The swipes' step: Screen Transitions on or off at random
     (gesture_transitions), then a random menu tree item opened as open_item
     opens it, or in SWIPE_INNER_P of the steps a screen inside one's own
-    menu (SWIPE_INNER). Unless swipe_left_out() leaves it out (NOTHING as
-    left_out's), SWIPE(the step's text, the opened item's name and kind as
+    menu (SWIPE_INNER). Unless swipe_left_out() leaves it out (NOTHING and
+    PLAYING as left_out's), SWIPE(the step's text, the opened item's name and kind as
     its list shows them, what it opened) swipes, judges and gives the
     step's text. The settings put back after."""
     nodes = [n for n in t.menu_tree() if not CRAWL_SKIP.search(n.name)]
@@ -3826,7 +3826,7 @@ def swipe_step(t: RockboxTorture, swipe: Callable[[str, str, str, Opened], str],
             return t.skip(f"{how}; no {name} in {n.name}'s list")
         o = open_selected(t)
     what = f"{how}; {label}: act {o.act}"
-    if why := swipe_left_out(t, o, nothing=nothing):
+    if why := swipe_left_out(t, o, nothing=nothing, playing=playing):
         what += f", left out: {why}"
     else:
         what = swipe(what, name, kind, o)
@@ -3838,18 +3838,26 @@ def swipe_step(t: RockboxTorture, swipe: Callable[[str, str, str, Opened], str],
 def homeswipe(t: RockboxTorture) -> str | None:
     """homeonce with the swipe up from the bottom edge (home_swipe) for its
     Home, drawn along with the finger or not (Screen Transitions on or off,
-    at random), from a list or a screen of its own (swipe_step): it must
-    give the main menu. A keyboard that typed the key under the release
-    stays, and fails. Left out too: Now Playing and the radio (the swipe
-    leaves them) and the recording screen (swipe_left_out)."""
+    at random), from a list or a screen of its own (swipe_step), Now
+    Playing and the radio among them, or from Now Playing pulled down over
+    one (HOME_PULLED_P, while music plays; pull_down): it must give the
+    main menu, on every screen. A keyboard that typed the key under the
+    release stays, and fails. Left out: the recording screen
+    (swipe_left_out)."""
 
-    def home(what: str, *_: object) -> str:
+    def home(what: str, name: str, _kind: str, o: Opened) -> str:
+        if t.rng.random() < HOME_PULLED_P and not is_keyboard(name, o) and \
+                o.act not in (ACT_WPS, ACT_FM) and \
+                t.health().num("audio") in (AUDIO_PLAYING, AUDIO_PAUSED):
+            if (end := pull_down(t, what)) is not None:
+                return end
+            what += ", from Now Playing pulled down over it"
         t.keys(f"{t.home_swipe} {SWIPE_WAIT_MS}")
         if (after := t.health().num("act")) != ACT_MAINMENU:
             t.fail(f"{what}: the swipe up left act {after} ({t.screen('home')})")
         return what
 
-    return swipe_step(t, home, nothing=True)
+    return swipe_step(t, home, nothing=True, playing=True)
 
 
 @rockbox_scenario("backswipe", area="ui", weight=4, needs={TOUCH_GESTURES})
@@ -3938,8 +3946,8 @@ def same_screen(before: Sel, after: Sel, own: bool) -> str:
 def pullreturn(t: RockboxTorture) -> str | None:
     """Now Playing pulled down (pull_down) over a screen a menu opens
     (swipe_step's), then left as by Back, by one of the Back key
-    (wps_back_key), the back stroke, the stroke up from the bottom
-    (wps_up_swipe) or a theme switched in it, at random: the screen it was
+    (wps_back_key), the back stroke or a theme switched in it, at random
+    (the stroke up from the bottom is Home there too: homeswipe): the screen it was
     pulled from must be back
     as it was, its activity and its list with the same item selected,
     drawn again (a screen of its own draws itself: its opener's list stays
@@ -3964,7 +3972,6 @@ def pullreturn(t: RockboxTorture) -> str | None:
         if (end := pull_down(t, what)) is not None:
             return end
         ways = {"the Back key": t.wps_back_key, "the back stroke": t.back_swipe,
-                "the stroke up from the bottom": t.wps_up_swipe,
                 "a theme switched in it": t.rng.choice(t.theme_cfgs)}
         way = t.rng.choice([w for w, keys in ways.items() if keys])
         what += f", Now Playing left by {way}"

@@ -53,7 +53,6 @@ class Yp3T28mTorture(Yp3Torture):
     home_swipe: ClassVar[str] = Ts28Torture.home_swipe
     back_swipe: ClassVar[str] = Ts28Torture.back_swipe
     pull_swipe: ClassVar[str] = Ts28Torture.pull_swipe
-    wps_up_swipe: ClassVar[str] = Ts28Torture.wps_up_swipe
     wps_back_key: ClassVar[str] = Ts28Torture.wps_back_key
     key_map: ClassVar[Mapping[str, str]] = Ts28Torture.key_map
     # No database (config/yp3.h leaves HAVE_TAGCACHE out of the T28M for
