@@ -2457,3 +2457,19 @@ def test_opened_nothing_renamed_in_place() -> None:
     submenu = rt.Sel(0, 4, 840, "Off", "Start Sleep Timer (0:30)")
     assert rt.Opened(6, parent, renamed).nothing
     assert not rt.Opened(6, parent, submenu).nothing
+
+
+def test_heap_refused_again_without_a_splash() -> None:
+    """A refusal that repeats the last message shows no splash (the
+    firmware drops the repeat): with no message this step, the last one
+    read decides"""
+    refusal = "Not enough memory to record. Try a lighter theme."
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (_, s, _):
+        with mock.patch.object(s, "msgs", return_value=[("splash", refusal)]):
+            assert s.heap_refused()
+        s.last_msg = refusal
+        with mock.patch.object(s, "msgs", return_value=[]):
+            assert s.heap_refused()
+        s.last_msg = "decode ea613a3d 161280 /codectest/mp3_320.mp3"
+        with mock.patch.object(s, "msgs", return_value=[]):
+            assert not s.heap_refused()

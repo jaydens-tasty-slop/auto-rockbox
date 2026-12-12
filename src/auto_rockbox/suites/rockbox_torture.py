@@ -1015,6 +1015,7 @@ class RockboxTorture(TortureSuite):
         super().__init__(target, image, **kw)
         self.msg_next = 1               # the next `msgs` number (from 1 after a boot)
         self.pending: list[tuple[str, str]] = []    # messages a scenario read early
+        self.last_msg = ""              # the last message's text read, of any step
         self.step_expected: list[re.Pattern[str]] = []  # and the ones this step may show
         self.messages: Counter[tuple[str, str]] = Counter()
         self.msgs_lost = 0
@@ -1157,6 +1158,7 @@ class RockboxTorture(TortureSuite):
 
     def prepare(self) -> None:
         self.msg_next, self.tree, self.booted = 1, None, True
+        self.last_msg = ""              # a boot starts the firmware's messages afresh
         self.sh("dryoff")               # a menu power-off returns to the host
         self.sh("repeat 0")
         self.sh(f"vol {self.volume_db}")
@@ -1339,6 +1341,8 @@ class RockboxTorture(TortureSuite):
         if nxt is None:
             return []                   # a build without `msgs`
         self.msg_next = nxt
+        if msgs:
+            self.last_msg = msgs[-1][1]
         return msgs
 
     def msgs(self) -> list[tuple[str, str]]:
@@ -1349,11 +1353,15 @@ class RockboxTorture(TortureSuite):
     def heap_refused(self) -> bool:
         """A screen refused for want of heap this step: its splash (any
         case: the T28M's says "Not enough memory to record") is then one
-        the step may show"""
-        if any(HEAP_REFUSED.search(text) for _, text in self.msgs()):
+        the step may show. With no message this step, the last one before
+        it as well: the firmware drops a splash that repeats the last
+        message (dev_splash(), for progress splashes), so a refusal again
+        shows none (t28m-d-night1 recui 244 after 243)."""
+        msgs = self.msgs()
+        if any(HEAP_REFUSED.search(text) for _, text in msgs):
             self.step_expected.append(HEAP_REFUSED)
             return True
-        return False
+        return not msgs and bool(HEAP_REFUSED.search(self.last_msg))
 
     def take_messages(self) -> list[str]:
         msgs, self.pending = self.pending + self.read_msgs(), []
