@@ -70,10 +70,16 @@ def locate(x: np.ndarray, fs: float, tl: Timeline) -> Sync:
     start and clock ratio fitted to the ones that correlate well. An iPhone
     ramped its gain over the first ~15 s: its start chirp came out 88 ms
     late, the clock 590 ppm off, and every 15 s sweep smeared into a
-    V-shaped response when only the two chirps were used."""
+    V-shaped response when only the two chirps were used. The start chirp
+    is looked for only where the whole signal still fits after it (1%
+    clock slack): a capture that ran on into the next file, the signal
+    again, matched its start chirp there best (TS28 torture night1211 step
+    8: every cut fell past the end)."""
     s0 = tl["sync_start"]
     m = x.sum(1)
-    c0_i, _ = xcorr_peak(m, synth_segment(s0, fs))
+    tpl0 = synth_segment(s0, fs)
+    last = len(m) - round((tl.total - s0.start) * fs * 0.99)
+    c0_i, _ = xcorr_peak(m, tpl0, 0, last + len(tpl0) if last > 0 else None)
     pts = []
     for name in ["sync_start", *tl.named("sweep_"), "sync_end"]:
         s = tl[name]

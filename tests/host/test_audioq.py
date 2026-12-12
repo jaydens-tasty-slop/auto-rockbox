@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from auto_rockbox import linein
-from auto_rockbox.audioq import audiofile, dsp, eq, signal, slips
+from auto_rockbox.audioq import analyze, audiofile, dsp, eq, signal, slips
 
 CFG = """# a preset
 eq enabled: on
@@ -61,6 +61,16 @@ class TestSignal(unittest.TestCase):
         assert len(tl.segments) == 24
         assert tl.named("sweep_") == ["sweep_12_L", "sweep_12_R", "sweep_3_L", "sweep_3_R"]
         assert tl["sync_end"].f1 > tl["sync_end"].f2          # the end marker chirps down
+
+    def test_start_found_before_a_second_copy(self) -> None:
+        """A capture that runs on into the signal again (the next file on
+        the card, here louder: its chirp matches best) syncs to the first
+        copy"""
+        fs = 16000
+        tl = signal.timeline()
+        x = signal.synth(fs, tl)
+        cap = np.concatenate([np.zeros((fs, 2)), x, np.zeros((fs // 2, 2)), 2 * x[:6 * fs]])
+        assert abs(analyze.locate(cap, fs, tl).i0 - (fs + tl["sync_start"].start * fs)) < fs // 100
 
     def test_timeline_json_round_trip(self) -> None:
         tl = signal.timeline()
