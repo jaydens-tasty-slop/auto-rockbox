@@ -37,6 +37,13 @@ These made the difference between real results and artefacts on the YP3:
   7 dB early into Line In (a ground loop or the USB-attached state), and
   its distortion figures looked far worse than stock's. Set up over USB,
   then unplug for the pass.
+- **No other player charging on the capturing PC.** A player that is only
+  plugged in can put a steady tone into Line In through the PC's ground:
+  the M7 on stock USB (charging, on the meter or a hub port) added 500 Hz
+  at -66 to -72 dBFS, the same on both channels, for as long as it was
+  plugged in (twice on 2026-12-11), and failed another player's dac checks.
+  Before blaming the player under test, check the floor with it silent,
+  and look at what else is on the PC's USB.
 - **A real load**: the same headphones on a splitter with Line In, for every
   device. Crosstalk and the clip point depend on the load (the YP3 had
   -31 dB crosstalk loaded and -52 dB unloaded).
