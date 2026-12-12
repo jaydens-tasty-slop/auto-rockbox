@@ -3554,6 +3554,7 @@ SWIPE_WAIT_MS = 2500        # a swipe let go: the rest of its slide (a spring, u
 # the alarm's too) took no swipe back before gesture-fixes.
 SWIPE_INNER = {"Time & Date": "Set Time/Date"}
 HOME_PULLED_P = 0.25        # homeswipe's steps that pull Now Playing down first
+HOME_SLOW_P = 0.25          # ...that drag up slowly from the bottom first (a scroll)
 SWIPE_INNER_P = 0.125       # the share of the swipes' steps that open one, where there is one
 # The menu tree's items that open the keyboard for a name to save under
 # (settings_save_config(): Save .cfg File, Save EQ Preset; CRAWL_SKIP drops
@@ -3842,10 +3843,20 @@ def homeswipe(t: RockboxTorture) -> str | None:
     Playing and the radio among them, or from Now Playing pulled down over
     one (HOME_PULLED_P, while music plays; pull_down): it must give the
     main menu, on every screen. A keyboard that typed the key under the
-    release stays, and fails. Left out: the recording screen
-    (swipe_left_out)."""
+    release stays, and fails. In HOME_SLOW_P of the steps on a list, the
+    same stroke drawn slowly first (over a second: a scroll from the last
+    rows, which starts from rest) must not: the list's, not Home. Left
+    out: the recording screen (swipe_left_out)."""
 
     def home(what: str, name: str, _kind: str, o: Opened) -> str:
+        if t.rng.random() < HOME_SLOW_P and not o.own_screen and \
+                o.act not in (ACT_WPS, ACT_FM, ACT_PLUGIN):
+            t.keys(f"{t.home_swipe}+ {SWIPE_WAIT_MS}")
+            if (after := t.health().num("act")) == ACT_MAINMENU:
+                t.fail(f"{what}: the slow drag up from the bottom went Home "
+                       f"({t.screen('slowup')})")
+                return what
+            what += ", a slow drag up first (stayed)"
         if t.rng.random() < HOME_PULLED_P and not is_keyboard(name, o) and \
                 o.act not in (ACT_WPS, ACT_FM) and \
                 t.health().num("audio") in (AUDIO_PLAYING, AUDIO_PAUSED):

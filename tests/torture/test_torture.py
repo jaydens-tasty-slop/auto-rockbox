@@ -632,7 +632,8 @@ class MenuUI:
     """MENUS as `keys`, `sel`, `set` and `health` see them: Down moves the
     selection, Select opens the selected item, Back (Left, Left held, the
     back stroke) closes the top screen, Home (UL, the home stroke) gives
-    the main menu, its first item selected, and the pull stroke Now Playing
+    the main menu, its first item selected (drawn slowly too with
+    SLOW_HOME, else nothing), and the pull stroke Now Playing
     while music plays (but in the keyboard). A Back in a list goes one level
     up (BACK "up"), two ("skip") or nowhere ("stay"); a screen of its own
     takes a Left tap as a value step with OWN_TAP (a pad's EQ). With SLIPS,
@@ -650,10 +651,11 @@ class MenuUI:
 
     def __init__(self, dev: DevShell, back: str = "up", own_tap: bool = False,
                  strokes: tuple[str, str, str] = STROKES, *, slips: bool = False,
-                 taps: bool = False, over: bool = True) -> None:
+                 taps: bool = False, over: bool = True, slow_home: bool = False) -> None:
         self.dev, self.back, self.own_tap = dev, back, own_tap
         self.home_stroke, self.back_stroke, self.pull_stroke = strokes
         self.slips, self.taps, self.over = slips, taps, over
+        self.slow_home = slow_home
         self.root = copy.deepcopy(MENUS)
         self.stack: list[list[Any]] = [[self.root, 0]]     # [list, selected index]
         self.own: Item | None = None
@@ -680,7 +682,7 @@ class MenuUI:
             self.settings[lst.setting] = lst.items[at].name
             del self.stack[-1]
             self.draws += 1
-        elif k in ("UL", self.home_stroke):
+        elif k in ("UL", self.home_stroke) or (self.slow_home and k == self.home_stroke + "+"):
             self.stack, self.own, self.plugin, self.wps = [[self.root, 0]], None, False, False
             self.draws += 1
         elif k in ("L", "L*", self.back_stroke):
@@ -742,15 +744,16 @@ class MenuUI:
 def menu_step(name: str, tree: list[rt.MenuNode], seed: int = 1,
               features: frozenset[str] = frozenset(), *, back: str = "up",
               own_tap: bool = False, strokes: tuple[str, str, str] = STROKES,
-              slips: bool = False, taps: bool = False, over: bool = True
-              ) -> tuple[list[str], str, list[str]]:
+              slips: bool = False, taps: bool = False, over: bool = True,
+              slow_home: bool = False) -> tuple[list[str], str, list[str]]:
     """Scenario NAME's problems, note and commands, with the menu tree TREE
-    over MenuUI (BACK, OWN_TAP, STROKES, SLIPS, TAPS, OVER: its options) on
+    over MenuUI (BACK, OWN_TAP, STROKES, SLIPS, TAPS, OVER, SLOW_HOME: its options) on
     a player with FEATURES too and the strokes STROKES and WPS_BACK"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         s.features |= features
         s.tree = tree
-        model = MenuUI(p.dev, back, own_tap, strokes, slips=slips, taps=taps, over=over)
+        model = MenuUI(p.dev, back, own_tap, strokes, slips=slips, taps=taps, over=over,
+                       slow_home=slow_home)
         sent = len(p.dev.sent)
         with mock.patch.object(p.dev, "answer", model.reply), \
                 mock.patch.object(FakeTorture, "home_swipe", STROKES[0]), \
@@ -834,6 +837,25 @@ def test_backdeep() -> None:
 
 GESTURES = frozenset({rt.TOUCH_GESTURES, rt.HOME_ANYWHERE})
 SWIPES = ("homeswipe", "backswipe", "pullswipe")       # in STROKES' order
+
+
+def test_homeswipe_slow_drag() -> None:
+    """homeswipe on a list: in some seeds the home stroke drawn slowly
+    first (its key script held a second), which must leave the list there;
+    a build where it goes Home fails"""
+    slow = f"keys {STROKES[0]}+ {rt.SWIPE_WAIT_MS}"
+    seeds = []
+    for seed in range(1, 17):
+        problems, text, cmds = menu_step("homeswipe", menus_tree("1.0.1"), seed, GESTURES)
+        assert problems == [], (seed, problems)
+        if slow in cmds:
+            assert "a slow drag up first (stayed)" in text, text
+            assert cmds.index(slow) < cmds.index(f"keys {STROKES[0]} {rt.SWIPE_WAIT_MS}")
+            seeds.append(seed)
+    assert seeds and len(seeds) < 16, seeds
+    problems, _, _ = menu_step("homeswipe", menus_tree("1.0.1"), seeds[0], GESTURES,
+                               slow_home=True)
+    assert any("the slow drag up from the bottom went Home" in q for q in problems), problems
 
 
 def test_swipes() -> None:
