@@ -3412,7 +3412,7 @@ def recui(t: RockboxTorture) -> str | None:
     h = t.health()
     act = t.menu("recording")
     if act != ACT_RECORDING:
-        if any("not enough memory" in text for _, text in t.msgs()):
+        if any("not enough memory" in text.lower() for _, text in t.msgs()):
             return f"refused: not enough memory (free {h.num('free')})"
         t.menu_fail(f"main menu -> Recording gave activity {act}")
         return None
