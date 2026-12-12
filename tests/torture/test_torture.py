@@ -1053,6 +1053,27 @@ def test_pullreturn() -> None:
         assert any("the pull down left act 6" in q for q in problems), problems
 
 
+def test_pullreturn_short() -> None:
+    """pullreturn with the panel's dpi known: some steps let the pull go
+    short (a stroke a quarter past the scroll threshold, held a second),
+    and the screen must stay as it was; one that gives Now Playing fails"""
+    short = "@64:2>64:22+"      # 1.25 thresholds of 2.5 mm at 160 dpi
+    with mock.patch.object(rt, "image_has", return_value=True), \
+            mock.patch.object(FakeTorture, "lcd_dpi", 160):
+        texts = [menu_step("pullreturn", menus_tree("1.0.1"), seed, GESTURES)
+                 for seed in range(1, 13)]
+        shorts = [(problems, cmds) for problems, text, cmds in texts if "pulled short" in text]
+        assert shorts and len(shorts) < len(texts), [text for _, text, _ in texts]
+        for problems, cmds in shorts:
+            assert problems == [] and f"keys {short} {rt.SWIPE_WAIT_MS}" in cmds, (problems, cmds)
+        with mock.patch.object(rt, "short_pull", return_value=STROKES[2]):
+            failed = [problems for seed in range(1, 13)
+                      for problems, text, _ in [menu_step("pullreturn", menus_tree("1.0.1"),
+                                                          seed, GESTURES)]
+                      if "pulled short" in text]
+        assert failed and all(any("after it, not" in q for q in f) for f in failed), failed
+
+
 def flick_step(fling: int | None, coast: str | None, dpi: int | None = None,
                spring: bool = False) -> tuple[list[str], str, list[str]]:
     """flick's problems, note and commands, the log after its stroke holding

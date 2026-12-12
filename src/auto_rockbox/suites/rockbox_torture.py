@@ -3608,6 +3608,7 @@ SWIPE_WAIT_MS = 2500        # a swipe let go: the rest of its slide (a spring, u
 SWIPE_INNER = {"Time & Date": "Set Time/Date"}
 HOME_PULLED_P = 0.25        # homeswipe's steps that pull Now Playing down first
 HOME_SLOW_P = 0.25          # ...that drag up slowly from the bottom first (a scroll)
+PULL_SHORT_P = 0.25         # pullreturn's steps whose pull is let go short
 SWIPE_INNER_P = 0.125       # the share of the swipes' steps that open one, where there is one
 # The menu tree's items that open the keyboard for a name to save under
 # (settings_save_config(): Save .cfg File, Save EQ Preset; CRAWL_SKIP drops
@@ -4068,20 +4069,60 @@ def pullswipe(t: RockboxTorture) -> str | None:
     return swipe_step(t, pull, nothing=True)
 
 
-def same_screen(before: Sel, after: Sel, own: bool) -> str:
-    """Why the list AFTER (`sel` once a pulled Now Playing was left) is not
-    the screen BEFORE the pull ("": it is): the same list with the same item
-    selected (a shown value may change: same_item), drawn again; a screen of
-    its own (OWN) draws no list, so its opener's must be as it was"""
+def other_selection(before: Sel, after: Sel) -> str:
+    """Why the list AFTER is not BEFORE's ("": it is): the same list with
+    the same item selected (a shown value may change: same_item)"""
     if (after.title, after.index) != (before.title, before.index) or \
             not same_item(after.item, before.item):
         return (f"{after.title!r} with {after.item!r} selected, not {before.title!r} "
                 f"with {before.item!r}")
+    return ""
+
+
+def same_screen(before: Sel, after: Sel, own: bool) -> str:
+    """Why the list AFTER (`sel` once a pulled Now Playing was left) is not
+    the screen BEFORE the pull ("": it is): the same selection
+    (other_selection), drawn again; a screen of its own (OWN) draws no
+    list, so its opener's must be as it was"""
+    if why := other_selection(before, after):
+        return why
     if own and after.draws != before.draws:
         return "a list drawn where its screen of its own was"
     if not own and after.draws == before.draws:
         return "its list not drawn again"
     return ""
+
+
+def short_pull(t: RockboxTorture) -> str:
+    """pull_swipe let go short and slow: a quarter past the scroll threshold
+    (2.5 mm at lcd_dpi, where a drag starts), under the three quarters of
+    the edge's zone (two thresholds) that take it (swipe_taken()), in a
+    second"""
+    m = re.fullmatch(r"@(\d+):(\d+)>\d+:\d+", t.pull_swipe)
+    assert m and t.lcd_dpi, (t.pull_swipe, t.lcd_dpi)
+    x, y = int(m[1]), int(m[2])
+    return f"@{x}:{y}>{x}:{y + round(t.lcd_dpi * 2.5 / 25.4 * 1.25)}+"
+
+
+def pulled_short(t: RockboxTorture, what: str, o: Opened, before: Sel | None) -> str:
+    """pullreturn's pull let go short (short_pull), music playing: the
+    screen must stay as it was, its activity and selection; Now Playing,
+    opened at once where it is drawn along the finger (transition.c
+    pull_drag()), leaves as fast, and must not be taken"""
+    log = t.sh("log")
+    t.keys(f"{short_pull(t)} {SWIPE_WAIT_MS}")
+    new = log_after(log, t.sh("log"))
+    if drawn := next((ln for ln in new if "Now Playing drawn along" in ln), None):
+        what += f" ({drawn.rsplit(': ', 1)[-1]})"
+        if drawn.endswith("drops"):
+            t.fail(f"{what}: taken ({drawn})")
+    if (act := t.health().num("act")) != o.act:
+        t.fail(f"{what}: act {act} after it, not {o.act} as before the pull "
+               f"({t.screen('pull')})")
+    elif before is not None and (after := t.selection()) is not None and \
+            (why := other_selection(before, after)):
+        t.fail(f"{what}: {why} ({t.screen('pull')})")
+    return what
 
 
 @rockbox_scenario("pullreturn", area="ui", weight=4, needs={TOUCH_GESTURES})
@@ -4101,7 +4142,8 @@ def pullreturn(t: RockboxTorture) -> str | None:
     upstream), which ends Now Playing; its skin parse runs on the UI
     thread on top of the screen beneath and Now Playing over it, the main
     stack's deepest (the step's `mem` judges it, STACK_FULL_PCT); the
-    step's restore() loads the run's theme again."""
+    step's restore() loads the run's theme again. Some steps (PULL_SHORT_P,
+    with lcd_dpi known) let the pull go short instead: pulled_short."""
     if not image_has(t.image, PULL_OVER_SYMBOL):
         return t.skip(f"the build has no {PULL_OVER_SYMBOL}: Now Playing goes to the browser")
 
@@ -4111,6 +4153,9 @@ def pullreturn(t: RockboxTorture) -> str | None:
         if o.own_screen and name == CALIBRATE_ITEM:
             return f"{what}, left out: {name}, whose touches are raw"
         before = t.selection()
+        if t.lcd_dpi and t.rng.random() < PULL_SHORT_P and \
+                t.health().num("audio") in (AUDIO_PLAYING, AUDIO_PAUSED):
+            return pulled_short(t, what + ", pulled short", o, before)
         if (end := pull_down(t, what)) is not None:
             return end
         ways = {"the Back key": t.wps_back_key, "the back stroke": t.back_swipe,
