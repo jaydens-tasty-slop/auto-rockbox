@@ -1161,17 +1161,26 @@ def test_pullreturn_short() -> None:
 
 
 def flick_step(fling: int | None, coast: str | None, dpi: int | None = None,
-               spring: bool = False) -> tuple[list[str], str, list[str]]:
+               spring: bool = False, codecs: int = 40) -> tuple[list[str], str, list[str]]:
     """flick's problems, note and commands, the log after its stroke holding
     "fling FLING px/s" and COAST (each left out when None), a spring with
-    SPRING, on a build with touchscreen_fling and the LCD_DPI DPI"""
+    SPRING, on a build with touchscreen_fling and the LCD_DPI DPI, CODECS
+    files in the codectest folder (FLICK_DIR's folders made by mkfiles)"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         answer = p.dev.answer
         ring = ["old"]
+        made: list[str] = []
 
         def reply(line: str) -> list[str]:
             if line == f"ls {rt.CODECTEST}":
-                return [f"ls {rt.CODECTEST}:", *(f"  f{i:02d}.flac 1000" for i in range(40))]
+                return [f"ls {rt.CODECTEST}:", "  ./ 0", "  ../ 0",
+                        *(f"  f{i:02d}.flac 1000" for i in range(codecs))]
+            if line == f"ls {rt.FLICK_DIR}":
+                return [f"ls {rt.FLICK_DIR}:", *(["  ./ 0", "  ../ 0"] if made else []),
+                        *(f"  {d}/ 0" for d in made)]
+            if line.startswith(f"mkfiles {rt.FLICK_DIR}/"):
+                made.append(line.split()[1].rsplit("/", 1)[1])
+                return []
             if line == "keys S 2500" and p.dev.act == rt.ACT_MAINMENU:
                 p.dev.act = rt.ACT_FILEBROWSER  # Files, the main menu's first item
                 return []
@@ -1220,6 +1229,17 @@ def test_flick() -> None:
     assert any("no fling logged" in q for q in problems), problems
     problems, _, _ = flick_step(-480, None)
     assert any("no coast logged" in q for q in problems), problems
+
+
+def test_flick_folder() -> None:
+    """flick where the codectest folder is short (the TS28's 21 codecs, the
+    night of 12/12 skipped it): FLICK_DIR made of empty folders, Files
+    opened on its first"""
+    problems, _, cmds = flick_step(-480, "coast -480 px/s: 76 px in 374 ms, 23 frames",
+                                   codecs=21)
+    assert problems == [], problems
+    assert f"mkfiles {rt.FLICK_DIR} 0" in cmds and f"mkfiles {rt.FLICK_DIR}/row39 0" in cmds
+    assert f"browse {rt.FLICK_DIR}/row00" in cmds, cmds
 
 
 def test_log_after() -> None:

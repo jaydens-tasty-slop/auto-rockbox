@@ -3992,6 +3992,9 @@ FLICK_WAIT_MS = 3000        # the coast's time to end (2.5 s at most at 8000 dp/
 FLICK_TOL = 0.2             # the driver's estimate within this share of the stroke's speed
 COAST_TOL = 0.15            # a coast's distance within this share of v T / D
 FLICK_ROWS = 30             # the folder's least entries: several screens of list
+# flick's folder where CODECTEST is shorter (a build with fewer codecs: the
+# TS28's 21): empty folders, which Files shows whatever its file filter
+FLICK_DIR = "/flick"
 FLING_D = 2.3582            # the fling curve's D = ln 0.78 / ln 0.9 (gui/bitmap/list.c)
 ANDROID_FC = 4.8647         # Android's deceleration, px/s^2 per dpi (friction 0.015)
 
@@ -4011,6 +4014,23 @@ def log_after(before: list[str], after: list[str]) -> list[str]:
     return after
 
 
+def flick_folder(t: RockboxTorture) -> tuple[str, list[str]] | None:
+    """A folder of FLICK_ROWS entries or more and its entries (no "./",
+    "../"): CODECTEST, else FLICK_DIR, made of empty folders the first time
+    (`mkfiles DIR 0` makes DIR alone); None if that failed"""
+    def entries(d: str) -> list[str]:
+        return sorted(e for e in ls_entries(t.sh(f"ls {d}")) if e not in ("./", "../"))
+    for d in (CODECTEST, FLICK_DIR):
+        if len(files := entries(d)) >= FLICK_ROWS:
+            return d, files
+    t.sh(f"mkfiles {FLICK_DIR} 0")
+    for i in range(FLICK_ROWS + 10):
+        t.sh(f"mkfiles {FLICK_DIR}/row{i:02d} 0")
+    t.note(f"made {FLICK_DIR}: {FLICK_ROWS + 10} folders ({CODECTEST} is short)")
+    files = entries(FLICK_DIR)
+    return (FLICK_DIR, files) if len(files) >= FLICK_ROWS else None
+
+
 @rockbox_scenario("flick", area="ui", weight=3, needs={TOUCH_GESTURES})
 def flick(t: RockboxTorture) -> str | None:
     """A long list (Files on CODECTEST) flicked up by a stroke of known
@@ -4025,11 +4045,11 @@ def flick(t: RockboxTorture) -> str | None:
     build with the fling (touchscreen_fling)."""
     if not image_has(t.image, "touchscreen_fling"):
         return t.skip("the build has no touchscreen_fling")
-    files = sorted(ls_entries(t.sh(f"ls {CODECTEST}")))
-    if len(files) < FLICK_ROWS:
-        return t.skip(f"{len(files)} entries in {CODECTEST}, want {FLICK_ROWS}")
+    if (found := flick_folder(t)) is None:
+        return t.skip(f"no folder of {FLICK_ROWS} entries ({CODECTEST}, {FLICK_DIR} not made)")
+    folder, files = found
     t.home()
-    t.sh(f"browse {CODECTEST}/{files[0]}")
+    t.sh(f"browse {folder}/{files[0].rstrip('/')}")
     if t.menu("files") != ACT_FILEBROWSER:
         t.menu_fail(f"Files did not open on {files[0]}")
         return None
