@@ -280,6 +280,17 @@ Write the verdict and its numbers at the top of the player's notes.
    reason before running anything risky, so a hang comes back to the host by
    itself. Make it one compile switch (`*_RECOVERY_WATCHDOG`), on during
    bring-up.
+   A watchdog return guarantees a reset into recovery mode, not that the
+   ROM's USB works there. A watchdog reset usually leaves alone everything
+   outside the CPU: PHY power and reset bits, clocks, pads, the controller's
+   mode words. The ROM's download mode sets only some of them again. Before
+   the first USB run on a new board, list which words the ROM's mode writes.
+   Then have your USB start either leave the rest alone or save them first
+   and put them back before every return. Prove that with a forced return
+   after a USB start that cannot strand the board, for example one that
+   writes only words the ROM writes itself. Until then, keep USB out of
+   images that run on hardware. (SL6806: a USB start that cleared a system
+   bit the ROM never sets left download mode with no pull-up, twice.)
 7. **A hand path into recovery mode from your own firmware** (Ground rules:
    a key rule at power-on, a menu entry), in place before an image boots on
    its own from flash. Note which resets keep the recovery word (watchdog
