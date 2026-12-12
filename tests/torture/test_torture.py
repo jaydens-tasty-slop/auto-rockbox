@@ -436,6 +436,43 @@ def test_mpeg_opens_from_the_browser() -> None:
             assert step_outcome(s, "mpeg").note == f"skipped: no MPEG files in {rt.VIDEO_DIR}"
 
 
+def test_mpegstroke() -> None:
+    """mpegstroke: mpeg's step left by the Home or the Back stroke, which
+    must give the main menu or the browser; a plugin that stays fails"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        s.features |= GESTURES
+        answer = p.dev.answer
+        takes = {"strokes": True}
+
+        def reply(line: str) -> list[str]:
+            if line == f"ls {rt.VIDEO_DIR}":
+                return [f"ls {rt.VIDEO_DIR}:", "  01_mpeg1.mpg 1000"]
+            if line == f"ls {rt.ROCKS}/viewers":
+                return [f"ls {rt.ROCKS}/viewers:", "  mpegplayer.rock 1000"]
+            if line == "keys S 2500" and p.dev.act == rt.ACT_MAINMENU:
+                p.dev.act = rt.ACT_FILEBROWSER
+                return []
+            if line == "keys S" and p.dev.act == rt.ACT_FILEBROWSER:
+                p.dev.act = rt.ACT_PLUGIN
+                return []
+            for stroke, act in ((STROKES[0], rt.ACT_MAINMENU), (STROKES[1], rt.ACT_FILEBROWSER)):
+                if line == f"keys {stroke} {rt.SWIPE_WAIT_MS}" and takes["strokes"]:
+                    p.dev.act = act
+                    return []
+            return answer(line)
+        with mock.patch.object(p.dev, "answer", reply), \
+                mock.patch.object(FakeTorture, "home_swipe", STROKES[0]), \
+                mock.patch.object(FakeTorture, "back_swipe", STROKES[1]), \
+                mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
+            outs = [step_outcome(s, "mpegstroke", seed) for seed in range(1, 9)]
+            assert all(o.problems == [] for o in outs), [o.problems for o in outs]
+            assert {o.note.split("left by the ")[-1] for o in outs} == \
+                {"Home stroke", "Back stroke"}, [o.note for o in outs]
+            takes["strokes"] = False
+            out = step_outcome(s, "mpegstroke")
+            assert any("stroke: still in the plugin" in q for q in out.problems), out.problems
+
+
 def test_same_item() -> None:
     """a setting's tree name carries its config name; a shown value matches"""
     assert rt.same_item("Precut", "Precut eq precut", "S")

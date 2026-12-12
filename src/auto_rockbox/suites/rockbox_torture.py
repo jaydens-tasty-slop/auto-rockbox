@@ -2749,7 +2749,7 @@ def video(t: RockboxTorture) -> str | None:
     time.sleep(2)
     if TOUCH_GESTURES in t.features and t.rng.random() < VIDEO_STROKE_P and \
             t.in_plugin() and image_has(t.image, PLUGIN_EDGES_SYMBOL):
-        return v + video_stroke_out(t, h)
+        return v + stroke_out(t, h, "video")
     t.plugin_keys(VIDEO_EXIT.split())
     # the screen those left, before the other exits' keys change it
     # (torture 18 step 39: was the menu open?)
@@ -2762,25 +2762,36 @@ def video(t: RockboxTorture) -> str | None:
     return v
 
 
-def video_stroke_out(t: RockboxTorture, h: Health) -> str:
-    """Out of the Video Player (or its menu card, which the random keys may
+def stroke_out(t: RockboxTorture, h: Health, label: str,
+               ignore: tuple[str, ...] = ()) -> str:
+    """Out of a video plugin (or a menu card of its, which random keys may
     have left open) by an edge's stroke, as the core takes them (the TS28's
-    hands: five strokes up were seeks, two in from the left did nothing):
-    Home must give the main menu, Back the browser it was opened from"""
+    hands: five strokes up were seeks, two in from the left did nothing;
+    the MPEG player had no way out by touch): Home must give the main
+    menu, Back the browser it was opened from. LABEL names the shots;
+    IGNORE as check_health's"""
     home = t.rng.random() < 0.5
     t.keys(f"{t.home_swipe if home else t.back_swipe} {SWIPE_WAIT_MS}")
     what = f", left by the {'Home' if home else 'Back'} stroke"
     want = ACT_MAINMENU if home else ACT_FILEBROWSER
     if t.in_plugin():
-        t.fail(f"{what[2:]}: still in the plugin ({t.screen('video')})")
+        t.fail(f"{what[2:]}: still in the plugin ({t.screen(label)})")
         if not t.close_plugin():
             t.boot()
             return what
     elif (act := t.health().num("act")) != want:
         t.fail(f"{what[2:]}: act {act} ({ACT_NAMES[act]}), not {ACT_NAMES[want]} "
-               f"({t.screen('video')})")
-    t.check_health(h)
+               f"({t.screen(label)})")
+    t.check_health(h, ignore=ignore)
     return what
+
+
+@rockbox_scenario("mpegstroke", area="playback", weight=0, needs={TOUCH_GESTURES})
+def mpegstroke(t: RockboxTorture) -> str | None:
+    """mpeg's step left by an edge's stroke (stroke_out) instead of its menu's
+    Quit. Off by default (name it with --only) until every build in use has
+    the MPEG player's touch exits (ts28-next 11110671)"""
+    return mpeg_step(t, stroke=True)
 
 
 @rockbox_scenario("mpeg", area="playback", weight=2)
@@ -2792,6 +2803,11 @@ def mpeg(t: RockboxTorture) -> str | None:
     the step's messages judge that splash), random keys, then out (video's
     VIDEO_EXIT: its menu ends in Quit too); none where the build has no
     MPEG player"""
+    return mpeg_step(t, stroke=False)
+
+
+def mpeg_step(t: RockboxTorture, stroke: bool) -> str | None:
+    """mpeg's step, left by an edge's stroke with STROKE (mpegstroke)"""
     mpgs = [v for v in ls_entries(t.sh(f"ls {VIDEO_DIR}")) if v.lower().endswith(MPEG_EXT)]
     if not mpgs:
         return t.skip(f"no MPEG files in {VIDEO_DIR}")
@@ -2819,6 +2835,9 @@ def mpeg(t: RockboxTorture) -> str | None:
     t.plugin_keys(t.rng.choices(["U", "D", "L", "R", "S", "200", "1000"],
                                 weights=[2, 2, 2, 2, 2, 3, 3], k=8))
     time.sleep(2)
+    # the music the player stopped for its buffer is not a fault
+    if stroke and t.in_plugin():
+        return what + stroke_out(t, h, "mpeg", ignore=("underruns",))
     t.plugin_keys(VIDEO_EXIT.split())
     shot = t.screen("mpeg") if t.in_plugin() else ""
     if not t.close_plugin():
