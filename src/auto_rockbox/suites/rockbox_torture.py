@@ -2747,6 +2747,9 @@ def video(t: RockboxTorture) -> str | None:
     t.plugin_keys(t.rng.choices(["U", "D", "L", "R", "S", "S+", "200", "1000"],
                                 weights=[3, 3, 3, 3, 3, 1, 3, 3], k=10))
     time.sleep(2)
+    if TOUCH_GESTURES in t.features and t.rng.random() < VIDEO_STROKE_P and \
+            t.in_plugin() and image_has(t.image, PLUGIN_EDGES_SYMBOL):
+        return v + video_stroke_out(t, h)
     t.plugin_keys(VIDEO_EXIT.split())
     # the screen those left, before the other exits' keys change it
     # (torture 18 step 39: was the menu open?)
@@ -2757,6 +2760,27 @@ def video(t: RockboxTorture) -> str | None:
         return v
     t.check_health(h)
     return v
+
+
+def video_stroke_out(t: RockboxTorture, h: Health) -> str:
+    """Out of the Video Player (or its menu card, which the random keys may
+    have left open) by an edge's stroke, as the core takes them (the TS28's
+    hands: five strokes up were seeks, two in from the left did nothing):
+    Home must give the main menu, Back the browser it was opened from"""
+    home = t.rng.random() < 0.5
+    t.keys(f"{t.home_swipe if home else t.back_swipe} {SWIPE_WAIT_MS}")
+    what = f", left by the {'Home' if home else 'Back'} stroke"
+    want = ACT_MAINMENU if home else ACT_FILEBROWSER
+    if t.in_plugin():
+        t.fail(f"{what[2:]}: still in the plugin ({t.screen('video')})")
+        if not t.close_plugin():
+            t.boot()
+            return what
+    elif (act := t.health().num("act")) != want:
+        t.fail(f"{what[2:]}: act {act} ({ACT_NAMES[act]}), not {ACT_NAMES[want]} "
+               f"({t.screen('video')})")
+    t.check_health(h)
+    return what
 
 
 @rockbox_scenario("mpeg", area="playback", weight=2)
@@ -3609,6 +3633,10 @@ SWIPE_INNER = {"Time & Date": "Set Time/Date"}
 HOME_PULLED_P = 0.25        # homeswipe's steps that pull Now Playing down first
 HOME_SLOW_P = 0.25          # ...that drag up slowly from the bottom first (a scroll)
 PULL_SHORT_P = 0.25         # pullreturn's steps whose pull is let go short
+VIDEO_STROKE_P = 0.5        # video's steps that leave it by an edge's stroke
+# a build whose plugins have the core's edge tests (plugin API 288): the
+# Video Player takes Home and Back from the edges as the core does
+PLUGIN_EDGES_SYMBOL = "transition_arrived_moving"
 SWIPE_INNER_P = 0.125       # the share of the swipes' steps that open one, where there is one
 # The menu tree's items that open the keyboard for a name to save under
 # (settings_save_config(): Save .cfg File, Save EQ Preset; CRAWL_SKIP drops

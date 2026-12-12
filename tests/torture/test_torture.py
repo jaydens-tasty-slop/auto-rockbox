@@ -298,6 +298,55 @@ def test_skips_what_the_player_lacks() -> None:
         assert not any(c.startswith(("run ", "play ")) for c in p.dev.sent[sent:])
 
 
+def test_video_stroke_out() -> None:
+    """With the edges' strokes (and a build whose plugins take them), video
+    leaves the clip by one in some steps: the Home stroke must give the main
+    menu, the Back stroke the browser; a plugin that stays fails"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        s.features |= GESTURES
+        answer = p.dev.answer
+        takes = {"strokes": True}
+
+        def reply(line: str) -> list[str]:
+            if line == f"ls {rt.VIDEO_DIR}":
+                return [f"ls {rt.VIDEO_DIR}:", "  clip.avi 1000"]
+            if line == f"ls {rt.ROCKS}/viewers":
+                return [f"ls {rt.ROCKS}/viewers:", "  videoplayer.rock 1000"]
+            if line == "sel":
+                return ["sel 0/2 draw 7 | video | clip"]
+            if line == "keys S 2500" and p.dev.act == rt.ACT_MAINMENU:
+                p.dev.act = rt.ACT_FILEBROWSER
+                return []
+            if line == "keys S":
+                p.dev.act = rt.ACT_PLUGIN
+                return []
+            if line.startswith("keys S+"):
+                p.dev.act = rt.ACT_MAINMENU     # the menu's Quit
+                return []
+            for stroke, act in ((STROKES[0], rt.ACT_MAINMENU), (STROKES[1], rt.ACT_FILEBROWSER)):
+                if line == f"keys {stroke} {rt.SWIPE_WAIT_MS}" and takes["strokes"]:
+                    p.dev.act = act
+                    return []
+            return answer(line)
+        with mock.patch.object(p.dev, "answer", reply), \
+                mock.patch.object(rt, "image_has", return_value=True), \
+                mock.patch.object(rt, "VIDEO_STROKE_P", 1.0), \
+                mock.patch.object(FakeTorture, "home_swipe", STROKES[0]), \
+                mock.patch.object(FakeTorture, "back_swipe", STROKES[1]), \
+                mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
+            notes = set()
+            for seed in range(1, 9):
+                out = step_outcome(s, "video", seed)
+                assert out.problems == [], out.problems
+                notes.add(out.note.split("left by the ")[-1])
+            # (a step whose random keys quit it first leaves by no stroke)
+            assert {"Home stroke", "Back stroke"} <= notes, notes
+            takes["strokes"] = False
+            outs = [step_outcome(s, "video", seed) for seed in range(1, 9)]
+            assert any(any("stroke: still in the plugin" in q for q in o.problems)
+                       for o in outs), [o.problems for o in outs]
+
+
 def test_video_opens_from_the_browser() -> None:
     """the clip opened as a user does: home (leaving a browser would save its
     file over it), `browse` sets where Files opens, Files from the main menu;
