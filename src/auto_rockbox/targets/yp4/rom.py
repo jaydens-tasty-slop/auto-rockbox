@@ -53,7 +53,8 @@ CSW_LEN = 13
 EP_OUT, EP_IN = 0x01, 0x81
 CMD_RUNRAM = 10
 WRITE_TIMEOUT_MS = 5000             # smtlink_dump's USB timeout for flash writes
-WRITE_ATTEMPTS = 8                  # each pass skips the blocks already written
+WRITE_ATTEMPTS = 16                 # each pass skips the blocks already written; the first
+                                    # pass after a USB reset often fails at once
 PROBE_S = 2.0                       # usb-storage probes the ROM again after a USB reset (~1 s)
 CDB_TAG = 0x59
 SETTLE_S = 10.0                     # longest wait for the kernel's storage probe
