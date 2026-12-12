@@ -2447,3 +2447,13 @@ def test_usb_screen_seen() -> None:
     assert rt.usb_screen_seen(first)
     assert not rt.usb_screen_seen(first + second)
     assert not rt.usb_screen_seen(["sh: log"])
+
+
+def test_opened_nothing_renamed_in_place() -> None:
+    """An action that renames its item in the same list ("Start Sleep
+    Timer" to "Cancel Sleep Timer") opened nothing; a submenu did"""
+    parent = rt.Sel(3, 7, 839, "Start Sleep Timer (0:30)", "Startup/Shutdown")
+    renamed = rt.Sel(3, 7, 840, "Cancel Sleep Timer (0:30)", "Startup/Shutdown")
+    submenu = rt.Sel(0, 4, 840, "Off", "Start Sleep Timer (0:30)")
+    assert rt.Opened(6, parent, renamed).nothing
+    assert not rt.Opened(6, parent, submenu).nothing

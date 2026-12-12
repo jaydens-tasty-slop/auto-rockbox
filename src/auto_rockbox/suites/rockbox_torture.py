@@ -3700,10 +3700,13 @@ class Opened:
     def nothing(self) -> bool:
         """Its list drawn again, the item still selected: it opened nothing
         to go back from (a splash, a value changed in place: "Bluetooth:
-        On" for Off, items shown or hidden by it)"""
+        On" for Off, items shown or hidden by it, or an action that renames
+        its item in a list of the same size: "Start Sleep Timer" became
+        "Cancel Sleep Timer", t28m-d-night1 backswipe 204)"""
         p, s = self.parent, self.shown
         return (p is not None and s is not None and s.draws != p.draws
-                and (s.title, s.index) == (p.title, p.index) and same_item(s.item, p.item))
+                and (s.title, s.index) == (p.title, p.index)
+                and (same_item(s.item, p.item) or s.count == p.count))
 
 
 def open_selected(t: RockboxTorture) -> Opened:
