@@ -19,7 +19,7 @@ from .rom import FIRM_HEADER, FIRM_VECTORS, PREFIX_LEN, SECTOR, firm_image
 XIP_ALIAS = 0xC00000        # NOR offset 0 in the CPU's address space
 FIRM = 0x10000              # the YP4's FIRM partition (Y4-F-0008)
 XIP_CODE = 0x12000          # SL6801_FLASH_BASE for the SL6806 (sl6801.h) - XIP_ALIAS
-DEV_CONFIG = 0x3F8000       # YP3_DEV_CONFIG_OFFSET for the SL6806 (dev-yp3.h)
+DEV_CONFIG = 0x0FF000       # YP3_DEV_CONFIG_OFFSET for the SL6806 (yp4.h): XIP maps the first MiB
 RETAINED = ".yp3_retained"  # the dev log and fault records: read back from SRAM
 
 
