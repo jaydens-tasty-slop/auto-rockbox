@@ -130,6 +130,7 @@ from ..lock import DeviceBusy, DeviceLock, SharedLock, lease, leased_to
 from ..registry import Context, arg, command
 from ..shot import missing_runs, parse_rows, screenshot
 from ..target import RunRequest, Target
+from .soak import CAUGHT, COAST, FLING, SPRING
 from .torture import Health, Lost, Records, Register, TortureError, TortureSuite, scenario
 
 # Suite features (Suite.features)
@@ -3954,8 +3955,10 @@ def flick(t: RockboxTorture) -> str | None:
     coast after it ("coast V px/s: S px in T ms") on the fling curve (S = V
     T / D within COAST_TOL, whatever its friction) and, with the build's
     LCD_DPI known (lcd_dpi), at least as far as Android's (the TS28's hands
-    session: coasts stopped short). One caught or sprung at an end leaves
-    the coast unjudged. Only for a build with the fling (touchscreen_fling)."""
+    session: coasts stopped short). One caught, sprung or ended at an end
+    leaves the coast unjudged. The soak's flick judges the rest (catches,
+    boosts, springs, frame rates), from the same log lines. Only for a
+    build with the fling (touchscreen_fling)."""
     if not image_has(t.image, "touchscreen_fling"):
         return t.skip("the build has no touchscreen_fling")
     files = sorted(ls_entries(t.sh(f"ls {CODECTEST}")))
@@ -3972,25 +3975,23 @@ def flick(t: RockboxTorture) -> str | None:
     speed = (y0 - y1) / FLICK_S
     before = t.sh("log")
     t.keys(f"@{w // 2}:{y0}>{w // 2}:{y1}~ {FLICK_WAIT_MS}")
-    new = log_after(before, t.sh("log"))
+    log = "\n".join(log_after(before, t.sh("log")))
     what = f"{y0 - y1} px up in {FLICK_S * 1000:.0f} ms ({speed:.0f} px/s)"
-    flings = [int(m[1]) for ln in new if (m := re.search(r"fling (-?\d+) px/s", ln))]
-    if not flings:
+    if not (flings := FLING.findall(log)):
         t.fail(f"{what}: no fling logged ({t.screen('flick')})")
         return what
-    v = abs(flings[-1])
+    v = abs(int(flings[-1][0]))
     what += f", estimated {v} px/s"
     if abs(v - speed) > FLICK_TOL * speed:
         t.fail(f"{what}: the estimate is off the stroke's speed by more than "
                f"{FLICK_TOL:.0%}")
-    coasts = [m for ln in new
-              if (m := re.search(r"coast (-?\d+) px/s: (?:(\d+) px in (\d+) ms|caught)", ln))]
+    coasts = COAST.findall(log)
+    if CAUGHT.search(log) or SPRING.search(log) or (coasts and coasts[-1][4]):
+        return what + "; the coast caught or sprung at an end (unjudged)"
     if not coasts:
         t.fail(f"{what}: no coast logged")
         return what
-    if not coasts[-1][2] or any(ln.startswith("spring") for ln in new):
-        return what + "; the coast caught or sprung at an end (unjudged)"
-    cv, s, ms = abs(int(coasts[-1][1])), int(coasts[-1][2]), int(coasts[-1][3])
+    cv, s, ms = abs(int(coasts[-1][0])), abs(int(coasts[-1][1])), int(coasts[-1][2])
     what += f"; coast {s} px in {ms} ms"
     if abs(s - cv * ms / 1000 / FLING_D) > COAST_TOL * s:
         t.fail(f"{what}: off the fling curve (v T / D = {cv * ms / 1000 / FLING_D:.0f} px)")

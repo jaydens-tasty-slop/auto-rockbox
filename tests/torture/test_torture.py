@@ -1072,7 +1072,8 @@ def flick_step(fling: int | None, coast: str | None, dpi: int | None = None,
                 return list(ring)
             if line.startswith("keys @"):
                 ring.extend([*([f"fling {fling} px/s"] if fling is not None else []),
-                             *(["spring -20 px, -300 px/s: 9 px out"] if spring else []),
+                             *(["spring -20 px, -300 px/s: 9 px out, back in 400 ms, 20 frames"]
+                               if spring else []),
                              *([coast] if coast else [])])
                 return []
             return answer(line)
