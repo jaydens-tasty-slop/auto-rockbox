@@ -771,11 +771,11 @@ def test_back_and_swipe_scenarios_registered() -> None:
     gets the Screen Transitions .cfgs"""
     ws = Workspace(Path("/nonexistent"))
     plain = FakeTorture(FakePlayer(ws), Path("x.elf"))
-    all_swipes = {"homeswipe", "backswipe", "pullswipe", "pullreturn"}
+    all_swipes = {"homeswipe", "backswipe", "pullswipe", "pullreturn", "flick"}
     assert {"backonce", "backdeep"} <= set(engine.scenarios_for(plain))
     assert not all_swipes & set(engine.scenarios_for(plain))
     assert not set(rt.GESTURE_CFGS) & set(plain.cfgs())
-    for have, swipes in (({rt.TOUCH_GESTURES}, {"backswipe", "pullswipe", "pullreturn"}),
+    for have, swipes in (({rt.TOUCH_GESTURES}, {"backswipe", "pullswipe", "pullreturn", "flick"}),
                          ({rt.TOUCH_GESTURES, rt.HOME_ANYWHERE}, all_swipes)):
         with mock.patch.object(FakeTorture, "features", frozenset(have)):
             s = FakeTorture(FakePlayer(ws), Path("x.elf"))
@@ -1010,6 +1010,74 @@ def test_pullreturn() -> None:
         problems, _, _ = menu_step("pullreturn", menus_tree("1.0.1"), features=GESTURES,
                                    strokes=(*STROKES[:2], ""))
         assert any("the pull down left act 6" in q for q in problems), problems
+
+
+def flick_step(fling: int | None, coast: str | None, dpi: int | None = None,
+               spring: bool = False) -> tuple[list[str], str, list[str]]:
+    """flick's problems, note and commands, the log after its stroke holding
+    "fling FLING px/s" and COAST (each left out when None), a spring with
+    SPRING, on a build with touchscreen_fling and the LCD_DPI DPI"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        answer = p.dev.answer
+        ring = ["old"]
+
+        def reply(line: str) -> list[str]:
+            if line == f"ls {rt.CODECTEST}":
+                return [f"ls {rt.CODECTEST}:", *(f"  f{i:02d}.flac 1000" for i in range(40))]
+            if line == "keys S 2500" and p.dev.act == rt.ACT_MAINMENU:
+                p.dev.act = rt.ACT_FILEBROWSER  # Files, the main menu's first item
+                return []
+            if line == "log":
+                return list(ring)
+            if line.startswith("keys @"):
+                ring.extend([*([f"fling {fling} px/s"] if fling is not None else []),
+                             *(["spring -20 px, -300 px/s: 9 px out"] if spring else []),
+                             *([coast] if coast else [])])
+                return []
+            return answer(line)
+        s.features |= {rt.TOUCH_GESTURES}
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply), \
+                mock.patch.object(rt, "image_has", return_value=True), \
+                mock.patch.object(FakeTorture, "lcd_dpi", dpi), \
+                mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
+            out = step_outcome(s, "flick")
+        return out.problems, out.note, p.dev.sent[sent:]
+
+
+def test_flick() -> None:
+    """flick: Files on the codectest folder, a stroke 3/8 of the panel up
+    from 3/4 down in 120 ms (on the fake's 128x160: 60 px, 500 px/s); the
+    driver's estimate within 20% of it, the coast on the curve (S = v T /
+    D) and, with LCD_DPI, as far as Android's at least; an end's spring
+    leaves the coast unjudged; nothing logged fails"""
+    problems, text, cmds = flick_step(-480, "coast -480 px/s: 76 px in 374 ms, 23 frames", 160)
+    assert problems == [], problems
+    assert "keys @64:120>64:60~ 3000" in cmds and f"browse {rt.CODECTEST}/f00.flac" in cmds
+    assert text == ("60 px up in 120 ms (500 px/s), estimated 480 px/s; coast 76 px in "
+                    "374 ms"), text
+    problems, _, _ = flick_step(-300, "coast -300 px/s: 50 px in 393 ms, 20 frames")
+    assert any("the estimate is off the stroke's speed" in q for q in problems), problems
+    problems, _, _ = flick_step(-480, "coast -480 px/s: 200 px in 374 ms, 23 frames")
+    assert any("off the fling curve (v T / D = 76 px)" in q for q in problems), problems
+    problems, _, _ = flick_step(-480, "coast -480 px/s: 40 px in 197 ms, 12 frames", 160)
+    assert any("shorter than Android's 54 px at 160 dpi" in q for q in problems), problems
+    problems, text, _ = flick_step(-480, "coast -480 px/s: 40 px in 197 ms, 12 frames")
+    assert problems == [], problems     # no LCD_DPI: no floor
+    problems, text, _ = flick_step(-480, "coast -480 px/s: 10 px in 50 ms, 3 frames",
+                                   spring=True)
+    assert problems == [] and text.endswith("sprung at an end (unjudged)"), (problems, text)
+    problems, _, _ = flick_step(None, None)
+    assert any("no fling logged" in q for q in problems), problems
+    problems, _, _ = flick_step(-480, None)
+    assert any("no coast logged" in q for q in problems), problems
+
+
+def test_log_after() -> None:
+    """the ring's lines after the last of the earlier read's last line"""
+    assert rt.log_after(["a", "b"], ["a", "b", "c", "b", "d"]) == ["d"]
+    assert rt.log_after(["x"], ["a", "b"]) == ["a", "b"]
+    assert rt.log_after([], ["a"]) == ["a"]
 
 
 def test_pullreturn_left_out() -> None:

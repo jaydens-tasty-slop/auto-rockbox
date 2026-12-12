@@ -54,6 +54,7 @@ class Yp3T28mTorture(Yp3Torture):
     back_swipe: ClassVar[str] = Ts28Torture.back_swipe
     pull_swipe: ClassVar[str] = Ts28Torture.pull_swipe
     wps_back_key: ClassVar[str] = Ts28Torture.wps_back_key
+    lcd_dpi: ClassVar[int | None] = 143     # config/yp3t28m.h
     key_map: ClassVar[Mapping[str, str]] = Ts28Torture.key_map
     # No database (config/yp3.h leaves HAVE_TAGCACHE out of the T28M for
     # heap): no Database in the main menu, db and dbdeep skip

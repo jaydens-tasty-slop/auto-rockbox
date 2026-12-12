@@ -44,12 +44,13 @@ class Ts28Torture(Ts17Torture):
     # strip (y < 32; while something plays). Let go, each is taken past 24 px
     # or flung over 500 px/s (swipe_taken()); a Back drawn along past a
     # quarter of the panel or over 250 px/s (transition_swipe_back()). On Now
-    # Playing the stroke up from the bottom, the Back stroke and Back
-    # (keymap-ts28.c) are Browse, ACTION_WPS_BROWSE (wps.c).
+    # Playing the Back stroke and Back (keymap-ts28.c) are Browse,
+    # ACTION_WPS_BROWSE (wps.c); the stroke up is Home there too.
     home_swipe: ClassVar[str] = "@120:310>120:120"
     back_swipe: ClassVar[str] = "@10:160>200:160"
     pull_swipe: ClassVar[str] = "@120:4>120:200"
     wps_back_key: ClassVar[str] = "B"
+    lcd_dpi: ClassVar[int | None] = 160     # config/ts28.h
     key_map: ClassVar[Mapping[str, str]] = {
         "UL": "B+",                     # Home: Back held, the main menu
         "S+": "M", "S*": "M",           # the context menu

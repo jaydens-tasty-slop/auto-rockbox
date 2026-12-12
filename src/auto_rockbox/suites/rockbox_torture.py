@@ -1006,6 +1006,7 @@ class RockboxTorture(TortureSuite):
     back_swipe: ClassVar[str] = ""      # ...the one that goes Back
     pull_swipe: ClassVar[str] = ""      # ...the one that pulls Now Playing down
     wps_back_key: ClassVar[str] = ""    # ...and the key that leaves it as Back (player keys)
+    lcd_dpi: ClassVar[int | None] = None    # the build's LCD_DPI (flick: the coast's floor)
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:
         super().__init__(target, image, **kw)
@@ -3869,6 +3870,84 @@ def homeswipe(t: RockboxTorture) -> str | None:
         return what
 
     return swipe_step(t, home, nothing=True, playing=True)
+
+
+FLICK_UP = 3 / 8            # flick's stroke: this share of the panel up from 3/4 down...
+FLICK_S = 0.12              # ...over this long (the key script's `~`, HZ / 8 at HZ 100)
+FLICK_WAIT_MS = 3000        # the coast's time to end (2.5 s at most at 8000 dp/s)
+FLICK_TOL = 0.2             # the driver's estimate within this share of the stroke's speed
+COAST_TOL = 0.15            # a coast's distance within this share of v T / D
+FLICK_ROWS = 30             # the folder's least entries: several screens of list
+FLING_D = 2.3582            # the fling curve's D = ln 0.78 / ln 0.9 (gui/bitmap/list.c)
+ANDROID_FC = 4.8647         # Android's deceleration, px/s^2 per dpi (friction 0.015)
+
+
+def android_coast_px(v: float, dpi: int) -> float:
+    """How far Android's fling coasts from V px/s on a DPI panel (the curve
+    in gui/bitmap/list.c: T = 0.35 D (0.35 v / fC)^(1 / (D - 1)), S = v T / D)"""
+    t = 0.35 * FLING_D * (0.35 * abs(v) / (ANDROID_FC * dpi)) ** (1 / (FLING_D - 1))
+    return abs(v) * t / FLING_D
+
+
+def log_after(before: list[str], after: list[str]) -> list[str]:
+    """The lines of the log ring AFTER that came since BEFORE was read (from
+    after the last of BEFORE's last line; all of AFTER if that is gone)"""
+    if before and before[-1] in after:
+        return after[len(after) - after[::-1].index(before[-1]):]
+    return after
+
+
+@rockbox_scenario("flick", area="ui", weight=3, needs={TOUCH_GESTURES})
+def flick(t: RockboxTorture) -> str | None:
+    """A long list (Files on CODECTEST) flicked up by a stroke of known
+    speed (FLICK_UP of the panel over FLICK_S): the touch driver's estimate
+    (the log's "fling V px/s") within FLICK_TOL of the stroke's speed; the
+    coast after it ("coast V px/s: S px in T ms") on the fling curve (S = V
+    T / D within COAST_TOL, whatever its friction) and, with the build's
+    LCD_DPI known (lcd_dpi), at least as far as Android's (the TS28's hands
+    session: coasts stopped short). One caught or sprung at an end leaves
+    the coast unjudged. Only for a build with the fling (touchscreen_fling)."""
+    if not image_has(t.image, "touchscreen_fling"):
+        return t.skip("the build has no touchscreen_fling")
+    files = sorted(ls_entries(t.sh(f"ls {CODECTEST}")))
+    if len(files) < FLICK_ROWS:
+        return t.skip(f"{len(files)} entries in {CODECTEST}, want {FLICK_ROWS}")
+    t.home()
+    t.sh(f"browse {CODECTEST}/{files[0]}")
+    if t.menu("files") != ACT_FILEBROWSER:
+        t.menu_fail(f"Files did not open on {files[0]}")
+        return None
+    w, h = t.target.lcd.width, t.target.lcd.height
+    y0 = h * 3 // 4
+    y1 = y0 - round(h * FLICK_UP)
+    speed = (y0 - y1) / FLICK_S
+    before = t.sh("log")
+    t.keys(f"@{w // 2}:{y0}>{w // 2}:{y1}~ {FLICK_WAIT_MS}")
+    new = log_after(before, t.sh("log"))
+    what = f"{y0 - y1} px up in {FLICK_S * 1000:.0f} ms ({speed:.0f} px/s)"
+    flings = [int(m[1]) for ln in new if (m := re.search(r"fling (-?\d+) px/s", ln))]
+    if not flings:
+        t.fail(f"{what}: no fling logged ({t.screen('flick')})")
+        return what
+    v = abs(flings[-1])
+    what += f", estimated {v} px/s"
+    if abs(v - speed) > FLICK_TOL * speed:
+        t.fail(f"{what}: the estimate is off the stroke's speed by more than "
+               f"{FLICK_TOL:.0%}")
+    coasts = [m for ln in new
+              if (m := re.search(r"coast (-?\d+) px/s: (?:(\d+) px in (\d+) ms|caught)", ln))]
+    if not coasts:
+        t.fail(f"{what}: no coast logged")
+        return what
+    if not coasts[-1][2] or any(ln.startswith("spring") for ln in new):
+        return what + "; the coast caught or sprung at an end (unjudged)"
+    cv, s, ms = abs(int(coasts[-1][1])), int(coasts[-1][2]), int(coasts[-1][3])
+    what += f"; coast {s} px in {ms} ms"
+    if abs(s - cv * ms / 1000 / FLING_D) > COAST_TOL * s:
+        t.fail(f"{what}: off the fling curve (v T / D = {cv * ms / 1000 / FLING_D:.0f} px)")
+    if t.lcd_dpi and s < (1 - COAST_TOL) * (floor := android_coast_px(cv, t.lcd_dpi)):
+        t.fail(f"{what}: shorter than Android's {floor:.0f} px at {t.lcd_dpi} dpi")
+    return what
 
 
 @rockbox_scenario("backswipe", area="ui", weight=4, needs={TOUCH_GESTURES})
