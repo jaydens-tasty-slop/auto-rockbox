@@ -1180,6 +1180,8 @@ class RockboxTorture(TortureSuite):
             try:
                 if self.menu("recording") == ACT_RECORDING:
                     self.home()
+                else:
+                    self.heap_refused()     # no heap for it (the T28M): its splash is expected
             finally:
                 self.warming = False
 
