@@ -346,10 +346,14 @@ parameter bytes reached the panel garbled (the transfer unit was two bytes,
 so the drive voltages were wrong) left a cloudy blob in the middle that
 stock shows too. Before the first lit run, check the parameter path:
 read back a register the init writes, or watch one parameter take visible
-effect (orientation, pixel format) with a single frame. Keep the first lit
-runs short; light the backlight only after the init list is sent, and look
-at the camera after the first one. A soft patch that ignores the picture
-means stop: no more lit runs until it is explained.
+effect (orientation, pixel format) with a single frame. The panel's power
+and voltage settings (charge pumps, VGH/VGL, VCOM, gate drive) come only
+from the facts, never from a guess or another panel's list. A lit run with
+an unverified init lasts seconds, with the backlight low, and is the
+backlight's last step after the init list; look at the camera after it.
+Garbled output means the display goes off at once. Never leave a panel lit
+for minutes with a wrong init or a static image. A soft patch that ignores
+the picture means stop: no more lit runs until it is explained.
 
 Driver order, each to "works, measured, documented" before the next:
 
