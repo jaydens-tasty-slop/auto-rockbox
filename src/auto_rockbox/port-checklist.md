@@ -118,6 +118,8 @@ How to fill it in:
 
 - [ ] product.ui Menus, file browser, settings, playback, games and a writable card work by hand
   evidence:
+- [ ] product.no-card A boot with no card, or one it can't read, says so on the screen and waits for a card or powers off: never a panic, a hang or recovery mode; tried on battery and on USB, then a normal boot with the card back (n/a when the player's files are in internal storage)
+  evidence:
 - [ ] product.keymap A keymap made for this player's keys: no chord the hardware can't press
   evidence:
 - [ ] product.battery The battery percentage from a measured discharge table (battery.md)
