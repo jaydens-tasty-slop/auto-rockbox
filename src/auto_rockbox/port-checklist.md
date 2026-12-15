@@ -121,6 +121,7 @@ How to fill it in:
 - [ ] product.resets On the release build (no dev return), the reset pin and a watchdog reset after a hang each end in a normal boot or a power-off, on battery and on USB: never recovery mode, never a player that won't start without the host (dev builds hide this: their returns go to recovery anyway)
   evidence:
 - [ ] product.no-card A boot with no card, or one it can't read, says so on the screen and waits for a card or powers off: never a panic, a hang or recovery mode; tried on battery and on USB, then a normal boot with the card back (n/a when the player's files are in internal storage)
+- [ ] product.scale A folder at, then past, the browser's entry limit and a library past the database's track limit (synthetic tagged files) behave as documented: the limits are measured and written down, past them the player says so on the screen, and browsing, playback and a reboot still work: never a crash, a hang or a database stuck asking for a reboot
   evidence:
 - [ ] product.keymap A keymap made for this player's keys: no chord the hardware can't press
   evidence:
