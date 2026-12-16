@@ -132,6 +132,13 @@ the reset clears the dev log.
   way-back waits (the ROM or download mode after a run, the dev shell after
   a boot or `usbcycle`, the card) give such a device one USB reset and its
   configuration before they give up, and say so on stderr.
+- Never stop a tool while it talks to a boot ROM (flashing, card-run's
+  boot, `rom`). A loop of runs stops between rounds (a stop file it
+  checks), never by killing it. An SL6801 ROM whose transfer was cut
+  mid-call kept enumerating as 301a:2800 but timed out on every call
+  (`usb_send failed : LIBUSB_ERROR_TIMEOUT`). A USB reset and `arb yp3
+  rom` did not bring it back; it needed the player's manual recovery
+  (2026-12-16).
 - Never leave a player charging unattended in its flashing mode. The guard
   stops the charger after each run, but a player left in the boot ROM for
   hours is not guarded.
