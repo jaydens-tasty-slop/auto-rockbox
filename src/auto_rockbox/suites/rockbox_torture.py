@@ -45,6 +45,10 @@ card by the target, Target.dev_dir):
                    alarm-wake    the alarm wakes a real power-off (wake)
                    bt-hid        Bluetooth game controllers and keyboards
                                  (HAVE_BLUETOOTH_HID)
+                   power-lock    Power's tap locks the keys with the screen
+                                 out, its next press unlocks and lights it
+                                 (HAVE_KEYLOCK_SCREEN_OFF; health's locked
+                                 and lit; powerlock)
                    touch-gestures  the edges' swipes go Home and Back and
                                  pull Now Playing down, drawn with Screen
                                  Transitions on (HAVE_UI_TRANSITIONS;
@@ -55,6 +59,7 @@ card by the target, Target.dev_dir):
     pull_swipe     ...the one that pulls Now Playing down, in the panel's pixels
     wps_back_key   ...and the key that leaves Now Playing as Back does (Browse),
                    in the player's keys
+    power_key      with power-lock: the Power key, in the player's keys
 
 and hooks: boot_settings, put_card_files, prepare, gate_on, fm_tune,
 bt_link_table, bt_fail_details, and TortureSuite's records, wait_host and
@@ -147,6 +152,7 @@ BT_BUMBLE = "bt-bumble"         # and its adapter can be lent to a Bumble peer
 BT_HID = "bt-hid"               # the build takes Bluetooth input devices
 HOME_ANYWHERE = "home-anywhere" # one Home from any screen a menu opens gives the main menu
 TOUCH_GESTURES = "touch-gestures"   # the edges' swipes: home_swipe, back_swipe, pull_swipe
+POWER_LOCK = "power-lock"       # Power's tap locks with the screen out: power_key
 USB_CYCLE = "usb-cycle"         # usbcycle()'s unplug and replug: not through the FNB58
 
 # The card (the dev folder's files are the suite's: card_path())
@@ -1033,6 +1039,7 @@ class RockboxTorture(TortureSuite):
     back_swipe: ClassVar[str] = ""      # ...the one that goes Back
     pull_swipe: ClassVar[str] = ""      # ...the one that pulls Now Playing down
     wps_back_key: ClassVar[str] = ""    # ...and the key that leaves it as Back (player keys)
+    power_key: ClassVar[str] = ""       # POWER_LOCK: the Power key (player keys)
     lcd_dpi: ClassVar[int | None] = None    # the build's LCD_DPI (flick: the coast's floor)
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:
@@ -3568,6 +3575,37 @@ def homeonce(t: RockboxTorture) -> str | None:
             t.fail(f"{what}: one Home left act {after} ({t.screen('home')})")
     restore(t)                          # and a value the walk selected undone
     return what
+
+
+@rockbox_scenario("powerlock", area="ui", weight=2, needs={POWER_LOCK})
+def powerlock(t: RockboxTorture) -> str | None:
+    """Power as a phone's: a tap locks the keys and puts the screen out, the
+    next press unlocks and lights it on the same screen; a key while locked
+    changes nothing. Skips a build whose health has no locked/lit (one
+    without HAVE_KEYLOCK_SCREEN_OFF)."""
+    h = t.health()
+    if "locked" not in h.fields or "lit" not in h.fields:
+        return "skipped: no locked/lit in health (no Power lock in this build)"
+    if h.num("locked"):                 # a step before left it locked
+        t.sh(f"keys {t.power_key} 1000")
+    if not t.health().num("lit"):       # on a dark screen Power only lights it
+        t.sh(f"keys {t.power_key} 1000")
+    act = t.health().num("act")
+    t.sh(f"keys {t.power_key} 1000")
+    h = t.health()
+    if (h.num("locked"), h.num("lit")) != (1, 0):
+        t.fail(f"Power's tap: locked {h.num('locked')} lit {h.num('lit')}, not locked and dark")
+        return None
+    t.keys("D 500")                     # locked: no move, no light
+    h = t.health()
+    if (h.num("locked"), h.num("act")) != (1, act):
+        t.fail(f"a key while locked: locked {h.num('locked')} act {h.num('act')} (was {act})")
+    t.sh(f"keys {t.power_key} 1000")
+    h = t.health()
+    if (h.num("locked"), h.num("lit"), h.num("act")) != (0, 1, act):
+        t.fail(f"Power again: locked {h.num('locked')} lit {h.num('lit')} act {h.num('act')}, "
+               f"not unlocked and lit on act {act}")
+    return f"act {act}"
 
 
 @rockbox_scenario("sleep", area="lcd", weight=4, needs={LCD_GATE})

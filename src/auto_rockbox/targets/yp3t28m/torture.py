@@ -6,8 +6,9 @@ folder) with the T28M's keys and touch, as Ts28Torture adapts the TS17's.
 
 The pad scenarios press the T28M's three keys (button-target.h: TS28_PAD, the
 TS28's keymap-ts28.c, so the TS28's key map): the volume keys move in lists,
-Back (the Power key) goes back, held goes Home, Play selects, M opens the
-context menu; on Now Playing and the radio a volume press skips or tunes.
+Power held goes Home (its tap locks the screen), Back is the stroke in from
+the left, Play selects, M opens the context menu; on Now Playing and the
+radio a volume press skips or tunes.
 Config: as Yp3Torture's ([targets.yp3t28m] menu_coverage, heap_floor for
 `heapfloor`, bt_address).
 
@@ -22,7 +23,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
-from ...suites.rockbox_torture import BT_HID, HOME_ANYWHERE, MAIN_MENU, TOUCH_GESTURES, image_has
+from ...keys import SUFFIXES
+from ...suites.rockbox_torture import (
+    BT_HID,
+    HOME_ANYWHERE,
+    MAIN_MENU,
+    POWER_LOCK,
+    TOUCH_GESTURES,
+    image_has,
+)
 from ...suites.torture import player_suite
 from ...target import Target
 from ..ts28.torture import Ts28Torture
@@ -43,7 +52,7 @@ class Yp3T28mTorture(Yp3Torture):
     # are declared and dropped for an ELF of the vanilla flavour (__init__):
     # without HAVE_UI_TRANSITIONS the enhanced build draws no frames, but
     # decides each swipe on release as the TS28's "Screen Transitions off"
-    features = (Yp3Torture.features - {BT_HID}) | {HOME_ANYWHERE, TOUCH_GESTURES}
+    features = (Yp3Torture.features - {BT_HID}) | {HOME_ANYWHERE, TOUCH_GESTURES, POWER_LOCK}
     # The swipes as key-script drags, each starting in its edge's zone
     # (apps/gui/transition.c, threshold = 16 px at 160 dpi, 14 px at the
     # T28M's 143): Home up from the bottom strip (y >= 320 - 2*14 = 292),
@@ -53,7 +62,12 @@ class Yp3T28mTorture(Yp3Torture):
     home_swipe: ClassVar[str] = Ts28Torture.home_swipe
     back_swipe: ClassVar[str] = Ts28Torture.back_swipe
     pull_swipe: ClassVar[str] = Ts28Torture.pull_swipe
-    wps_back_key: ClassVar[str] = Ts28Torture.wps_back_key
+    # Power is the one key and sends BUTTON_BACK: a plugin reads it as its
+    # Back, but in the core's screens its tap locks with the screen out
+    # (POWER_LOCK, keymap-ts28.c; held, Home, then power-off). There Back is
+    # the stroke in from the left (keys()), in Now Playing too
+    wps_back_key: ClassVar[str] = ""
+    power_key: ClassVar[str] = "B"
     lcd_dpi: ClassVar[int | None] = 143     # config/yp3t28m.h
     key_map: ClassVar[Mapping[str, str]] = Ts28Torture.key_map
     # No database (config/yp3.h leaves HAVE_TAGCACHE out of the T28M for
@@ -66,3 +80,16 @@ class Yp3T28mTorture(Yp3Torture):
         if image.suffix == ".elf" and image.is_file() and not image_has(image, GESTURE_SYMBOL):
             self.features = self.features - {HOME_ANYWHERE, TOUCH_GESTURES}
         super().__init__(target, image, **kw)
+
+    def keys(self, script: str, playing: bool = False) -> None:
+        """As the base's, but Back (L, L+, L*) outside a plugin is the stroke
+        in from the left where Power's tap locks the screen (health's
+        `locked`, HAVE_KEYLOCK_SCREEN_OFF); a plugin keeps Power as Back. A
+        plugin opened or left within SCRIPT keeps the first state's Back."""
+        tokens = script.split()
+        if TOUCH_GESTURES in self.features and any(t.rstrip(SUFFIXES) == "L" for t in tokens):
+            h = self.health()
+            if "locked" in h.fields and h.fields.get("plugin", "-") == "-":
+                script = " ".join(self.back_swipe if t.rstrip(SUFFIXES) == "L" else t
+                                  for t in tokens)
+        super().keys(script, playing)

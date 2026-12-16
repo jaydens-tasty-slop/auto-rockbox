@@ -22,7 +22,7 @@ from tests.yp3.test_torture import YP3_WEIGHTS
 
 GESTURE_WEIGHTS = {"homeonce": 6, "homedeep": 4, "homeswipe": 4, "backswipe": 4,
                    "pullswipe": 4, "pullreturn": 4, "pullclutch": 3, "flick": 3,
-                   "mpegstroke": 0}
+                   "mpegstroke": 0, "powerlock": 2}
 THRESHOLD = 14                  # touchscreen_get_scroll_threshold() at LCD_DPI 143
 EDGE_ZONE, BACK_ZONE = 2 * THRESHOLD, 5 * THRESHOLD // 2
 
@@ -118,4 +118,24 @@ def test_swipes() -> None:
     x0, y0, x1, y1 = map(int, re.findall(r"\d+", s.pull_swipe))
     assert y0 < EDGE_ZONE and y1 - y0 > abs(x1 - x0) and y1 - y0 > EDGE_ZONE * 3 // 4
     keys.check_script(s.wps_back_key, Yp3T28m.key_letters)
-    assert s.player_keys(s.wps_back_key, playing=True) == s.wps_back_key == "B"
+    # Now Playing's Back is the stroke: Power's tap there locks the screen
+    assert s.wps_back_key == "" and s.power_key == "B"
+
+
+def test_back_outside_a_plugin() -> None:
+    """Back (L) is the stroke in from the left in the core's screens of a
+    build whose Power tap locks; in a plugin, or in a build without the
+    lock, it stays Power (B)"""
+    def sent(health: str, script: str) -> list[str]:
+        s = _suite()
+        lines: list[str] = []
+        h = gen.parse_health([health], ("plugin",))
+        with mock.patch.object(s, "health", return_value=h), \
+                mock.patch.object(s, "sh", side_effect=lambda line, timeout=0: lines.append(line)):
+            s.keys(script)
+        return lines
+    core = "health up 5 s act 1 plugin - locked 0 lit 1"
+    back = Yp3T28mTorture.back_swipe
+    assert sent(core, "D L 500 L+") == [f"keys v {back} 500 {back}"]
+    assert sent("health up 5 s act 8 plugin snake.rock locked 0 lit 1", "L") == ["keys B"]
+    assert sent("health up 5 s act 1 plugin -", "L") == ["keys B"]
