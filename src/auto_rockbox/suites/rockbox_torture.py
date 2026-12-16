@@ -305,6 +305,7 @@ USBSTORAGE_CARD_S = 60          # ...and the card shows up on this PC within thi
 # usbconfig: harmless settings with a visible effect, by config name, and their values
 USB_CONFIG_SETTINGS = {"show icons": ("on", "off"), "scrollbar": ("off", "left", "right")}
 RELOAD_SYMBOL = "settings_usb_disconnected"     # builds that load a config.cfg changed over USB
+VIEW_SYMBOL = "gui_synclist_set_view"   # builds whose lists keep their scroll over a pull
 PULL_OVER_SYMBOL = "root_menu_now_playing_over"  # builds whose pulled Now Playing goes back
 CONFIG_FILES = ("config.cfg", "config.cfg.new")     # the settings, and the .new a save leaves
 WAKE_ALARM_MIN = 2              # wake: the alarm this many minutes on (its minute's start)
@@ -488,15 +489,19 @@ class Sel:
     item: str       # the selected item's text (SEL_ITEM_MAX characters)
     title: str = ""     # the list's title (31 characters)
     list: int | None = None     # the list's address (None: a build without it)
+    at: int | None = None       # its scroll (px on a touchscreen; None: a build without it)
+    hidden: bool = False        # no row shows selected (a touch scroll left it so)
 
 
 def parse_sel(lines: Iterable[str]) -> Sel | None:
-    """`sel` "sel N/COUNT draw D [list ADDRESS] | TITLE | ITEM" (None: a
-    build without it)"""
+    """`sel` "sel N/COUNT draw D [list ADDRESS [at Y [hidden]]] | TITLE |
+    ITEM" (None: a build without it)"""
     for ln in lines:
-        if m := re.match(r"sel (-?\d+)/(\d+) draw (\d+)(?: list ([0-9a-f]+))? \|(.*)\|(.*)$", ln):
-            return Sel(int(m[1]), int(m[2]), int(m[3]), m[6].strip(), m[5].strip(),
-                       int(m[4], 16) if m[4] else None)
+        if m := re.match(r"sel (-?\d+)/(\d+) draw (\d+)(?: list ([0-9a-f]+))?"
+                         r"(?: at (-?\d+)( hidden)?)? \|(.*)\|(.*)$", ln):
+            return Sel(int(m[1]), int(m[2]), int(m[3]), m[8].strip(), m[7].strip(),
+                       int(m[4], 16) if m[4] else None, int(m[5]) if m[5] else None,
+                       bool(m[6]))
     return None
 
 
@@ -4238,6 +4243,78 @@ def flick(t: RockboxTorture) -> str | None:
         t.fail(f"{what}: off the fling curve (v T / D = {cv * ms / 1000 / FLING_D:.0f} px)")
     if t.lcd_dpi and s < (1 - COAST_TOL) * (floor := android_coast_px(cv, t.lcd_dpi)):
         t.fail(f"{what}: shorter than Android's {floor:.0f} px at {t.lcd_dpi} dpi")
+    return what
+
+
+def other_view(before: Sel, after: Sel) -> str:
+    """Why the list AFTER is not scrolled as BEFORE was ("": it is, or a
+    build's `sel` without the scroll): the same scroll to the pixel, a row
+    shown selected or not alike"""
+    if before.at is None or after.at is None or \
+            (after.at, after.hidden) == (before.at, before.hidden):
+        return ""
+
+    def where(s: Sel) -> str:
+        return f"at {s.at} px, " + ("no row selected" if s.hidden else f"{s.item!r} selected")
+    return f"the list {where(after)}, not {where(before)}"
+
+
+@rockbox_scenario("pullclutch", area="ui", weight=3, needs={TOUCH_GESTURES})
+def pullclutch(t: RockboxTorture) -> str | None:
+    """A long list (flick's folder in Files) scrolled by a slow drag, then
+    Now Playing pulled and given up: drawn down from the top edge and back
+    up before the finger lifts (the user's "double clutch", 12/16), or
+    taken and left by the Back key or the back stroke, at random. The list
+    must come back as it was: the same scroll to the pixel and no row shown
+    selected where none was (other_view), not re-centred on its selection.
+    The tone plays if nothing did (a pull needs a Now Playing), stopped
+    after. Only for a build that keeps a list's view (VIEW_SYMBOL)."""
+    if not image_has(t.image, VIEW_SYMBOL):
+        return t.skip(f"the build has no {VIEW_SYMBOL}")
+    if not (m := re.fullmatch(r"@(\d+):(\d+)>\d+:\d+", t.pull_swipe)):
+        return t.skip("no pull stroke for this player")
+    if (found := flick_folder(t)) is None:
+        return t.skip(f"no folder of {FLICK_ROWS} entries ({CODECTEST}, {FLICK_DIR} not made)")
+    folder, files = found
+    started = t.health().num("audio") not in (AUDIO_PLAYING, AUDIO_PAUSED)
+    if started:
+        t.sh(f"play {t.tone}")
+        time.sleep(1.5)
+    try:
+        return pull_clutched(t, folder, files[0], int(m[1]), int(m[2]))
+    finally:
+        if started:
+            t.sh("stop")
+
+
+def pull_clutched(t: RockboxTorture, folder: str, first: str, x: int, y: int) -> str | None:
+    """pullclutch's list, its scroll and its pull (from X, Y)"""
+    t.home()
+    t.sh(f"browse {folder}/{first.rstrip('/')}")
+    if t.menu("files") != ACT_FILEBROWSER:
+        t.menu_fail(f"Files did not open on {first}")
+        return None
+    w, h = t.target.lcd.width, t.target.lcd.height
+    y0 = h * 3 // 4
+    t.keys(f"@{w // 2}:{y0}>{w // 2}:{y0 - h // 3}+ {FLICK_WAIT_MS}")  # slow: a short coast
+    if (before := t.selection()) is None:
+        t.note("a build without `sel`: trusted")
+        return f"{folder} scrolled"
+    ways = {"given up": f"@{x}:{y}>{x}:{h // 2}>{x}:{y}+"}
+    if t.wps_back_key:
+        ways["taken, then the Back key"] = t.wps_back_key
+    if t.back_swipe:
+        ways["taken, then the back stroke"] = t.back_swipe
+    way = t.rng.choice(sorted(ways))
+    what = f"{folder} scrolled to {before.at} px; the pull {way}"
+    if way != "given up" and (end := pull_down(t, what)) is not None:
+        return end
+    t.keys(f"{ways[way]} {SWIPE_WAIT_MS}")
+    if (act := t.health().num("act")) != ACT_FILEBROWSER:
+        t.fail(f"{what}: act {act} after it, not the file browser ({t.screen('pull')})")
+    elif (after := t.selection()) is not None and \
+            (why := other_selection(before, after) or other_view(before, after)):
+        t.fail(f"{what}: {why} ({t.screen('pull')})")
     return what
 
 

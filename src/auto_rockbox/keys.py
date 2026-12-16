@@ -12,7 +12,10 @@ suffix changes the press:
 On a touchscreen (the target's "touch" capability), @X:Y touches the panel
 there and @X:Y>X2:Y2 drags from one point to the other over the press, in
 the panel's coordinates: "@120:300>120:40" flicks up in 150 ms,
-"@120:300>120:40+" drags for a second; the suffixes are the keys'.
+"@120:300>120:40+" drags for a second; the suffixes are the keys'. A drag
+goes through up to TOUCH_POINTS points, each leg an equal share of the
+press: "@120:2>120:160>120:2+" pulls down and gives it up (builds since
+2026-12-16; older ones refuse it as a bad token).
 200 ms released follow every press. Every press goes through the player's
 button driver, as a user's would.
 
@@ -28,6 +31,7 @@ import re
 from .errors import ArbError
 
 SUFFIXES = "+*~"
+TOUCH_POINTS = 4        # a drag's most points (devlog.c HELD_POINTS)
 TAP_MS = 150
 HOLD_MS = {"+": 1000, "*": 1200, "~": 125}   # "+" per +
 RELEASE_MS = 200
@@ -47,7 +51,7 @@ def check_script(script: str, letters: str, suffixes: str = SUFFIXES,
     touch panel's (width, height), when touch tokens are allowed"""
     suffix = rf"(\++|[{re.escape(suffixes)}])?"
     key = re.compile(rf"\d+|[{re.escape(letters)}]+{suffix}")
-    touch = re.compile(rf"@(\d+):(\d+)(?:>(\d+):(\d+))?{suffix}")
+    touch = re.compile(rf"@\d+:\d+(?:>\d+:\d+){{0,{TOUCH_POINTS - 1}}}{suffix}")
     for t in tokens(script):
         if key.fullmatch(t):
             continue
@@ -57,7 +61,7 @@ def check_script(script: str, letters: str, suffixes: str = SUFFIXES,
                                  f"suffixes {suffixes})")
         if panel is None:
             raise KeyScriptError(f"touch token {t!r} on a target without a touchscreen")
-        coords = [int(g) for g in m.groups()[:4] if g is not None]
+        coords = [int(c) for c in re.findall(r"\d+", t.lstrip("@").rstrip(SUFFIXES))]
         if any(c >= panel[i % 2] for i, c in enumerate(coords)):
             raise KeyScriptError(f"touch token {t!r} outside the {panel[0]}x{panel[1]} panel")
 

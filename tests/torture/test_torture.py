@@ -264,6 +264,10 @@ def test_other_replies() -> None:
     assert rt.parse_sel(["sel 2/10 draw 9 | Rockbox |"]) == rt.Sel(2, 10, 9, "", "Rockbox")
     assert rt.parse_sel(["sel 0/2 draw 1151 list 2001f3a0 | Car Adapter Mode | No"]) == \
         rt.Sel(0, 2, 1151, "No", "Car Adapter Mode", 0x2001f3a0)
+    assert rt.parse_sel(["sel 9/40 draw 12 list 2001f3a0 at 431 hidden | flick | Row 09"]) == \
+        rt.Sel(9, 40, 12, "Row 09", "flick", 0x2001f3a0, 431, True)
+    assert rt.parse_sel(["sel 2/40 draw 3 list 2001f3a0 at 0 | flick | Row 02"]) == \
+        rt.Sel(2, 40, 3, "Row 02", "flick", 0x2001f3a0, 0, False)
     assert rt.parse_sel(["err unknown command"]) is None
     assert rt.parse_bt_status(BT_STATUS) == rt.BtState(3, 1, 968, 2048, "AA:BB:CC:DD:EE:10")
     off = rt.parse_bt_status(["bt stack: status 1 sink 0, irq stack used 1208 of 2048"])
@@ -1279,6 +1283,71 @@ def test_pullreturn_short() -> None:
                                                           seed, GESTURES)]
                       if "pulled short" in text]
         assert failed and all(any("after it, not" in q for q in f) for f in failed), failed
+
+
+def clutch_step(seed: int, moves: bool = False) -> tuple[list[str], str, list[str]]:
+    """pullclutch's problems, note and commands on a fake whose file browser
+    lists 40 files, scrolled to 53 px by the drag (no row selected); the
+    pull given up or taken and left again leaves it so, or with MOVES
+    re-centred on its selection (the bug of 12/16)"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        answer = p.dev.answer
+        view = ["0", ""]
+
+        def reply(line: str) -> list[str]:
+            if line == f"ls {rt.CODECTEST}":
+                return [f"ls {rt.CODECTEST}:", "  ./ 0", "  ../ 0",
+                        *(f"  f{i:02d}.flac 1000" for i in range(40))]
+            if line == "keys S 2500" and p.dev.act == rt.ACT_MAINMENU:
+                p.dev.act = rt.ACT_FILEBROWSER
+                return []
+            if line == "keys @64:120>64:67+ 3000":
+                view[:] = ["53", " hidden"]
+                return []
+            if line == f"keys {STROKES[2]} {rt.SWIPE_WAIT_MS}":
+                p.dev.act = rt.ACT_WPS
+                return []
+            if line in (f"keys {WPS_BACK} {rt.SWIPE_WAIT_MS}",
+                        f"keys {STROKES[1]} {rt.SWIPE_WAIT_MS}",
+                        f"keys @64:2>64:80>64:2+ {rt.SWIPE_WAIT_MS}"):
+                p.dev.act = rt.ACT_FILEBROWSER
+                if moves:
+                    view[:] = ["48", ""]
+                return []
+            if line == "sel":
+                return [f"sel 4/40 draw 7 list 2001f3a0 at {view[0]}{view[1]} | {rt.CODECTEST} "
+                        f"| f04.flac"]
+            return answer(line)
+        s.features |= {rt.TOUCH_GESTURES}
+        p.dev.audio = 1
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply), \
+                mock.patch.object(rt, "image_has", return_value=True), \
+                mock.patch.object(FakeTorture, "back_swipe", STROKES[1]), \
+                mock.patch.object(FakeTorture, "pull_swipe", STROKES[2]), \
+                mock.patch.object(FakeTorture, "wps_back_key", WPS_BACK), \
+                mock.patch.object(FakeTorture, "screen", return_value="shot.png"):
+            out = step_outcome(s, "pullclutch", seed)
+        return out.problems, out.note, p.dev.sent[sent:]
+
+
+def test_pullclutch() -> None:
+    """pullclutch: Files on a long folder, scrolled by a slow drag, then the
+    pull given up (down and back up in one stroke) or taken and left by the
+    Back key or the back stroke; the list as it was passes, one scrolled
+    elsewhere or with its selection shown fails"""
+    ways = set()
+    for seed in range(1, 10):
+        problems, text, cmds = clutch_step(seed)
+        assert problems == [], (seed, problems)
+        assert "keys @64:120>64:67+ 3000" in cmds, cmds
+        ways.add(text.rsplit("the pull ", 1)[1])
+        if text.endswith("given up"):
+            assert f"keys @64:2>64:80>64:2+ {rt.SWIPE_WAIT_MS}" in cmds, cmds
+        problems, _, _ = clutch_step(seed, moves=True)
+        assert any("the list at 48 px, 'f04.flac' selected, not at 53 px, no row selected"
+                   in q for q in problems), problems
+    assert ways == {"given up", "taken, then the Back key", "taken, then the back stroke"}
 
 
 def flick_step(fling: int | None, coast: str | None, dpi: int | None = None,
