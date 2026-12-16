@@ -41,6 +41,12 @@ from .options import StackSettings
 
 E = hci.HCI_ErrorCode
 SLOT_S = 0.000625
+# ACL the host sent before it saw a Disconnection Complete arrives for a
+# handle that is gone: legal. In the simulator stray packets came within
+# 0.6 ms of the event, the stack answered requests within 5 ms while
+# streaming and its media tick sends every 10 ms: ten times the slowest
+# answer, five ticks.
+DISCONNECT_GRACE_S = 0.05
 _M = hci.LmpFeatureMask
 
 # Patch 4: Bumble's default lmp_features say BR_EDR_NOT_SUPPORTED. Bumble's
@@ -125,6 +131,7 @@ class PeerController(Controller):
         self.air_free_at = 0.0
         self.air_queue: deque[tuple[LinkState, hci.HCI_AclDataPacket]] = deque()
         self.links: dict[int, LinkState] = {}
+        self.gone: dict[int, float] = {}    # handle: when the host was told
         # Read_Local_Supported_Commands lists exactly what has a handler
         # (Bumble's fixed list omits all the classic commands it implements)
         self.supported_commands = {
@@ -368,7 +375,9 @@ class PeerController(Controller):
         super().on_lmp_packet(sender_address, packet)
 
     def send_hci_packet(self, packet: hci.HCI_Packet) -> None:
-        if isinstance(packet, hci.HCI_Authentication_Complete_Event):
+        if isinstance(packet, hci.HCI_Disconnection_Complete_Event):
+            self.gone[packet.connection_handle] = asyncio.get_running_loop().time()
+        elif isinstance(packet, hci.HCI_Authentication_Complete_Event):
             conn = self.find_classic_connection_by_handle(packet.connection_handle)
             if conn is not None and not conn.ssp_state.is_initiator:
                 self.tally.patch("3c", "Authentication_Complete not sent to the pairing "
@@ -582,9 +591,14 @@ class PeerController(Controller):
     def on_hci_acl_data_packet(self, packet: hci.HCI_AclDataPacket) -> None:
         conn = self.find_classic_connection_by_handle(packet.connection_handle)
         if conn is None:
-            if self.checks:
-                self.tally.violation("acl", "ACL for unknown handle "
-                                     f"0x{packet.connection_handle:03x}")
+            handle = packet.connection_handle
+            since = asyncio.get_running_loop().time() - self.gone.get(handle, -1e9)
+            if since <= DISCONNECT_GRACE_S:
+                log.info("controller %s: ACL for handle 0x%03x %.1f ms after its "
+                         "Disconnection Complete (sent before the host saw it)",
+                         self.name, handle, since * 1000)
+            elif self.checks:
+                self.tally.violation("acl", f"ACL for unknown handle 0x{handle:03x}")
             super().on_hci_acl_data_packet(packet)
             return
         st = self.state(conn)
