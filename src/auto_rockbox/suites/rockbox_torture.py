@@ -3256,7 +3256,10 @@ def themesweep(t: RockboxTorture) -> str | None:
     failure (skin_engine.c's "(failed)"); the free heap, and the playback
     buffer the theme leaves (where playback keeps its buffer after a stop,
     free alone reads 0), are the note's, and both screens are kept beside
-    the step to be looked at."""
+    the step to be looked at, with a webcam photo of Now Playing: a slow
+    screenshot (16 s on the TS17) tears where a line scrolls, and the
+    music outlasts it (`music`; ts17-themesweep 2: a 10 s stress track
+    ended mid-shot, the menu's rows under Now Playing's)."""
     if t.theme_sweep is None:
         t.theme_sweep = sorted(f"{THEME_DIR}/{e}" for e in ls_entries(t.sh(f"ls {THEME_DIR}"))
                                if e.endswith(".cfg"))
@@ -3270,14 +3273,13 @@ def themesweep(t: RockboxTorture) -> str | None:
     h = t.health()
     shots = [t.screen(f"{name}-menu")]
     heap = f"free {h.num('free')}"
-    if track := t.library_track(album=True):
-        t.sh(f"play {track}")
-        t.sh("wps")
-        time.sleep(THEME_PLAY_S)
-        shots.append(t.screen(f"{name}-wps"))
-        heap += f", playback buffer {t.health().num('abuf')}"
-        t.keys("UL 500")
-        t.check_health(h)
+    t.music()
+    t.sh("wps")
+    time.sleep(THEME_PLAY_S)
+    shots += [t.panel(f"{name}-panel"), t.screen(f"{name}-wps")]
+    heap += f", playback buffer {t.health().num('abuf')}"
+    t.keys("UL 500")
+    t.check_health(h)
     t.sh(f"cfg {t.card_path('t_default.cfg')}")
     return f"{name}: {heap}; {', '.join(shots)}"
 
