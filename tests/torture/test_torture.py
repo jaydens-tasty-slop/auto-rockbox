@@ -2494,6 +2494,18 @@ def test_opened_nothing_renamed_in_place() -> None:
     assert not rt.Opened(6, parent, submenu).nothing
 
 
+def test_music_near_its_end() -> None:
+    """music() leaves a track playing with time left, and starts one over
+    that would end under the step (TS28 long1212 homedeep 405)"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        for ago, played in ((10, False), (200, True)):
+            p.dev.audio, p.dev.path, p.dev.started = 1, "/a.mp3", p.dev.clock.now - ago
+            sent = len(p.dev.sent)
+            s.music()
+            assert any(c.startswith("play ") for c in p.dev.sent[sent:]) == played, \
+                (ago, p.dev.sent[sent:])
+
+
 def test_opened_nothing_by_list() -> None:
     """With the lists' addresses: a setting's choices titled as their menu,
     the same size, opened a list of their own (TS28 long1212 backdeep 80);
