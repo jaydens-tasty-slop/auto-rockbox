@@ -3339,7 +3339,14 @@ def rockgpt(t: RockboxTorture) -> str | None:
         return None
     time.sleep(ROCKGPT_START_S)
     answered = False
-    if not (chips := rockgpt_chips(shot())):
+    if not (chips := rockgpt_chips(shot())) and "touch" not in t.target.capabilities:
+        # a keypad build first shows the way out until a key (exit_hint(),
+        # plugins/lib/text_screen.c; TS17 laptop 1215 steps 204, 230, 622).
+        # Up: on its own screen it only moves the cursor the keys below reset
+        t.plugin_keys(["U"])
+        time.sleep(ROCKGPT_START_S)
+        chips = rockgpt_chips(shot())
+    if not chips:
         t.fail(f"no suggestion chips on its screen ({t.screen('rockgpt')})")
     else:
         if "touch" in t.target.capabilities:
