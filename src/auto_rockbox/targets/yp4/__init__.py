@@ -53,9 +53,6 @@ class Yp4(Target):
         charge_limit_mv = 4180   the run guard turns the charger off at this cell
                        voltage (power.py; download mode leaves it on)
         battery_log    the guard's log (default build/battery.log)
-        usb_elf        the build the card commands boot as USB mass storage, one
-                       with the SL6806's USB (-DYP4_USB) (default
-                       build/<name>-usb/rockbox.elf)
         card_uuid      the card's filesystem UUID, if known; else the card is
                        the Rockbox disk on usb_port
         shell_lock     the dev shell's lock file in the temp dir when usb_port is
@@ -64,7 +61,7 @@ class Yp4(Target):
 
     name = "yp4"
     summary = "SL6806, 4 MiB NOR, 2\" panel; boot ROM download mode 301a:2800 (bring-up)"
-    # shell and usb: the USB build (-DYP4_USB, usb_elf) only
+    # shell and usb: every SL6806 build has Rockbox's USB (rockbox 3855d12b)
     capabilities = frozenset({"battery", "framebuffer", "shell", "storage", "usb"})
     usb_product = USB_PRODUCT
     lcd = Lcd(240, 296)             # the panel's 240x296 (Y4-F-0025, on camera 2026-12-15)
@@ -103,18 +100,13 @@ class Yp4(Target):
     def default_elf(self) -> Path:
         return self.conf.opt_path("elf") or self.ws.build_dir / self.name / "rockbox.elf"
 
-    @property
-    def usb_elf(self) -> Path:
-        return (self.conf.opt_path("usb_elf")
-                or self.ws.build_dir / f"{self.name}-usb" / "rockbox.elf")
-
     @contextmanager
     def mass_storage(self, seconds: int, image: Path | None = None) -> Generator[Path]:
-        """Boots IMAGE (default: config `usb_elf`) with usb=storage for
+        """Boots IMAGE (default: config `elf`) with usb=storage for
         SECONDS: Rockbox starts its USB once the card mounts. The card is
         looked for on this player's port only; the player comes back at its
         return time (no recovery request on the SL6806 yet)."""
-        req = RunRequest(image or self.usb_elf, seconds, settings={"usb": "storage"})
+        req = RunRequest(image or self.default_elf, seconds, settings={"usb": "storage"})
         uuid = self.conf.string("card_uuid") if "card_uuid" in self.conf.data else None
         with self.lock():
             self.before_run(req)
@@ -136,7 +128,7 @@ class Yp4(Target):
         return Symbolizer(elf or self._elf or self.default_elf, self.ws.tool("addr2line"))
 
     def shell(self, elf: Path | None = None) -> Shell:
-        """The USB build's dev shell (run config usb=1), on this player's
+        """The dev build's shell over USB serial (run config usb=1), on this player's
         port; ELF names the addresses in `ticks:` lines"""
         names = self.function_names(elf)
         return Shell(self.name, USB_VENDOR, USB_PRODUCT,
