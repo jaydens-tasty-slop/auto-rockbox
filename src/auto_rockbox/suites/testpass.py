@@ -97,7 +97,7 @@ def summary(rows: list[Row], plans: list[Plan], head: str) -> list[str]:
              arg("--repeat", type=int, default=1, help="steps of each scenario (default 1)"),
              arg("--seed", type=int, default=1, help="the random choices' seed (default 1)"),
              arg("--set", dest="settings", action="append", default=[], metavar="KEY=VALUE",
-                 help="soak: a run setting for every boot (e.g. volume=-15)"),
+                 help="a run setting for every boot, soak and torture (e.g. bluetooth=off)"),
              arg("--shots", action="store_true",
                  help="soak: a contact sheet (framebuffer + webcam) per step"),
              arg("--after-boot", action="append", default=[], metavar="COMMAND",
@@ -117,7 +117,8 @@ def test_cmd(ctx: Context, args: Namespace) -> int:
     suites: list[Suite] = [SoakSuite(t, args.image, args.shots, parse_settings(args.settings))]
     if t.has("shell"):
         suites.append(suite_class(t.name)(t, args.image, boot=not args.no_boot,
-                                          after_boot=args.after_boot, seed=args.seed))
+                                          after_boot=args.after_boot, seed=args.seed,
+                                          settings=parse_settings(args.settings)))
     try:
         plans = [plan(s, areas, only, args.repeat) for s in suites]
         if unknown := only - {n for p in plans for n in p.table}:
