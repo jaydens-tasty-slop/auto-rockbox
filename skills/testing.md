@@ -330,6 +330,13 @@ with its area), gated by a feature when a player may lack what they need.
   a file stops playback, so the stream must stop then. `--acl-rate`
   paces the phone's controller (0: unpaced); the round trips are the
   host's, so the throughput is the stack's ceiling, not the radio's.
+  For integrity, `--rx-frag 512` gives the stack its ACL as the YP3's
+  driver does (512 and the rest), `--rx-fuzz SEED` cuts at random points
+  too, and `--squeeze N` shrinks the transfer buffer (its ring wraps
+  more). `--pattern` makes the `--make` files a counter (each 32-bit
+  word its offset; also on a player): a damaged copy is reported as runs
+  of wrong bytes with the offset they came from (`-666`: the RFCOMM
+  frame before).
   `arb yp3 bt-peer oppsend` sends to a real player through BlueZ's RFCOMM
   socket instead (from libc: uv's Python has no AF_BLUETOOTH; paired,
   Bluetooth on), each offer answered with a key on its shell (a press

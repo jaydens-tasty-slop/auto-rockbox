@@ -239,8 +239,10 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
             raise UsageError(f"{f}: no such file")
     return opp.main(OppOptions(
         out=_out(ctx, args.out, "bt-oppsend"), sim=args.sim, files=list(args.file),
-        make=args.make or [], hci=_hci(ctx, args.hci),
-        stack=StackSettings(args.stack_address, acl_rate=args.acl_rate),
+        make=args.make or [], pattern=args.pattern, squeeze=args.squeeze,
+        hci=_hci(ctx, args.hci),
+        stack=StackSettings(args.stack_address, acl_rate=args.acl_rate,
+                            rx_frag=args.rx_frag, rx_fuzz=args.rx_fuzz),
         sender_address=args.sender_address, answer=args.answer,
         press_once=args.press_once, backlight=args.backlight, cancel_at=args.cancel_at,
         abort_at=args.abort_at, shutdown_at=args.shutdown_at,
@@ -296,7 +298,8 @@ def oppsend_air_cmd(ctx: Context, args: Namespace) -> int:
         if not f.is_file():
             raise UsageError(f"{f}: no such file")
     opts = OppAirOptions(out=_out(ctx, args.out, "bt-oppsend"), player=player,
-                         files=list(args.file), make=args.make or [], channel=args.channel,
+                         files=list(args.file), make=args.make or [], pattern=args.pattern,
+                         channel=args.channel,
                          answer=args.answer, abort_at=args.abort_at, keep=args.keep,
                          verbose=args.verbose)
 
@@ -374,6 +377,9 @@ _STACK = arg("--stack-address", default=STACK_ADDRESS,
              help=f"controller A's address, the stack's (default {STACK_ADDRESS})")
 _LOGGING = [arg("-v", "--verbose", action="store_true", help="Bumble's debug log too"),
             arg("--trace", action="store_true", help="log controller A's HCI traffic")]
+_PATTERN = arg("--pattern", action="store_true",
+               help="--make files hold a counter (each 32-bit little-endian word is its "
+               "offset), not random bytes: a damaged run tells where it came from")
 _FORGET = arg("--forget", action="store_true", help="delete the stored link keys first "
               "(hid over the air: the player forgets the adapter too)")
 _ADAPTER = arg("--adapter", help="this PC's adapter, a Bumble transport such as usb:VID:PID "
@@ -522,6 +528,10 @@ command("bt-peer oppsend", target=False, help="virtual phone sending files to th
     arg("--make", type=_size, action="append", metavar="SIZE",
         help="also send a file of SIZE random bytes (123, 300K, 5M; the same bytes each "
         "run, kept in OUT); may repeat"),
+    _PATTERN,
+    arg("--squeeze", type=_size, default=0, metavar="N",
+        help="the simulator holds N bytes of buflib from boot: a smaller transfer buffer "
+        "(its receive ring and stage)"),
     arg("--answer", choices=("yes", "no", "none"), default="yes",
         help="the simulator's answer to each offer (none: its screen times out to No "
         "after 30 s; default yes)"),
@@ -551,6 +561,11 @@ command("bt-peer oppsend", target=False, help="virtual phone sending files to th
     _HCI, _STACK,
     arg("--acl-rate", type=int, default=1000, metavar="KBIT", help="air rate that paces "
         "the phone's and controller A's ACL packets (0: at once; default 1000)"),
+    arg("--rx-frag", type=int, default=0, metavar="N",
+        help="controller A gives the stack ACL data in pieces of at most N bytes (the "
+        "YP3's driver: 512; default its buffer size)"),
+    arg("--rx-fuzz", type=int, metavar="SEED",
+        help="...and cuts each PDU at up to two random points too (seeded)"),
     arg("--sender-address", default=OPP_ADDRESS, help=f"the phone's (default {OPP_ADDRESS})"),
     arg("--sink-address", default=SINK_ADDRESS, help=f"the sink's (default {SINK_ADDRESS})"),
     arg("--timeout", type=float, default=60.0, metavar="S",
@@ -574,7 +589,7 @@ command("bt-peer oppsend", target={"yp3"}, needs={"shell"},
     arg("file", nargs="*", type=Path, metavar="FILE", help="files to send, in order"),
     arg("--make", type=_size, action="append", metavar="SIZE",
         help="also send a file of SIZE random bytes (123, 300K, 5M); may repeat"),
-    _TARGET_ADDR,
+    _PATTERN, _TARGET_ADDR,
     arg("--channel", type=int, default=2, metavar="N",
         help="the player's Object Push RFCOMM channel (default 2)"),
     arg("--answer", choices=("yes", "no", "none"), default="yes",

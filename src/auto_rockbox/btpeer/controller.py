@@ -21,7 +21,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import itertools
 import logging
+import random
 import struct
 from collections import deque
 from collections.abc import Callable
@@ -47,6 +49,7 @@ SLOT_S = 0.000625
 # streaming and its media tick sends every 10 ms: ten times the slowest
 # answer, five ticks.
 DISCONNECT_GRACE_S = 0.05
+L2CAP_HDR = 4
 _M = hci.LmpFeatureMask
 
 # Patch 4: Bumble's default lmp_features say BR_EDR_NOT_SUPPORTED. Bumble's
@@ -104,12 +107,24 @@ class LinkState:
     auth_verifier: tuple[PeerController, Connection] | None = None
 
 
+def rx_pieces(n: int, frag: int, fuzz: random.Random | None) -> list[int]:
+    """The fragment lengths of an N-byte PDU to the host: FRAG at most
+    each; with FUZZ, cut at up to two random points as well (the first
+    piece keeps the L2CAP header whole)"""
+    cuts = set(range(frag, n, frag))
+    if fuzz is not None and n > L2CAP_HDR + 1:
+        cuts |= {fuzz.randrange(L2CAP_HDR, n) for _ in range(fuzz.randrange(3))}
+    edges = [0, *sorted(cuts), n]
+    return [b - a for a, b in itertools.pairwise(edges)]
+
+
 class PeerController(Controller):
     lmp_features = CLASSIC_FEATURES | _M.LE_SUPPORTED_CONTROLLER
 
     def __init__(self, name: str, link: LocalLink, address: str, tally: Tally, *,
                  acl_size: int, acl_count: int, air_kbps: int = 0, le: bool = True,
-                 checks: bool = False, eir: bool = True) -> None:
+                 checks: bool = False, eir: bool = True, rx_frag: int = 0,
+                 rx_fuzz: int | None = None) -> None:
         super().__init__(name, link=link, public_address=address)
         self.tally = tally
         if not le:
@@ -123,6 +138,8 @@ class PeerController(Controller):
         self.acl_data_packet_length = acl_size
         self.total_num_acl_data_packets = acl_count
         self.air_kbps = air_kbps        # 0: complete host packets at once
+        self.rx_frag = rx_frag or acl_size
+        self.rx_fuzz = random.Random(rx_fuzz) if rx_fuzz is not None else None
         self.checks = checks            # report host protocol violations
         self.class_of_device = 0
         self.page_timeout = 0x2000 * SLOT_S
@@ -579,14 +596,16 @@ class PeerController(Controller):
                         sender_address)
             return
         # Bumble sends whole L2CAP PDUs to its host ("TODO: should fragment")
-        size = self.acl_data_packet_length
-        if len(data) > size:
-            self.tally.patch("5", f"{len(data)}-byte L2CAP PDU sent to host {self.name} as "
-                                  f"{size}-byte ACL fragments (PB 0b10 then 0b01)")
-        for offset in range(0, len(data), size):
+        offset = 0
+        for size in rx_pieces(len(data), self.rx_frag, self.rx_fuzz):
+            if size < len(data):
+                self.tally.patch("5", f"L2CAP PDUs to host {self.name} in ACL fragments of "
+                                      f"at most {self.rx_frag} bytes (PB 0b10 then 0b01)"
+                                      f"{', cut at random' if self.rx_fuzz else ''}")
             chunk = data[offset:offset + size]
             self.send_hci_packet(hci.HCI_AclDataPacket(
                 conn.handle, 0b10 if offset == 0 else 0b01, 0, len(chunk), chunk))
+            offset += size
 
     def on_hci_acl_data_packet(self, packet: hci.HCI_AclDataPacket) -> None:
         conn = self.find_classic_connection_by_handle(packet.connection_handle)
@@ -775,7 +794,7 @@ class StackHciServer:
         s = self.settings
         ctrl = PeerController("A", self.link, s.address, self.tally, acl_size=s.acl_size,
                               acl_count=s.acl_count, air_kbps=s.acl_rate, checks=True,
-                              eir=s.eir)
+                              eir=s.eir, rx_frag=s.rx_frag, rx_fuzz=s.rx_fuzz)
         ctrl.host = _ToHost(client)
         client.ctrl = ctrl
         self.active = client

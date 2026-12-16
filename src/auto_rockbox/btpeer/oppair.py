@@ -43,6 +43,7 @@ from .obex import (
     SUCCESS,
     ObexClient,
     Sent,
+    damage_note,
     make_file,
     response_name,
     stored_name,
@@ -203,6 +204,10 @@ def judge(opts: OppAirOptions, files: list[Sent], downloads: Path | None) -> lis
             f.result = "ok (not read back)"
         elif (path := find_whole(f, downloads)) is None:
             f.result = "FAIL: not whole in /Downloads"
+            damaged = [p for name in copies(stored_name(f.name))
+                       if (p := downloads / name).is_file()]
+            if damaged:
+                f.result += f" ({damaged[0].name}: {damage_note(f.path, damaged[0])})"
         else:
             f.result = f"ok: {path.name} whole"
             f.saved_as = path.name
@@ -222,7 +227,7 @@ async def run(opts: OppAirOptions, shell: ShellCall, files: list[Sent]) -> str |
 
 def main(opts: OppAirOptions, shell: ShellCall, card: CardMount | None) -> int:
     opts.out.mkdir(parents=True, exist_ok=True)
-    paths = opts.files + [make_file(opts.out, size) for size in opts.make]
+    paths = opts.files + [make_file(opts.out, size, opts.pattern) for size in opts.make]
     files = [Sent(p, p.name, p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())
              for p in paths]
     with peer_logging(opts.out / "peer.log", opts.verbose):

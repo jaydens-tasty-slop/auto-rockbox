@@ -5,9 +5,11 @@ apps give a file, and the record of each file put."""
 
 from __future__ import annotations
 
+import array
 import asyncio
 import random
 import re
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -76,12 +78,67 @@ def free_name(name: str, taken: set[str]) -> str:
     return candidate
 
 
-def make_file(out: Path, size: int) -> Path:
-    """A file of SIZE random bytes in OUT (the same bytes each run)"""
-    path = out / f"random-{size}.bin"
+def pattern_bytes(size: int) -> bytes:
+    """SIZE bytes of a counter: each 32-bit little-endian word holds its own
+    offset, so any run of them tells where in the file it belongs"""
+    words = array.array("I", range(0, (size + 3) // 4 * 4, 4))
+    assert words.itemsize == 4
+    if sys.byteorder == "big":
+        words.byteswap()
+    return words.tobytes()[:size]
+
+
+def make_file(out: Path, size: int, pattern: bool = False) -> Path:
+    """A file of SIZE bytes in OUT, the same each run: random, or with
+    PATTERN a counter (pattern_bytes())"""
+    path = out / f"{'pattern' if pattern else 'random'}-{size}.bin"
     if not path.exists() or path.stat().st_size != size:
-        path.write_bytes(random.Random(size).randbytes(size))
+        path.write_bytes(pattern_bytes(size) if pattern
+                         else random.Random(size).randbytes(size))
     return path
+
+
+DAMAGE_GAP = 8          # wrong bytes this close together are one run
+DAMAGE_PROBE = 16       # bytes of a run looked up in the original, at most
+DAMAGE_PROBE_MIN = 8    # ...at least (fewer: not looked up)
+
+
+def damage(original: bytes, received: bytes, limit: int = 8) -> list[str]:
+    """Where RECEIVED differs from ORIGINAL: each run of wrong bytes (runs
+    DAMAGE_GAP apart or closer merged; at most LIMIT), with the offset in
+    the original its first bytes come from, if they are found there (a
+    counter-pattern file always tells), and a length difference"""
+    runs: list[list[int]] = []
+    n = min(len(original), len(received))
+    block = 4096
+    for at in range(0, n, block):
+        a, b = original[at:at + block], received[at:at + block]
+        if a == b:
+            continue
+        for i in range(len(b)):
+            if a[i] == b[i]:
+                continue
+            if runs and at + i - runs[-1][1] <= DAMAGE_GAP:
+                runs[-1][1] = at + i + 1
+            elif len(runs) <= limit:
+                runs.append([at + i, at + i + 1])
+    lines = []
+    for start, end in runs[:limit]:
+        k = min(DAMAGE_PROBE, end - start)
+        src = original.find(received[start:start + k]) if k >= DAMAGE_PROBE_MIN else -1
+        where = (f"= offset 0x{src:x}'s bytes ({src - start:+d})" if src >= 0
+                 else "not found in the file" if k >= DAMAGE_PROBE_MIN else "")
+        lines.append(f"0x{start:x}..0x{end - 1:x} ({end - start} B) {where}".rstrip())
+    if len(runs) > limit:
+        lines.append("more runs")
+    if len(original) != len(received):
+        lines.append(f"{len(received)} bytes, not {len(original)}")
+    return lines
+
+
+def damage_note(original: Path, received: Path) -> str:
+    """damage() of RECEIVED as one line for a result"""
+    return "; ".join(damage(original.read_bytes(), received.read_bytes()))
 
 
 @dataclass

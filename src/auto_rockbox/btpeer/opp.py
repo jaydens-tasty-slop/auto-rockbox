@@ -62,6 +62,7 @@ from .obex import (
     SUCCESS,
     ObexClient,
     Sent,
+    damage_note,
     free_name,
     make_file,
     response_name,
@@ -201,7 +202,7 @@ def check(opts: OppOptions, files: list[Sent], before: set[str], downloads: Path
             if not path.is_file():
                 f.result = f"FAIL: {f.saved_as} missing"
             elif hashlib.sha256(path.read_bytes()).hexdigest() != f.sha256:
-                f.result = f"FAIL: {f.saved_as} differs ({path.stat().st_size} bytes)"
+                f.result = f"FAIL: {f.saved_as} differs: {damage_note(f.path, path)}"
             else:
                 f.result = f"ok: {f.saved_as} whole"
         if f.result.startswith("FAIL"):
@@ -304,6 +305,8 @@ class Run:
             words.append(f"cancel={o.cancel_at}")
         if o.shutdown_at is not None:
             words.append(f"shutdown={o.shutdown_at}")
+        if o.squeeze:
+            words.append(f"squeeze={o.squeeze}")
         if self.stream:
             words = ["scan", f"connect={o.sink_address}",
                      f"play={ensure_tone(o.sim, o.expect_freq)}", *words]
@@ -410,7 +413,8 @@ def main(opts: OppOptions) -> int:
     opts.out.mkdir(parents=True, exist_ok=True)
     if opts.sink:
         (opts.out / "sink").mkdir(exist_ok=True)
-    opts.files = opts.files + [make_file(opts.out, size) for size in opts.make]
+    opts.files = opts.files + [make_file(opts.out, size, opts.pattern)
+                               for size in opts.make]
     if opts.forget:
         for keys in (opts.out / "keys.json", opts.out / "sink/keys.json",
                      opts.sim / "simdisk/.rockbox/bluetooth.dat"):

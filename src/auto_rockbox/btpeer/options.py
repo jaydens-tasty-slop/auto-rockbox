@@ -41,6 +41,10 @@ class StackSettings:
     acl_count: int = 8              # ACL buffers
     acl_rate: int = 1000            # air kbit/s that frees them; 0: at once
     eir: bool = True                # False: refuses Write_Inquiry_Mode(2)
+    rx_frag: int = 0                # ACL to the stack in pieces of at most this
+                                    # (the YP3's driver: 512); 0: acl_size
+    rx_fuzz: int | None = None      # seed: each PDU to the stack cut at up to
+                                    # two random points instead
 
 
 @dataclass(frozen=True)
@@ -128,6 +132,7 @@ class OppAirOptions:
     player: str                     # the player's BD_ADDR
     files: list[Path] = field(default_factory=list)
     make: list[int] = field(default_factory=list)   # sizes of random files to send too
+    pattern: bool = False           # ...counter-pattern files instead (pattern_bytes())
     channel: int = 2                # the player's Object Push RFCOMM channel (sdp.c)
     answer: str = "yes"             # the key pressed at each offer: yes (S), no (L), none
     abort_at: int | None = None     # the PC aborts each file this far in
@@ -213,6 +218,8 @@ class OppOptions:
     sim: Path                       # the simulator build directory
     files: list[Path] = field(default_factory=list)
     make: list[int] = field(default_factory=list)   # sizes of random files to send too
+    pattern: bool = False           # ...counter-pattern files instead (pattern_bytes())
+    squeeze: int = 0                # buflib bytes the simulator holds from boot
     hci: str = HCI
     stack: StackSettings = field(default_factory=StackSettings)
     sender_address: str = OPP_ADDRESS
