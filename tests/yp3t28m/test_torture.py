@@ -22,7 +22,8 @@ from tests.yp3.test_torture import YP3_WEIGHTS
 
 GESTURE_WEIGHTS = {"homeonce": 6, "homedeep": 4, "homeswipe": 4, "backswipe": 4,
                    "pullswipe": 4, "pullreturn": 4, "pullclutch": 3, "flick": 3,
-                   "mpegstroke": 0, "powerlock": 2, "videohold": 1}
+                   "mpegstroke": 0, "powerlock": 2, "videohold": 1,
+                   "videostroke": 0}
 THRESHOLD = 14                  # touchscreen_get_scroll_threshold() at LCD_DPI 143
 EDGE_ZONE, BACK_ZONE = 2 * THRESHOLD, 5 * THRESHOLD // 2
 

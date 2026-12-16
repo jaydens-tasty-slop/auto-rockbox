@@ -2882,6 +2882,20 @@ def video(t: RockboxTorture) -> str | None:
     return close_video(t, v, h)
 
 
+@rockbox_scenario("videostroke", area="playback", weight=0, needs={TOUCH_GESTURES})
+def videostroke(t: RockboxTorture) -> str | None:
+    """video's step always left by an edge's stroke (stroke_out), as
+    mpegstroke's for the MPEG player: the TS28's ts28-next18 left it by the
+    Back stroke 0 of 2 times where earlier builds did 9 of 9. Off by
+    default (name it with --only)"""
+    opened = open_video(t)
+    if not isinstance(opened, tuple):
+        return opened
+    v, h = opened
+    time.sleep(t.rng.uniform(4, 12))
+    return v + stroke_out(t, h, "video")
+
+
 @rockbox_scenario("videohold", area="playback", weight=1, needs={TOUCH_GESTURES})
 def videohold(t: RockboxTorture) -> str | None:
     """A finger held still on the Video Player's menu card for VIDEO_HOLD_S,
