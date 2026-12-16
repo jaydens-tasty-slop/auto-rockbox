@@ -143,7 +143,7 @@ How to fill it in:
   evidence:
 - [ ] release.recovery Recovery by hand from the release build, the rescue stub's rules, the way back to stock, the boot chain byte-identical to the backup
   evidence:
-- [ ] release.failsafe In the release build a hang, panic or watchdog bite ends in a real power-off, on battery and on USB: never recovery (download) mode, never a reboot loop; recovery mode only on purpose, by a menu entry or a key chord. Tried with a hang and a panic built into an otherwise release build, on battery and with USB in, then a normal power-on
+- [ ] release.failsafe In the release build a hang, panic or watchdog bite ends in a real power-off, on battery and on USB: never recovery (download) mode, never a reboot loop; recovery mode only on purpose, by a menu entry or a key chord. Where the PMU starts the player again while USB power is in, a power-off there could loop, so on USB the player parks dark until the power key or an unplug, charger off and the cell no lower after an hour. Tried with a hang and a panic built into an otherwise release build, on battery and with USB in, then a normal power-on
   evidence:
 - [ ] release.audit The code quality audit by a reviewer who did not write the code; every finding fixed or in the backlog
   evidence:

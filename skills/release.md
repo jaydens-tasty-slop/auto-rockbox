@@ -101,15 +101,18 @@ Each Rockbox run must show all of these:
       card that has never seen Rockbox.
 - [ ] An upgrade over the previous release keeps settings, playlists and the
       database. A settings reset works.
-- [ ] **A hang, panic or watchdog bite in the release build ends in a
-      real power-off**, on battery and with USB in: never recovery
-      (download) mode, which looks dead and drains the cell, and never a
-      reboot loop. Recovery mode stays reachable only on purpose: the debug
-      menu entry and the key rule. Test it with a hang and a panic built
-      into an otherwise release build (a dev build's returns go to recovery
-      and hide this path), on battery and with USB in, then a normal
-      power-on. An installer that judges a new build by where the player
-      lands must still tell a build that powers off from a good one.
+- [ ] **A hang, panic or watchdog bite in the release build ends in a real
+      power-off**, on battery and with USB in: never recovery (download) mode,
+      which looks dead and drains the cell, and never a reboot loop. Recovery
+      mode stays reachable only on purpose: the debug menu entry and the key
+      rule. Where the PMU starts the player again while USB power is in, a
+      power-off there could loop: on USB the player parks dark instead,
+      charger off, until the power key or an unplug, and the cell is no lower
+      after an hour parked. Test it with a hang and a panic built into an
+      otherwise release build (a dev build's returns go to recovery and hide
+      this path), on battery and with USB in, then a normal power-on. An
+      installer that judges a new build by where the player lands must still
+      tell a build that powers off from a good one.
 
 ### Power and charging
 
