@@ -16,6 +16,7 @@ STACK_ADDRESS = "F0:F0:F0:F0:F0:01"     # virtual controller A (the stack under 
 SINK_ADDRESS = "F0:F0:F0:F0:F0:02"
 HID_ADDRESS = "F0:F0:F0:F0:F0:03"
 OPP_ADDRESS = "F0:F0:F0:F0:F0:04"
+RECEIVER_ADDRESS = "F0:F0:F0:F0:F0:05"
 
 # AVRCP passthrough keys of a sink run's --keys
 AVRCP_KEYS = ("play", "pause", "stop", "next", "previous", "volup", "voldown", "ffwd",
@@ -239,6 +240,33 @@ class OppOptions:
     expect_freq: float = 1000.0
     timeout: float = 60.0           # to find the stack, for the stream to start
     keep: bool = False              # leave the files received in simdisk/Downloads
+    forget: bool = False
+    verbose: bool = False
+    trace: bool = False
+
+
+@dataclass
+class OppReceiveOptions:
+    """bt-peer oppreceive: the simulator sends files to a virtual computer's
+    object push server, the simulator started here"""
+
+    out: Path
+    sim: Path                       # the simulator build directory
+    make: list[int] = field(default_factory=list)   # sizes of the files to send
+    pattern: bool = False           # counter-pattern files (pattern_bytes()), not random
+    folder: bool = False            # sent as their folder, else the one file
+    squeeze: int = 0                # buflib bytes the simulator holds from boot
+    hci: str = HCI
+    stack: StackSettings = field(default_factory=StackSettings)
+    receiver_address: str = RECEIVER_ADDRESS
+    answer: str = "yes"             # the computer's answer to each file: yes, no
+    max_packet: int = 0xFFFF        # the largest OBEX packet it takes
+    connection_id: int | None = None    # given in its Connect response: each request
+                                        # must carry it
+    cancel_at: int | None = None    # the simulator cancels a file this far in
+    drop_at: int | None = None      # the link is lost once this many body bytes are in
+    timeout: float = 120.0          # s: for the simulator's send to end
+    keep: bool = False              # leave the files in simdisk
     forget: bool = False
     verbose: bool = False
     trace: bool = False

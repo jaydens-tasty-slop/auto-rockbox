@@ -44,12 +44,14 @@ from ..btpeer.options import (
     HCI,
     HID_ADDRESS,
     OPP_ADDRESS,
+    RECEIVER_ADDRESS,
     SINK_ADDRESS,
     STACK_ADDRESS,
     HeadsetOptions,
     HidOptions,
     OppAirOptions,
     OppOptions,
+    OppReceiveOptions,
     PcSinkOptions,
     SinkHidOptions,
     SinkOptions,
@@ -253,6 +255,44 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
         discoverable=args.discoverable, sink=args.sink, sink_address=args.sink_address,
         timeout=args.timeout, keep=args.keep, forget=args.forget, verbose=args.verbose,
         trace=args.trace))
+
+
+def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
+    """The simulator, started here from --sim, sends files to a virtual
+    computer (its own controller; controller A served as H4 over TCP), as
+    the file browser's "Send via Bluetooth" does once the computer is
+    picked: it pages and pairs, finds the computer's Object Push channel
+    over SDP, connects OBEX and puts each file, then disconnects. The files
+    (--make SIZE, random or --pattern) go into a folder of their own in
+    simdisk; the simulator sends the one file, or with --folder the folder.
+    The computer answers --answer (no: Forbidden to each file's first
+    packet), takes packets up to --max-packet, may give a --connection-id,
+    and with --drop-at N loses the link once N bytes came; --cancel-at N:
+    the simulator cancels a file once N bytes of it went. Checks: what the
+    computer kept is byte-identical (a damaged copy's runs named), each
+    file's result in the simulator's lines (ok; declined; cancelled, with an
+    Abort; lost or failed), no request over the largest packet, each with
+    the ConnectionID, and no HCI/L2CAP violations. Exit 0: PASS. Outputs in
+    OUT: peer.log, sim.log, files.txt, received/, hci-stack.btsnoop,
+    keys.json."""
+    need_bumble()
+    from ..btpeer import oppreceive  # noqa: PLC0415
+    if not args.make:
+        raise UsageError("nothing to send: give --make SIZE")
+    if len(args.make) > 1 and not args.folder:
+        raise UsageError("several files go as their folder: give --folder")
+    if sum(x is not None for x in (args.cancel_at, args.drop_at)) + (args.answer == "no") > 1:
+        raise UsageError("one of --answer no, --cancel-at and --drop-at")
+    return oppreceive.main(OppReceiveOptions(
+        out=_out(ctx, args.out, "bt-oppreceive"), sim=args.sim, make=args.make,
+        pattern=args.pattern, folder=args.folder, squeeze=args.squeeze,
+        hci=_hci(ctx, args.hci),
+        stack=StackSettings(args.stack_address, acl_rate=args.acl_rate,
+                            rx_frag=args.rx_frag),
+        receiver_address=args.receiver_address, answer=args.answer,
+        max_packet=args.max_packet, connection_id=args.connection_id,
+        cancel_at=args.cancel_at, drop_at=args.drop_at, timeout=args.timeout,
+        keep=args.keep, forget=args.forget, verbose=args.verbose, trace=args.trace))
 
 
 def hid_air_cmd(ctx: Context, args: Namespace) -> int:
@@ -580,6 +620,43 @@ command("bt-peer oppsend", target=False, help="virtual phone sending files to th
     arg("--keep", action="store_true", help="leave the files received in simdisk/Downloads"),
     _FORGET, _out_arg("bt-oppsend"), *_LOGGING,
 ])(oppsend_cmd)
+
+command("bt-peer oppreceive", target=False, help="the simulator sends files to a virtual "
+        "computer's object push server (OBEX)", args=[
+    arg("--sim", type=Path, required=True, metavar="DIR",
+        help="the simulator build directory to start (the files go into simdisk/"
+        "arb-oppreceive, removed afterwards unless --keep)"),
+    arg("--make", type=_size, action="append", metavar="SIZE",
+        help="a file of SIZE random bytes to send (123, 300K, 5M; the same bytes each run, "
+        "kept in OUT); may repeat, with --folder"),
+    _PATTERN,
+    arg("--folder", action="store_true",
+        help="send the files' folder (its files, flat), not the one file"),
+    arg("--squeeze", type=_size, default=0, metavar="N",
+        help="the simulator holds N bytes of buflib from boot (less memory to send with)"),
+    arg("--answer", choices=("yes", "no"), default="yes",
+        help="the computer's answer to each file (no: Forbidden; default yes)"),
+    arg("--max-packet", type=_bounded(255, 0xFFFF), default=0xFFFF, metavar="N",
+        help="the largest OBEX packet the computer takes (255..65535; default 65535)"),
+    arg("--connection-id", type=_bounded(0, 0xFFFFFFFF), metavar="N",
+        help="the computer gives this ConnectionID; each request must carry it"),
+    arg("--cancel-at", type=_size, metavar="N",
+        help="the simulator cancels a file once N bytes of it went (an Abort must come)"),
+    arg("--drop-at", type=_size, metavar="N",
+        help="the computer loses the link once N bytes came (as out of range)"),
+    _HCI, _STACK,
+    arg("--acl-rate", type=int, default=1000, metavar="KBIT", help="air rate that paces "
+        "the computer's and controller A's ACL packets (0: at once; default 1000)"),
+    arg("--rx-frag", type=int, default=0, metavar="N",
+        help="controller A gives the stack ACL data in pieces of at most N bytes (the "
+        "YP3's driver: 512; default its buffer size)"),
+    arg("--receiver-address", default=RECEIVER_ADDRESS,
+        help=f"the computer's (default {RECEIVER_ADDRESS})"),
+    arg("--timeout", type=float, default=120.0, metavar="S",
+        help="for the simulator's send to end (default 120)"),
+    arg("--keep", action="store_true", help="leave the files in simdisk/arb-oppreceive"),
+    _FORGET, _out_arg("bt-oppreceive"), *_LOGGING,
+])(oppreceive_cmd)
 
 command("bt-peer hid", target={"yp3"}, needs={"shell"},
         help="this PC's adapter as a DualShock 4 or keyboard for the player", args=[

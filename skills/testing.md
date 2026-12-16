@@ -348,6 +348,18 @@ with its area), gated by a feature when a player may lack what they need.
   boots the configured dev build). Dev builds log a line per file saying
   where its time went (`bt: obex file N: ... ms; ... packets`), and each
   shell key script as it starts (`keys: S (shell)`).
+- **`oppreceive`** is the other way round: the simulator sends files
+  (as "Send via Bluetooth" does once a device is picked, `send=ADDR>PATH`)
+  to a virtual computer with an Object Push record and OBEX server. The
+  `--make` files go into `simdisk/arb-oppreceive` (`--folder`: the folder
+  is sent, its files flat). The computer answers `--answer yes|no`, takes
+  packets up to `--max-packet`, may give a `--connection-id`, and loses
+  the link with `--drop-at N`; `--cancel-at N` cancels on the player's
+  progress screen. What the computer kept must be byte-identical, and each
+  file's result in the simulator's `bt-test: push` lines must match
+  (ok; declined; cancelled, with an Abort; lost or failed). No request
+  may exceed the computer's largest packet. The computer keeps its files
+  in OUT/received.
 - **`pcsink`** and **`pcheadset`** use this PC's adapter against the
   player: the PC as an A2DP sink, or as a headset paging the player cycle
   after cycle. `arb yp3 bt-peer hid` is the HID device over the air.

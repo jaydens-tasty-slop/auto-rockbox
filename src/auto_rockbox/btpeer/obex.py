@@ -1,7 +1,9 @@
-"""OBEX object push, the client side (IrOBEX 1.5 over RFCOMM, as phones
-send files), shared by bt-peer oppsend's virtual phone (opp.py, Bumble) and
+"""OBEX object push (IrOBEX 1.5 over RFCOMM). The client side, as phones
+send files, shared by bt-peer oppsend's virtual phone (opp.py, Bumble) and
 its BlueZ socket mode (oppair.py): packets, the names the player's stack and
-apps give a file, and the record of each file put."""
+apps give a file, and the record of each file put. The server side, as a
+computer takes files, for bt-peer oppreceive (oppreceive.py): each file put
+to it, and the simulator's lines on its own sending."""
 
 from __future__ import annotations
 
@@ -12,15 +14,17 @@ import re
 import sys
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .logs import log
 
 # OBEX (IrOBEX 1.5): opcodes (final bit set), response codes, headers
 OP_CONNECT, OP_DISCONNECT, OP_PUT, OP_PUT_FINAL, OP_ABORT = 0x80, 0x81, 0x02, 0x82, 0xFF
-CONTINUE, SUCCESS, FORBIDDEN = 0x90, 0xA0, 0xC3
+CONTINUE, SUCCESS, BAD_REQUEST, FORBIDDEN = 0x90, 0xA0, 0xC0, 0xC3
+NOT_IMPLEMENTED = 0xD1
 HI_NAME, HI_LENGTH, HI_BODY, HI_END_OF_BODY = 0x01, 0xC3, 0x48, 0x49
+HI_CONNECTION_ID = 0xCB
 RESPONSES = {CONTINUE: "Continue", SUCCESS: "Success", 0xC0: "Bad Request",
              FORBIDDEN: "Forbidden", 0xC6: "Not Acceptable", 0xD0: "Internal Server Error",
              0xD1: "Not Implemented", 0xD3: "Service Unavailable",
@@ -245,3 +249,212 @@ class ObexClient:
             if last or rsp[0] != CONTINUE:
                 f.code, f.bytes_sent, f.seconds = rsp[0], sent, time.monotonic() - t0
                 return
+
+
+def parse_headers(data: bytes) -> list[tuple[int, bytes | int]]:
+    """A packet's headers (after its opcode, length and any fields): the
+    identifier's top two bits say how the value is stored (text and bytes:
+    a 2-byte length that counts the identifier and itself; a byte; 4 bytes).
+    ValueError if they do not fill DATA exactly."""
+    out: list[tuple[int, bytes | int]] = []
+    i = 0
+    while i < len(data):
+        hi, kind = data[i], data[i] & 0xC0
+        if kind == 0x80:
+            if i + 2 > len(data):
+                raise ValueError(f"header {hi:02X} cut short")
+            out.append((hi, data[i + 1]))
+            i += 2
+        elif kind == 0xC0:
+            if i + 5 > len(data):
+                raise ValueError(f"header {hi:02X} cut short")
+            out.append((hi, int.from_bytes(data[i + 1:i + 5], "big")))
+            i += 5
+        else:
+            n = int.from_bytes(data[i + 1:i + 3], "big") if i + 3 <= len(data) else 0
+            if n < 3 or i + n > len(data):
+                raise ValueError(f"header {hi:02X} of length {n} in {len(data) - i} bytes")
+            out.append((hi, bytes(data[i + 3:i + n])))
+            i += n
+    return out
+
+
+@dataclass
+class Received:
+    """One file put to the server, and what came of it: complete (Success
+    to its last packet), refused (Forbidden to its first), aborted, cut (the
+    connection or link went first) or open (still coming)"""
+
+    name: str = ""
+    length: int | None = None       # its Length header
+    body: bytearray = field(default_factory=bytearray)
+    packets: int = 0
+    outcome: str = "open"
+    t0: float = 0.0                 # its first packet (time.monotonic())
+    t1: float = 0.0                 # ...its last
+
+    @property
+    def kbps(self) -> float:
+        return len(self.body) / 1024 / (self.t1 - self.t0) if self.t1 > self.t0 else 0.0
+
+
+class ObexServer:
+    """OBEX object push over a byte stream, the server side (a computer
+    taking files): SEND writes a response, on_data() takes the bytes that
+    come. Connect gets Success with packets up to MAX_PACKET (and
+    CONNECTION_ID, which each request must then carry); each Put's first
+    packet Continue, or Forbidden with ANSWER no; its last Success; Abort
+    and Disconnect Success. ON_BYTES sees the count of bytes in so far,
+    after each piece: true from it stops the server (the link is being
+    dropped; nothing is answered from then on). What the client got wrong
+    is in faults."""
+
+    def __init__(self, send: Callable[[bytes], None], *, answer: str = "yes",
+                 max_packet: int = 0xFFFF, connection_id: int | None = None,
+                 on_bytes: Callable[[int], bool] | None = None) -> None:
+        self.send = send
+        self.answer = answer
+        self.max_packet = max_packet
+        self.connection_id = connection_id
+        self.on_bytes = on_bytes
+        self.rx = bytearray()
+        self.bytes_in = 0
+        self.stopped = False
+        self.files: list[Received] = []
+        self.current: Received | None = None
+        self.connects = self.disconnects = self.aborts = 0
+        self.largest = 0                # the longest request
+        self.faults: list[str] = []
+
+    def on_data(self, data: bytes) -> None:
+        if self.stopped:
+            return
+        self.bytes_in += len(data)
+        if self.on_bytes is not None and self.on_bytes(self.bytes_in):
+            self.stopped = True
+            if self.current is not None:
+                self.current.outcome = "cut"
+                self.current = None
+            return
+        self.rx += data
+        while len(self.rx) >= PKT_HDR:
+            n = int.from_bytes(self.rx[1:3], "big")
+            if n < PKT_HDR:
+                self.faults.append(f"request {self.rx[0]:02X} with length {n}")
+                self.rx.clear()
+                return
+            if len(self.rx) < n:
+                return
+            packet = bytes(self.rx[:n])
+            del self.rx[:n]
+            self.request(packet)
+
+    def closed(self) -> None:
+        """The connection went: a file still coming is cut"""
+        if self.current is not None:
+            self.current.outcome = "cut"
+            self.current.t1 = time.monotonic()
+            self.current = None
+        self.rx.clear()
+
+    def respond(self, code: int, payload: bytes = b"") -> None:
+        self.send(obex_packet(code, payload))
+
+    def request(self, packet: bytes) -> None:
+        op = packet[0]
+        self.largest = max(self.largest, len(packet))
+        if op != OP_CONNECT and len(packet) > self.max_packet:
+            self.faults.append(f"request {op:02X} of {len(packet)} bytes, over our "
+                               f"{self.max_packet}")
+        try:
+            headers = parse_headers(packet[PKT_HDR + FIELDS if op == OP_CONNECT
+                                           else PKT_HDR:])
+        except ValueError as error:
+            self.faults.append(f"request {op:02X}: {error}")
+            self.respond(BAD_REQUEST)
+            return
+        if op != OP_CONNECT and self.connection_id is not None and (
+                HI_CONNECTION_ID, self.connection_id) not in headers:
+            self.faults.append(f"request {op:02X} without our ConnectionID")
+        if op == OP_CONNECT:
+            self.connects += 1
+            payload = bytes([OBEX_VERSION, 0]) + self.max_packet.to_bytes(2, "big")
+            if self.connection_id is not None:
+                payload += bytes([HI_CONNECTION_ID]) + self.connection_id.to_bytes(4, "big")
+            self.respond(SUCCESS, payload)
+        elif op in (OP_PUT, OP_PUT_FINAL):
+            self.put(headers, op == OP_PUT_FINAL)
+        elif op == OP_ABORT:
+            self.aborts += 1
+            if self.current is not None:
+                self.current.outcome = "aborted"
+                self.current.t1 = time.monotonic()
+                self.current = None
+            self.respond(SUCCESS)
+        elif op == OP_DISCONNECT:
+            self.disconnects += 1
+            self.closed()
+            self.respond(SUCCESS)
+        else:
+            self.faults.append(f"request {op:02X}: not object push")
+            self.respond(NOT_IMPLEMENTED)
+
+    def put(self, headers: list[tuple[int, bytes | int]], final: bool) -> None:
+        f = self.current
+        first = f is None
+        if f is None:
+            f = self.current = Received(t0=time.monotonic())
+            self.files.append(f)
+        f.packets += 1
+        for hi, value in headers:
+            if hi == HI_NAME and isinstance(value, bytes):
+                f.name = value.decode("utf-16-be", errors="replace").rstrip("\0")
+            elif hi == HI_LENGTH and isinstance(value, int):
+                f.length = value
+            elif hi in (HI_BODY, HI_END_OF_BODY) and isinstance(value, bytes):
+                f.body += value
+        if first:
+            log.info("OBEX: Put of %r, %s bytes: %s", f.name, f.length,
+                     "refused" if self.answer == "no" else "taken")
+        if first and self.answer == "no":
+            f.outcome = "refused"
+            f.t1 = time.monotonic()
+            self.current = None
+            self.respond(FORBIDDEN)
+        elif final:
+            f.outcome = "complete"
+            f.t1 = time.monotonic()
+            self.current = None
+            self.respond(SUCCESS)
+        else:
+            self.respond(CONTINUE)
+
+
+PUSH_LINE = re.compile(r"^bt-test: push (\w+) (\w+) (\d+) (\d+)/(\d+)\s*$", re.MULTILINE)
+
+
+@dataclass
+class PushLog:
+    """The simulator's own sending, from its "bt-test: push STATE RESULT
+    FILES DONE/SIZE" lines: each file's result in order, and the last
+    line's state and result (the connection's, once closed)"""
+
+    results: list[str] = field(default_factory=list)
+    state: str = "none"
+    result: str = ""
+    states: list[str] = field(default_factory=list)     # each state, once in a row
+
+
+def parse_push(text: str) -> PushLog:
+    """PushLog of a simulator log: a file's result is the line's where its
+    count of files rose (by more than one if lines were missed)"""
+    p = PushLog()
+    files = 0
+    for state, result, n, _done, _size in PUSH_LINE.findall(text):
+        if int(n) > files:
+            p.results += [result] * (int(n) - files)
+            files = int(n)
+        if not p.states or p.states[-1] != state:
+            p.states.append(state)
+        p.state, p.result = state, result
+    return p
