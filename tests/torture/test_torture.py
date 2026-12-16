@@ -816,6 +816,8 @@ class MenuUI:
             if self.own and not (k == "L" and self.own_tap):
                 self.own = None
                 self.draws += 1
+            elif self.own and self.own.opens == "recording":
+                self.draws += 1             # the tap steps its gain: its list drawn again
             elif not self.own and self.back != "stay":
                 del self.stack[max(1, len(self.stack) - (2 if self.back == "skip" else 1)):]
                 self.draws += 1
@@ -914,7 +916,8 @@ def test_backonce() -> None:
     """backonce: the item opened, one Back must give its list with it
     selected; a Back that skipped a level or did nothing fails; a screen of
     its own that takes a Left tap as a value step gets a held Left, unless
-    the player's hold is its tap; a plugin and an item that opened nothing
+    the player's hold is its tap, and the recording screen, whose list the
+    tap draws again, the held Left alone; a plugin and an item that opened nothing
     are left out; the settings are put back every time"""
     precut, eq = menus_tree("1.0.1"), menus_tree("1.0.0")
     cases = [(precut, "up", False, "", "Back by Left"),
@@ -922,6 +925,7 @@ def test_backonce() -> None:
              (precut, "stay", False, "no list drawn after it", ""),
              (eq, "up", False, "", "Back by Left"),
              (eq, "up", True, "", "Back by Left, then Left held"),
+             (menus_tree("3"), "up", True, "", "Back by Left held"),
              (menus_tree("1.2"), "up", False, "", "left out: it opened nothing"),
              (menus_tree("1.3"), "up", False, "", "left out: it opened nothing"),
              (menus_tree("2.1"), "up", False, "", "left out: a plugin")]
@@ -929,7 +933,8 @@ def test_backonce() -> None:
         problems, text, cmds = menu_step("backonce", tree, back=back, own_tap=own_tap)
         assert any(problem in q for q in problems) if problem else problems == [], (back, problems)
         assert note in text, (text, note)
-        assert ("keys L 1500" in cmds) == ("left out" not in text), cmds
+        assert ("keys L 1500" in cmds) == ("left out" not in text
+                                           and not text.endswith("by Left held")), cmds
         assert ("keys L* 1500" in cmds) == text.endswith("Left held"), cmds
         assert [c for c in cmds if c.startswith("cfg ")][-1] == "cfg /rbtest/t_base.cfg", cmds
     # a player whose held Left is its tap has one Back: the EQ ignored it
@@ -2261,8 +2266,8 @@ def test_fm_hour() -> None:
 def test_wake() -> None:
     """wake: skipped for an image that stays on after a cold boot; else a
     real power-off with the alarm set, the return expected when the log
-    names the alarm's wake, the player booted again; one that stays on
-    fails"""
+    names the alarm's wake, the player booted again, the clock read just
+    before; one that stays on fails"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         assert "wake" not in engine.scenarios_for(s)        # only with ALARM_WAKE
         s.features |= {rt.ALARM_WAKE}
@@ -2277,6 +2282,7 @@ def test_wake() -> None:
             cmds = p.dev.sent[sent:]
             off = cmds.index("poweroff")
             assert cmds[off - 2:off] == ["dryoff 0", f"alarm {rt.WAKE_ALARM_MIN}"]
+            assert "date" in cmds[:off - 2]       # the clock read just before
             p.dev.stays_on = True
             assert step(s, "wake") == [f"still on {rt.WAKE_OFF_S} s after `poweroff`"]
 

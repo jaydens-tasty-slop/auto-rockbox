@@ -1246,10 +1246,11 @@ class RockboxTorture(TortureSuite):
         local = (t0 + t1) / 2
         return player - (local + time.localtime(local).tm_gmtoff)
 
-    def clock_check(self) -> list[str]:
-        """A clock reading every ~10 min, and the first after each boot"""
+    def clock_check(self, force: bool = False) -> list[str]:
+        """A clock reading every ~10 min, the first after each boot, and one
+        when FORCE"""
         now = time.time()
-        if not (self.booted or self.clock.due(now)):
+        if not (force or self.booted or self.clock.due(now)):
             return []
         off = self.clock_offset()
         if off is None:
@@ -2422,6 +2423,11 @@ def wake(t: RockboxTorture) -> str | None:
     if not back:
         return t.skip("the image stays on after a cold boot (no return without a host "
                       "config): nothing would bring it back")
+    # the clock read just before: a set since the last reading (random keys
+    # in Time & Date) would pass for the power-off moving it (TS17 laptop
+    # night 1211 step 846)
+    for problem in t.clock_check(force=True):
+        t.fail(problem)
     t.sh("dryoff 0")
     t.sh(f"alarm {WAKE_ALARM_MIN}")
     t.expect_return("alarm woke 1", "power-off, woken by the alarm (expected)")
@@ -3773,9 +3779,15 @@ def press_back(t: RockboxTorture, o: Opened) -> str:
     A screen of its own that drew nothing for the tap gets a held Left: on
     the pads (keymap-yp3.c) a tap steps a value down in the EQ, the colour
     chooser, the recording screen and the keyboard, and the hold is Back. A
-    player whose held Left is its tap has one Back."""
+    player whose held Left is its tap has one Back. The recording screen
+    draws its list again for the tap's step (its gain: TS17 laptop night
+    1211 step 742), so it gets the held Left alone."""
+    held = t.player_keys("L*") != t.player_keys("L")
+    if o.act == ACT_RECORDING and held:
+        t.keys("L* 1500")
+        return "Left held"
     t.keys("L 1500")
-    if not o.own_screen or t.player_keys("L*") == t.player_keys("L"):
+    if not o.own_screen or not held:
         return "Left"
     if (s := t.selection()) is None or (o.shown is not None and s.draws != o.shown.draws):
         return "Left"
