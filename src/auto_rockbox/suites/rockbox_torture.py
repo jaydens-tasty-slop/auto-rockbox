@@ -2861,12 +2861,54 @@ def video(t: RockboxTorture) -> str | None:
     browser on it, Select: viewers.config must give its type to the Video
     Player, or the browser hides it), random keys, then out (its stats are
     judged with the messages); none where the build has no Video Player"""
+    v, h = open_video(t)
+    if h is None:
+        return v
+    time.sleep(t.rng.uniform(4, 20))
+    # now and then Select held: its menu, which the keys after it may leave
+    # open on any item, for the exit to find its way out of
+    t.plugin_keys(t.rng.choices(["U", "D", "L", "R", "S", "S+", "200", "1000"],
+                                weights=[3, 3, 3, 3, 3, 1, 3, 3], k=10))
+    time.sleep(2)
+    if TOUCH_GESTURES in t.features and t.rng.random() < VIDEO_STROKE_P and \
+            t.in_plugin() and image_has(t.image, PLUGIN_EDGES_SYMBOL):
+        return v + stroke_out(t, h, "video")
+    return close_video(t, v, h)
+
+
+@rockbox_scenario("videohold", area="playback", weight=1, needs={TOUCH_GESTURES})
+def videohold(t: RockboxTorture) -> str | None:
+    """A finger held still on the Video Player's menu card for VIDEO_HOLD_S,
+    past the recovery watchdog's 20 s heartbeat (the TS28's feel session,
+    12/16: the card drawn again for every repeat of a held touch, and the
+    panel's buffered send never waited, so no other thread ran, the touch
+    thread that would see the lift included: the watchdog's reset). The
+    player must still answer, then the exit as video's"""
+    v, h = open_video(t)
+    if h is None:
+        return v
+    time.sleep(3)
+    t.plugin_keys(["S+"])               # its menu card: Select held
+    w, ht = t.target.lcd.width, t.target.lcd.height
+    # where the feel session's finger was (46,214 of 240x320)
+    t.keys(f"@{w // 5}:{ht * 2 // 3}{'+' * VIDEO_HOLD_S} 1000")
+    what = f"{v}, a finger held {VIDEO_HOLD_S} s on its menu card"
+    if not t.in_plugin():
+        t.fail(f"{what}: the plugin closed ({t.screen('videohold')})")
+        return what
+    return what + close_video(t, "", h)
+
+
+def open_video(t: RockboxTorture) -> tuple[str | None, Health | None]:
+    """video's start: a random /video file opened in the Video Player as a
+    user does. Its file and the health before it; or the step's result and
+    None when the step ends here (skipped, or failed)"""
     vids = [v for v in ls_entries(t.sh(f"ls {VIDEO_DIR}")) if v.lower().endswith(VIDEO_EXT)]
     if not vids:
-        return t.skip(f"no videos in {VIDEO_DIR}")
+        return t.skip(f"no videos in {VIDEO_DIR}"), None
     viewers = PurePosixPath(VIDEO_PLAYER).parent
     if PurePosixPath(VIDEO_PLAYER).name not in ls_entries(t.sh(f"ls {viewers}")):
-        return t.skip(f"no {VIDEO_PLAYER}: not built for this player")
+        return t.skip(f"no {VIDEO_PLAYER}: not built for this player"), None
     v = t.rng.choice(vids)
     t.ready_to_play()
     # Its settings at their defaults, so its stats compare across steps (the
@@ -2879,27 +2921,24 @@ def video(t: RockboxTorture) -> str | None:
     t.sh(f"browse {VIDEO_DIR}/{v}")     # where Files opens next, as Show in Files
     if t.menu("files") != ACT_FILEBROWSER:
         t.menu_fail(f"Files did not open for {v}")
-        return v
+        return v, None
     sel = t.selection()
     if sel is not None and not (sel.item and v.startswith(sel.item)):
         # the TS28's browser hid every video: the type was the YP3's and
         # TS17's only (rockbox 3a9c91b0)
         t.fail(f"the browser doesn't list {v} (on {sel.item!r}): its type isn't "
                "the Video Player's in viewers.config")
-        return v
+        return v, None
     t.keys("S")
     if not t.wait_in_plugin():
         t.fail(f"Select on {v} in the browser opened no plugin")
-        return v
-    time.sleep(t.rng.uniform(4, 20))
-    # now and then Select held: its menu, which the keys after it may leave
-    # open on any item, for the exit to find its way out of
-    t.plugin_keys(t.rng.choices(["U", "D", "L", "R", "S", "S+", "200", "1000"],
-                                weights=[3, 3, 3, 3, 3, 1, 3, 3], k=10))
-    time.sleep(2)
-    if TOUCH_GESTURES in t.features and t.rng.random() < VIDEO_STROKE_P and \
-            t.in_plugin() and image_has(t.image, PLUGIN_EDGES_SYMBOL):
-        return v + stroke_out(t, h, "video")
+        return v, None
+    return v, h
+
+
+def close_video(t: RockboxTorture, v: str, h: Health) -> str:
+    """video's end: out by its menu's Quit (VIDEO_EXIT), the health as
+    before it (H). V: the step's result"""
     t.plugin_keys(VIDEO_EXIT.split())
     # the screen those left, before the other exits' keys change it
     # (torture 18 step 39: was the menu open?)
@@ -3856,6 +3895,7 @@ HOME_PULLED_P = 0.25        # homeswipe's steps that pull Now Playing down first
 HOME_SLOW_P = 0.25          # ...that drag up slowly from the bottom first (a scroll)
 PULL_SHORT_P = 0.25         # pullreturn's steps whose pull is let go short
 VIDEO_STROKE_P = 0.5        # video's steps that leave it by an edge's stroke
+VIDEO_HOLD_S = 25           # videohold's finger: past the watchdog's 20 s heartbeat
 # a build whose plugins have the core's edge tests (plugin API 288): the
 # Video Player takes Home and Back from the edges as the core does
 PLUGIN_EDGES_SYMBOL = "transition_arrived_moving"

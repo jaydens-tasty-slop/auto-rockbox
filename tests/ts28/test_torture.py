@@ -36,7 +36,7 @@ def test_suite_for_ts28() -> None:
     assert set(engine.scenarios_for(s)) == LARK | {"amp", "wake", "homeonce", "homedeep",
                                                    "homeswipe", "backswipe", "pullswipe",
                                                    "pullreturn", "pullclutch", "flick",
-                                                   "mpegstroke"}
+                                                   "mpegstroke", "videohold"}
     assert s.boot_request().settings == {"bluetooth": "off"}
 
 
