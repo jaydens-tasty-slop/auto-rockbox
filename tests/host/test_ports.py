@@ -39,7 +39,7 @@ DEVICES = [
     dev("5-3.10", "1209:0002", "Rockbox media player", classes=("08",),
         disks=(("/dev/sdb", ""), ("/dev/sdb1", "BBE0-E65F"))),
     dev("1-14", "10d6:10d6", "general adapter", "ACTIONS1234"),
-    dev("5-3.1.2", "2e3c:5558", "FNB-58", "078A49273DB1", classes=("03", "08")),
+    dev("5-3.1.2", "2e3c:5558", "FNB-58", "0123456789AB", classes=("03", "08")),
     dev("5-3.1.4", "14cd:1212", "Mass Storage Device", classes=("08",),
         disks=(("/dev/sdc", ""),)),
 ]
@@ -74,7 +74,7 @@ class Lines(unittest.TestCase):
             '5-3          05e3:0610  hub  "USB2.1 Hub"',
             '5-3.1        301a:2800  SL6801 ROM  "USB Boot"  serial 20201111000001  pinned: yp3',
             '5-3.1.2      2e3c:5558  FNB58; mass storage, no disk  "FNB-58"  '
-            'serial 078A49273DB1',
+            'serial 0123456789AB',
             '5-3.1.4      14cd:1212  USB disk: /dev/sdc  "Mass Storage Device"',
             '5-3.2        301a:2800  SL6806 ROM  "USB Boot"  serial 20220320000001',
             '5-3.3        1209:0001  Rockbox dev build (yp3) on /dev/ttyACM0  '
