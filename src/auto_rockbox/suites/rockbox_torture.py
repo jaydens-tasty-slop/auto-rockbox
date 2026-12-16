@@ -192,6 +192,11 @@ GESTURE_CFGS = {"t_anim.cfg": "screen transitions: slide\n",
 THEMES = ("/.rockbox/themes/cabbiev2.cfg", "/.rockbox/themes/rockbox_failsafe.cfg")
 THEME_DIR = "/.rockbox/themes"
 THEME_PLAY_S = 8                # themesweep: Now Playing this long before its screenshot
+# themesweep: the heaviest codecs of `arb media-codectest`, each started after
+# the radio screen: a radio skin left loaded starved their start on the YP3
+# ("Not enough memory to play", 49.8 -> 25.3 KB free while playing)
+HEAVY_CODECS = ("opus_510.opus", "vorbis_q10.ogg", "aac_320.m4a")
+HEAVY_PLAY_S = 4                # themesweep: a heavy codec's start, then health
 CODECTEST = f"/{media.CODECTEST_DIR}"            # `arb media-codectest`
 CODEC_EXT = re.compile(r"\.(mp3|flac|m4a|tta|aiff|au|wav|wv|ac3|spx|ape|ogg|opus)$")
 PROBE = f"{CODECTEST}/flac_16_44.flac"          # an SD codec: are the modules this build's?
@@ -3252,8 +3257,10 @@ def theme(t: RockboxTorture) -> str:
 def themesweep(t: RockboxTorture) -> str | None:
     """Every theme on the card once, in order, one a step, then random ones
     as in `theme` (off by default: --only themesweep): loaded over the main
-    menu, then Now Playing with a track. A skin that fails to load is a log
-    failure (skin_engine.c's "(failed)"); the free heap, and the playback
+    menu, then the radio screen and the heaviest codecs where the player has
+    a radio (theme_radio_then_codecs), then Now Playing with a track. A skin
+    that fails to load is a log failure (skin_engine.c's "(failed)"); the
+    free heap, and the playback
     buffer the theme leaves (where playback keeps its buffer after a stop,
     free alone reads 0), are the note's, and both screens are kept beside
     the step to be looked at, with a webcam photo of Now Playing: a slow
@@ -3273,6 +3280,8 @@ def themesweep(t: RockboxTorture) -> str | None:
     h = t.health()
     shots = [t.screen(f"{name}-menu")]
     heap = f"free {h.num('free')}"
+    if "fm" in t.main_menu:
+        theme_radio_then_codecs(t)
     t.music()
     t.sh("wps")
     time.sleep(THEME_PLAY_S)
@@ -3282,6 +3291,30 @@ def themesweep(t: RockboxTorture) -> str | None:
     t.check_health(h)
     t.sh(f"cfg {t.card_path('t_default.cfg')}")
     return f"{name}: {heap}; {', '.join(shots)}"
+
+
+def theme_radio_then_codecs(t: RockboxTorture) -> None:
+    """themesweep's radio check: the radio screen with the theme's radio
+    skin, left by Home, then each of HEAVY_CODECS on the card must play: a
+    "not enough memory" refusal, or no playback, is the step's failure with
+    the heap it had"""
+    if t.menu("fm") != ACT_FM:
+        t.menu_fail("main menu -> FM Radio did not open the radio screen")
+        t.home()
+        return
+    t.keys("L 800")                     # a first-run autoscan's question: no
+    if not t.home():
+        t.fail("Home did not leave the radio screen")
+        return
+    for f in (f for f in t.codec_files() if f in HEAVY_CODECS):
+        t.sh(f"play {CODECTEST}/{f}")
+        time.sleep(HEAVY_PLAY_S)
+        h = t.health()
+        refused = any(HEAP_REFUSED.search(text) for _, text in t.msgs())
+        if refused or h.num("audio") != AUDIO_PLAYING:
+            t.fail(f"{f} after the radio screen: {'refused' if refused else 'not playing'} "
+                   f"(free {h.num('free')}, playback buffer {h.num('abuf')})")
+            return
 
 
 # ---------------------------------------------------------------- UI scenarios
