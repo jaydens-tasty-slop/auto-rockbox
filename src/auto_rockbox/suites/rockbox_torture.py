@@ -3308,10 +3308,13 @@ def rockgpt(t: RockboxTorture) -> str | None:
             t.fail(f"no reply within {ROCKGPT_ANSWER_S} s ({t.screen('rockgpt')})")
         else:
             time.sleep(ROCKGPT_REPLY_S)
-    t.sh(f"cfg {t.card_path('t_wake.cfg')}")
     if not t.close_plugin():
         t.fail(f"did not exit with the player's keys ({t.screen('plugin')})")
         t.boot()
+    # once it closed: it drops the shell's UI event, so a cfg sent to it
+    # waited for the next shell request, unloaded, and the main menu missed
+    # the shell's pings until then (TS28 night1215 552, 633: ~100 s)
+    t.sh(f"cfg {t.card_path('t_wake.cfg')}")
     return "asked a suggestion, the bot answered" if answered else None
 
 

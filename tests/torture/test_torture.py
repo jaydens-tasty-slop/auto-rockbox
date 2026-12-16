@@ -1454,8 +1454,8 @@ def test_rockgpt() -> None:
     """rockgpt: the last chip found on the screen, tapped there on a
     touchscreen, or one reached with Ups and Select on keys; the bot's
     sparkle, then out by the player's keys, lit throughout (t_lit.cfg
-    before it runs, t_wake.cfg before the exit). No chips, or no sparkle,
-    is a failure."""
+    before it runs, t_wake.cfg once it closed: it drops the shell's UI
+    event, night1215 552). No chips, or no sparkle, is a failure."""
     for touch in (False, True):
         problems, cmds = rockgpt_case(touch)
         assert problems == [], (touch, problems)
@@ -1468,6 +1468,7 @@ def test_rockgpt() -> None:
         # lit while it answers, then the usual timeouts
         assert [c for i, c in cfgs if i < run] == ["t_lit.cfg"], cmds
         assert [c for i, c in cfgs if i > run] == ["t_wake.cfg"], cmds
+        assert cfgs[-1][0] > max(i for i, c in enumerate(cmds) if c.startswith("keys")), cmds
     problems, _ = rockgpt_case(True, replies=False)
     assert any("no reply within" in q for q in problems), problems
     problems, cmds = rockgpt_case(False, chips=False)
