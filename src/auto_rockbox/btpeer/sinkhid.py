@@ -10,10 +10,13 @@ pad_at s later ($ROCKBOX_BT_TEST, bt-simtest.c). While the stream runs:
   pad drop    the simulator disconnects it (drop_at): the sink stays
   pad back    the simulator connects it again (back_at), or with pad_pages
               it pages the stack (a build with BT_SCAN_WHILE_LINKED); keys
-  pad lost    its link is lost (both sides see a timeout): the stack pages
-              it again; keys
+  pad lost    its link is lost (both sides see a timeout): beside the sink
+              the stack does not page it (that would cost the stream gaps);
+              it comes back as in pad back (relink_at); keys
   sink lost   the sink's link is lost: the input device stays up (keys
               meanwhile) and the stack pages the sink again, which streams
+  pad alone   the sink disconnects, then the pad's link is lost: now the
+              stack pages it again; keys
 
 Each phase has timeout s. The stream until the sink's loss is judged as a
 sink run's (tone, gaps, stalls, RTP/SBC, stack violations), after its lead
@@ -46,6 +49,7 @@ from .options import HidOptions, SinkHidOptions, SinkOptions, split_hci
 from .sink import Sink, decode
 
 LEAD_S = 3.0                # the stream's start that is not judged (see above)
+QUIET_S = 8.0               # past the stack's re-page delay (5 s)
 FLOWING_S = 1.0             # media arrived this recently: the stream flows
 TONE_S = 240                # the tone made in simdisk if missing
 
@@ -118,25 +122,20 @@ class Run:
         if not self.phase("pad drop", ok and self.sink.connection is not None
                           and self.flowing(), f"pad dropped: {ok}, " + self.beside()):
             return
-        task = None
-        if o.pad_pages:
-            self.pad.opts.connect_delay = 1.0
-            task = asyncio.ensure_future(self.pad.connect())
-        ok = await self.until(self.pad.up.is_set)
-        if task is not None:
-            await asyncio.wait([task], timeout=o.timeout)
+        ok = await self.pad_back()
         if not self.phase("pad back", ok and self.flowing(),
                           ("the pad paged the stack" if o.pad_pages
                            else "the stack paged the pad") + f": {ok}, " + self.beside()):
             return
         await self.keys()
 
-        log.info("LINK: the pad's link is lost")
-        self.pad_ctrl.lose_links()
-        self.pad.up.clear()         # channels the pad opened tell nobody
-        ok = await self.until(self.pad.up.is_set)
+        self.lose_pad()
+        await asyncio.sleep(QUIET_S)
+        quiet = not self.pad_ctrl.classic_connections
+        ok = quiet and await self.pad_back()
         if not self.phase("pad lost", ok and self.flowing(),
-                          f"the stack paged the pad again: {ok}, " + self.beside()):
+                          f"not paged beside the sink: {quiet}, back: {ok}, "
+                          + self.beside()):
             return
         await self.keys()
 
@@ -148,10 +147,38 @@ class Run:
         await self.keys()
         ok = await self.until(lambda: self.sink.recorder.segment > segment and self.flowing())
         watch.cancel()
-        self.phase("sink lost", ok and not self.pad_dropped,
-                   f"the stack paged the sink again and streams: {ok}; the pad "
-                   + ("dropped meanwhile" if self.pad_dropped else "stayed up"))
-        await asyncio.sleep(3)
+        if not self.phase("sink lost", ok and not self.pad_dropped,
+                          f"the stack paged the sink again and streams: {ok}; the pad "
+                          + ("dropped meanwhile" if self.pad_dropped else "stayed up")):
+            return
+
+        log.info("LINK: the sink disconnects")
+        if self.sink.connection is not None:
+            await self.sink.connection.disconnect()
+        await asyncio.sleep(1)
+        self.lose_pad()
+        ok = await self.until(self.pad.up.is_set)
+        self.phase("pad alone", ok, f"the stack paged the pad again: {ok}")
+        if ok:
+            await self.keys()
+        await asyncio.sleep(2)
+
+    def lose_pad(self) -> None:
+        log.info("LINK: the pad's link is lost")
+        self.pad_ctrl.lose_links()
+        self.pad.up.clear()         # channels the pad opened tell nobody
+
+    async def pad_back(self) -> bool:
+        """The pad's channels up again: the stack's doing, or with pad_pages
+        the pad pages it"""
+        task = None
+        if self.opts.pad_pages:
+            self.pad.opts.connect_delay = 1.0
+            task = asyncio.ensure_future(self.pad.connect())
+        ok = await self.until(self.pad.up.is_set)
+        if task is not None:
+            await asyncio.wait([task], timeout=self.opts.timeout)
+        return ok
 
     async def watch_pad(self) -> None:
         while True:
@@ -180,7 +207,7 @@ def judge(opts: SinkHidOptions, run: Run, rec: Recorder, tally: Tally) -> bool:
     for p in run.phases:
         out(f"{p.name}: {'ok' if p.ok else 'FAILED'} ({p.note})")
     reasons = [f"phase {p.name}" for p in run.phases if not p.ok]
-    if not run.phases or run.phases[-1].name != "sink lost":
+    if not run.phases or run.phases[-1].name != "pad alone":
         reasons.append("did not get through the phases")
     out("controller patches exercised: " + tally.patches_line())
     timing = rec.summary(out)
@@ -248,7 +275,8 @@ async def run(opts: SinkHidOptions) -> int:
     tone = ensure_tone(opts)
     test = (f"on=2 scan connect={opts.sink_address} connect={opts.device_address}@"
             f"{opts.pad_at:g} disconnect={opts.device_address}@{opts.drop_at:g} "
-            + ("" if opts.pad_pages else f"connect={opts.device_address}@{opts.back_at:g} ")
+            + ("" if opts.pad_pages else f"connect={opts.device_address}@{opts.back_at:g} "
+               f"connect={opts.device_address}@{opts.relink_at:g} ")
             + f"play={tone}")
     log.info('peer ready: stack HCI on %s:%d, sink %s, %s %s', host or "*", server.port,
              opts.sink_address, opts.kind, opts.device_address)

@@ -314,8 +314,9 @@ with its area), gated by a feature when a player may lack what they need.
   (three controllers on one virtual link). It starts the simulator, which
   connects both; the pad presses keys beside the stream, is dropped and
   comes back (`--pad-pages`: it pages the stack, for a build that keeps
-  page scan on while linked), and then each link is lost and paged again
-  while the other stays up.
+  page scan on while linked). A lost pad is not paged beside the sink
+  (paging costs the stream gaps) but is when alone; a lost sink is paged
+  again while the pad stays up.
 - **`pcsink`** and **`pcheadset`** use this PC's adapter against the
   player: the PC as an A2DP sink, or as a headset paging the player cycle
   after cycle. `arb yp3 bt-peer hid` is the HID device over the air.

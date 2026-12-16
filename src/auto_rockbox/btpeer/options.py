@@ -176,6 +176,7 @@ class SinkHidOptions:
     pad_at: float = 8.0             # s after the simulator's scan: it connects the device
     drop_at: float = 20.0           # ...disconnects it
     back_at: float = 24.0           # ...connects it again (not with pad_pages)
+    relink_at: float = 44.0         # ...and again after its loss
     pad_pages: bool = False         # the device pages the stack to come back
     timeout: float = 30.0           # for each phase
     expect_freq: float = 1000.0

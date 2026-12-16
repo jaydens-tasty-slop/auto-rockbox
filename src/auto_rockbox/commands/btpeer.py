@@ -170,8 +170,10 @@ def sinkhid_cmd(ctx: Context, args: Namespace) -> int:
     connects the device; the device presses --press beside the stream, is
     disconnected and comes back (the simulator pages it, or with --pad-pages
     the device pages the stack: a BT_SCAN_WHILE_LINKED build), its link is
-    lost and the stack pages it again; then the sink's link is lost, the
-    device stays up and the stack pages the sink again. The stream until
+    lost and the stack leaves it alone beside the sink until it comes back
+    the same way; then the sink's link is lost, the device stays up and the
+    stack pages the sink again; at last the sink disconnects, the device's
+    link is lost and the stack pages it again. The stream until
     then is judged as a sink run's, the keys as hid --sim's. Exit 0: PASS.
     Outputs in OUT: peer.log, sim.log, stream.sbc, stream.wav,
     hci-stack.btsnoop, keys.json (the device's), sink/keys.json."""
@@ -182,7 +184,8 @@ def sinkhid_cmd(ctx: Context, args: Namespace) -> int:
         stack=StackSettings(args.stack_address), sink_address=args.sink_address,
         device_address=args.device_address, kind=args.kind,
         press=_presses(args.kind, args.press), step=args.step, pad_at=args.pad_at,
-        drop_at=args.drop_at, back_at=args.back_at, pad_pages=args.pad_pages,
+        drop_at=args.drop_at, back_at=args.back_at, relink_at=args.relink_at,
+        pad_pages=args.pad_pages,
         timeout=args.timeout, forget=args.forget, verbose=args.verbose, trace=args.trace,
         buttons=_sim_buttons(ctx)))
 
@@ -405,6 +408,9 @@ command("bt-peer sinkhid", target=False, help="virtual sink and HID device at on
         help="...disconnects it (default 20)"),
     arg("--back-at", type=float, default=24.0, metavar="S",
         help="...connects it again (default 24)"),
+    arg("--relink-at", type=float, default=44.0, metavar="S",
+        help="...and again after its loss, which the stack leaves alone beside the sink "
+        "(default 44)"),
     arg("--pad-pages", action="store_true", help="the device pages the stack to come back, "
         "not the simulator it (a build with BT_SCAN_WHILE_LINKED)"),
     arg("--timeout", type=float, default=30.0, metavar="S", help="for each phase (default 30)"),
