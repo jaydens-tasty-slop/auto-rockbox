@@ -22,16 +22,18 @@ from PIL.Image import Image
 from ... import card, fb
 from ...elf import Elf, Symbolizer
 from ...registry import register_target
+from ...shell import Shell
 from ...target import Battery, Lcd, RunRequest, Target
 from ...usbport import Port
 from ...workspace import ConfigError, Workspace
-from ..yp3.retained import Names, decode_log
+from ..yp3.retained import Names, annotate_ticks, decode_log
 from .image import DEV_CONFIG, XIP_CODEC_AREA, ImageError, dev_image
 from .power import CHARGE_LIMIT_MV, guard
 from .rom import ROM_SERIAL, Op, Rom, build_payload, guard_code, rom_device, wait_rom
 
 FB_SYMBOL = "lcd_static_framebuffer"    # Rockbox's framebuffer
-USB_PRODUCT = "0001"    # the dev build's USB product (sl6806.h USB_PRODUCT_ID, pid.codes)
+USB_VENDOR = "1209"     # the dev build's USB IDs (sl6806.h USB_VENDOR_ID, pid.codes)
+USB_PRODUCT = "0001"    # (USB_PRODUCT_ID)
 
 
 @register_target
@@ -56,11 +58,15 @@ class Yp4(Target):
                        build/<name>-usb/rockbox.elf)
         card_uuid      the card's filesystem UUID, if known; else the card is
                        the Rockbox disk on usb_port
+        shell_lock     the dev shell's lock file in the temp dir when usb_port is
+                       unset (default: auto-rockbox-yp4-shell.lock)
     """
 
     name = "yp4"
     summary = "SL6806, 4 MiB NOR, 2\" panel; boot ROM download mode 301a:2800 (bring-up)"
-    capabilities = frozenset({"battery", "framebuffer", "storage"})
+    # shell and usb: the USB build (-DYP4_USB, usb_elf) only
+    capabilities = frozenset({"battery", "framebuffer", "shell", "storage", "usb"})
+    usb_product = USB_PRODUCT
     lcd = Lcd(240, 296)             # the panel's 240x296 (Y4-F-0025, on camera 2026-12-15)
     key_letters = "UDLRS"
     rom_serial = ROM_SERIAL
@@ -128,6 +134,15 @@ class Yp4(Target):
 
     def symbolizer(self, elf: Path | None = None) -> Symbolizer:
         return Symbolizer(elf or self._elf or self.default_elf, self.ws.tool("addr2line"))
+
+    def shell(self, elf: Path | None = None) -> Shell:
+        """The USB build's dev shell (run config usb=1), on this player's
+        port; ELF names the addresses in `ticks:` lines"""
+        names = self.function_names(elf)
+        return Shell(self.name, USB_VENDOR, USB_PRODUCT,
+                     annotate=lambda line: annotate_ticks(line, names),
+                     lock_file=self.conf.string("shell_lock", "") or None,
+                     usb_port=lambda: self.usb_port)
 
     def function_names(self, elf: Path | None = None) -> Names:
         names = self.symbolizer(elf).names
