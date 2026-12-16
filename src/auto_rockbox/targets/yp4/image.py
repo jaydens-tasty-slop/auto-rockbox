@@ -6,7 +6,8 @@ erased bytes up to the XIP code, then the loaded sections at their load
 addresses. The FIRM offset is the board's (YP4 and D30 0x10000, M7 0xc000,
 Y4-F-0078): the ELF's XIP code starts XIP_HEAD past it (SL6801_FLASH_BASE
 in sl6801.h). A dev build also takes the run config sector (DEV_CONFIG,
-the dev-yp3.h format the YP3 shares)."""
+the dev-yp3.h format the YP3 shares) and the build's XIP codecs: its
+codecs.flash, the codec flash area's image (XIP_CODEC_AREA)."""
 
 from __future__ import annotations
 
@@ -15,13 +16,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...elf import Elf
-from ..yp3.image import DEV_MARK, LOADED, OPTIONAL, ImageError, dev_config
+from ..yp3.image import DEV_MARK, LOADED, OPTIONAL, XIP_CODECS, ImageError, dev_config
 from .rom import FIRM_HEADER, FIRM_VECTORS, PREFIX_LEN, SECTOR, firm_image
 
 XIP_ALIAS = 0xC00000        # NOR offset 0 in the CPU's address space
 XIP_HEAD = 0x2000           # FIRM's header and boot-copied prefix, before the XIP code
-DEV_CONFIG = 0x0FF000       # YP3_DEV_CONFIG_OFFSET for the SL6806 (yp4.h): XIP maps the first MiB
+DEV_CONFIG = 0x0FF000       # YP3_DEV_CONFIG_OFFSET for the SL6806 (sl6806.h)
 RETAINED = ".yp3_retained"  # the dev log and fault records: read back from SRAM
+# the codec flash area (sl6806.h XIP_CODEC_AREA_START - XIP_ALIAS, _SIZE),
+# past the run config; codecs.flash is its whole image, the directory of
+# its codecs in the last bytes
+XIP_CODEC_AREA = 0x100000
+XIP_CODEC_AREA_SIZE = 0x100000
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,8 @@ class DevImage:
     firm: bytes             # written at firm_at
     config: bytes           # the run config sector, written at DEV_CONFIG
     retained: tuple[int, int]   # SRAM address and length of RETAINED
+    codecs_at: int          # NOR offset of codecs, in the codec flash area
+    codecs: bytes
 
 
 def _load_address(elf: Elf, vaddr: int) -> int:
@@ -68,6 +76,21 @@ def firm(elf: Elf) -> tuple[int, bytes]:
     return at, bytes(img)
 
 
+def codec_area(build: Path) -> tuple[int, bytes]:
+    """NOR offset and bytes to write in the codec flash area for the build
+    in BUILD: its codecs.flash, or without one an erased directory (the
+    area's last sector), so that a codec an earlier build left there (built
+    for another core) is not loaded instead of the card's"""
+    f = build / XIP_CODECS
+    if not f.exists():
+        return XIP_CODEC_AREA + XIP_CODEC_AREA_SIZE - SECTOR, b"\xff" * SECTOR
+    data = f.read_bytes()
+    if len(data) != XIP_CODEC_AREA_SIZE:
+        raise ImageError(f"{f}: {len(data):#x} bytes, but the codec flash area is "
+                         f"{XIP_CODEC_AREA_SIZE:#x}: built for another area?")
+    return XIP_CODEC_AREA, data
+
+
 def dev_image(elf_path: Path, config: Mapping[str, str], *, release: bool = False) -> DevImage:
     """ELF_PATH's FIRM, CONFIG as its run config. RELEASE allows an ELF that
     is not a YP3_DEV build (it never returns to download mode by itself)."""
@@ -80,4 +103,6 @@ def dev_image(elf_path: Path, config: Mapping[str, str], *, release: bool = Fals
     if ret is None:
         raise ImageError(f"{elf_path}: no {RETAINED} section (the dev log)")
     at, image = firm(elf)
-    return DevImage(at, image, text + b"\xff" * (SECTOR - len(text)), (ret.addr, ret.size))
+    codecs_at, codecs = codec_area(elf_path.parent)
+    return DevImage(at, image, text + b"\xff" * (SECTOR - len(text)), (ret.addr, ret.size),
+                    codecs_at, codecs)

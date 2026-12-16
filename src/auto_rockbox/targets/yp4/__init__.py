@@ -3,10 +3,10 @@ SD card, a 2" colour panel). The M7 and the D30 share the chip.
 
 The host reaches it through the boot ROM's download mode (rom.py,
 payload/) for the NOR, SRAM, PMU registers, ROM routines and resets. A run
-writes a YP3_DEV build as FIRM (image.py) with its run config, boots it and
-waits for it to come back to download mode through the watchdog (boot
-reason 7, which it arms at its first instruction), then reads its dev log
-from SRAM.
+writes a YP3_DEV build as FIRM (image.py) with its run config and XIP
+codecs, boots it and waits for it to come back to download mode through the
+watchdog (boot reason 7, which it arms at its first instruction), then reads
+its dev log from SRAM.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from ...target import Battery, Lcd, RunRequest, Target
 from ...usbport import Port
 from ...workspace import ConfigError, Workspace
 from ..yp3.retained import Names, decode_log
-from .image import DEV_CONFIG, ImageError, dev_image
+from .image import DEV_CONFIG, XIP_CODEC_AREA, ImageError, dev_image
 from .power import CHARGE_LIMIT_MV, guard
 from .rom import ROM_SERIAL, Op, Rom, build_payload, guard_code, rom_device, wait_rom
 
@@ -143,15 +143,20 @@ class Yp4(Target):
         if firm != img.firm_at:
             raise ImageError(f"{req.image}: built for FIRM at {img.firm_at:#x}, but this "
                              f"board's is at {firm:#x}: another board's build?")
-        # A write that wedges the ROM's USB comes back by itself
-        rom.arm_watchdog(guard_code(len(img.firm)))
+        # A write that wedges the ROM's USB comes back by itself. The XIP
+        # codecs' blocks are written only where they changed (smtlink
+        # compares each block first).
+        rom.arm_watchdog(guard_code(len(img.firm) + len(img.codecs)))
         rom.write_flash(firm, img.firm, init=True)
+        rom.write_flash(img.codecs_at, img.codecs, init=True)
         rom.write_flash(DEV_CONFIG, img.config, init=True)
         rom.disarm_watchdog()
         self._previous = rom.reset(Op.BOOT)
         self._elf, self._retained = req.image, img.retained
         self._stays_up = req.seconds == 0
-        print(f"FIRM {len(img.firm) // 1024} KiB written; booted"
+        codecs = ("XIP codecs" if img.codecs_at == XIP_CODEC_AREA
+                  else "no XIP codecs (the area's directory erased)")
+        print(f"FIRM {len(img.firm) // 1024} KiB and {codecs} written; booted"
               + ("" if self._stays_up else "; waiting for the return to download mode"))
 
     def wait_return(self, deadline: float, tick: Callable[[], None]) -> bool:
