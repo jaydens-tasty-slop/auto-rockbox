@@ -113,7 +113,8 @@ class Ts17(Target):
         return self.conf.opt_path("image") or self.ws.build_dir / self.name / "rockbox.elf"
 
     def failsafe(self, image: Path) -> bool:
-        return image.suffix == ".elf" and FAILSAFE_SYMBOL in Elf(image).symbols
+        return (image.suffix == ".elf" and image.is_file()
+                and FAILSAFE_SYMBOL in Elf(image).symbols)
 
     def _flat(self, elf: Path) -> bytes:
         out = self.ws.build_dir / "arb" / self.name / "image.bin"

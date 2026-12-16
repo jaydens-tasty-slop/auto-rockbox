@@ -80,7 +80,8 @@ def test_registered() -> None:
     yp3 = SoakSuite(Yp3(ws), Path("x.elf"), shots=False)
     assert engine.left_out(yp3) == {"poweroff": "needs usb-poweroff", "flick": "needs touch",
                                     "fm-station": "needs fm", "fm-record": "needs fm",
-                                    "fm-scan": "needs fm", "mic-record": "needs mic"}
+                                    "fm-scan": "needs fm", "mic-record": "needs mic",
+                                    "failsafe": "needs failsafe"}
     ts17 = engine.scenarios_for(SoakSuite(Ts17(ws), Path("x.elf"), shots=False))
     assert ({n for n, s in ts17.items() if s.targets is None}
             == {"crash", "sdtest", "fsck", "games", "usb-hash", "udelay", "backlight", "keys",
