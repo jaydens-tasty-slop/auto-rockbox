@@ -279,9 +279,12 @@ def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
     computer kept is byte-identical (a damaged copy's runs named), each
     file's result in the simulator's lines (ok; declined; cancelled, with an
     Abort; lost or failed), no request over the largest packet, each with
-    the ConnectionID, and no HCI/L2CAP violations. Exit 0: PASS. Outputs in
-    OUT: peer.log, sim.log, files.txt, received/, hci-stack.btsnoop,
-    keys.json."""
+    the ConnectionID, and no HCI/L2CAP violations. With --receiver-sim DIR
+    a second simulator receives instead (on controller B, port + 1):
+    --answer is its files=, --drop-at N powers it off N bytes into a file,
+    and what it saved in its simdisk/Downloads must be byte-identical.
+    Exit 0: PASS. Outputs in OUT: peer.log, sim.log, files.txt, received/,
+    hci-stack.btsnoop, keys.json; receiver/ with --receiver-sim."""
     need_bumble()
     from ..btpeer import oppreceive  # noqa: PLC0415
     if not args.make:
@@ -290,6 +293,12 @@ def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
         raise UsageError("several files go as their folder: give --folder")
     if sum(x is not None for x in (args.cancel_at, args.drop_at)) + (args.answer == "no") > 1:
         raise UsageError("one of --answer no, --cancel-at and --drop-at")
+    if args.receiver_sim and (args.max_packet != 0xFFFF or args.connection_id is not None):
+        raise UsageError("--max-packet and --connection-id are the computer's, not "
+                         "--receiver-sim's")
+    if args.receiver_sim and args.receiver_sim.resolve() == args.sim.resolve():
+        raise UsageError("--receiver-sim needs a build directory of its own (a copy of "
+                         "--sim's)")
     return oppreceive.main(OppReceiveOptions(
         out=_out(ctx, args.out, "bt-oppreceive"), sim=args.sim, make=args.make,
         pattern=args.pattern, folder=args.folder, squeeze=args.squeeze,
@@ -299,7 +308,8 @@ def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
         receiver_address=args.receiver_address, answer=args.answer,
         max_packet=args.max_packet, connection_id=args.connection_id,
         cancel_at=args.cancel_at, drop_at=args.drop_at, timeout=args.timeout,
-        keep=args.keep, forget=args.forget, verbose=args.verbose, trace=args.trace))
+        keep=args.keep, forget=args.forget, verbose=args.verbose, trace=args.trace,
+        receiver_sim=args.receiver_sim))
 
 
 def hid_air_cmd(ctx: Context, args: Namespace) -> int:
@@ -665,9 +675,14 @@ command("bt-peer oppreceive", target=False, help="the simulator sends files to a
         "YP3's driver: 512; default its buffer size)"),
     arg("--receiver-address", default=RECEIVER_ADDRESS,
         help=f"the computer's (default {RECEIVER_ADDRESS})"),
+    arg("--receiver-sim", type=Path, metavar="DIR",
+        help="a second simulator build directory (a copy of --sim's) receives, not the "
+        "computer: simulator to simulator"),
     arg("--timeout", type=float, default=120.0, metavar="S",
         help="for the simulator's send to end (default 120)"),
-    arg("--keep", action="store_true", help="leave the files in simdisk/arb-oppreceive"),
+    arg("--keep", action="store_true",
+        help="leave the files in simdisk/arb-oppreceive (and the receiving simulator's "
+        "Downloads)"),
     _FORGET, _out_arg("bt-oppreceive"), *_LOGGING,
 ])(oppreceive_cmd)
 

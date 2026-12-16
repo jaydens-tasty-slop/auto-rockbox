@@ -16,15 +16,27 @@ result in the simulator's push lines, the requests (none over the largest
 packet the computer takes, each with its ConnectionID if it gave one) and
 the HCI/L2CAP checks.
 
+With receiver_sim, a second simulator receives instead of the computer,
+on controller B (receiver_address): discoverable, it answers each file
+(files=yes or no, Auto-Accept off) and with drop_at powers off once that
+many bytes of a file are in, its link lost with it. What it saved in its
+simdisk/Downloads is checked against what was sent, and its own lines for
+what it saw of each file; Abort, packet sizes and ConnectionID are the
+computer's checks only.
+
 Exit 0: PASS. Outputs in OUT: peer.log, sim.log, hci-stack.btsnoop,
-keys.json (the computer's), received/ (the files it kept), files.txt.
+keys.json (the computer's), received/ (the files it kept), files.txt; with
+receiver_sim, receiver/ (its sim.log and hci-stack.btsnoop) instead of the
+computer's.
 """
 
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import signal
+import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -40,7 +52,7 @@ from .controller import PeerController, StackHciServer
 from .hid import launch_sim, stop_sim
 from .logs import Tally, log, peer_logging, why
 from .obex import ObexServer, PushLog, Received, damage, make_file, parse_push
-from .options import OppReceiveOptions, split_hci
+from .options import OppReceiveOptions, StackSettings, split_hci
 from .profiles import classic_device, just_works
 
 PC_NAME = "Bumble PC"
@@ -53,6 +65,7 @@ ANY_FORMAT = 0xFF               # ...any type of object
 SIM_DIR = "arb-oppreceive"      # the files to send, in simdisk
 POLL_S = 0.25                   # for the simulator's lines
 LOST = ("lost", "failed")       # a link lost mid-file, as the simulator may say it
+FILE_LINE = re.compile(r"^bt-test: file (\d+) (\w+) (\d+)/\d+ ?(.*)$", re.MULTILINE)
 
 
 def opp_record(handle: int, channel: int) -> list[sdp.ServiceAttribute]:
@@ -100,28 +113,37 @@ class Verdict:
     lines: list[str] = field(default_factory=list)
 
 
+def whole_wanted(opts: OppReceiveOptions) -> bool:
+    """Each file should arrive whole: taken, and nothing breaks it off"""
+    return opts.answer == "yes" and opts.cancel_at is None and opts.drop_at is None
+
+
+def result_faults(opts: OppReceiveOptions, files: int, push: PushLog) -> list[str]:
+    """The simulator's result for each of FILES files against the run's"""
+    results = push.results
+    if opts.answer == "no":
+        if not results or any(r != "declined" for r in results):
+            return [f"results {results or 'none'}, expected declined"]
+    elif opts.cancel_at is not None:
+        if "cancelled" not in results:
+            return [f"results {results or 'none'}: none cancelled"]
+    elif opts.drop_at is not None:
+        if not any(r in LOST for r in [*results, push.result]):
+            return [f"results {results or 'none'} ({push.state} {push.result}): "
+                    "the link loss was not seen"]
+    elif len(results) != files or any(r != "ok" for r in results):
+        return [f"results {results or 'none'}, expected ok for {files} file(s)"]
+    return []
+
+
 def judge(opts: OppReceiveOptions, sources: list[Source], server: ObexServer,
           push: PushLog) -> Verdict:
     """The files the computer kept, the simulator's results for them and
     the requests, against what the run asked for"""
-    v = Verdict()
+    v = Verdict(reasons=result_faults(opts, len(sources), push))
     got = {f.name: f for f in server.files}
-    results = push.results
-    if opts.answer == "no":
-        if not results or any(r != "declined" for r in results):
-            v.reasons.append(f"results {results or 'none'}, expected declined")
-    elif opts.cancel_at is not None:
-        if "cancelled" not in results:
-            v.reasons.append(f"results {results or 'none'}: none cancelled")
-        if not server.aborts:
-            v.reasons.append("no Abort came")
-    elif opts.drop_at is not None:
-        if not any(r in LOST for r in [*results, push.result]):
-            v.reasons.append(f"results {results or 'none'} ({push.state} {push.result}): "
-                             "the link loss was not seen")
-    elif len(results) != len(sources) or any(r != "ok" for r in results):
-        v.reasons.append(f"results {results or 'none'}, expected ok for {len(sources)} "
-                         "file(s)")
+    if opts.cancel_at is not None and not server.aborts:
+        v.reasons.append("no Abort came")
     for s in sources:
         f = got.get(s.name)
         line, fault = describe(opts, s, f)
@@ -142,14 +164,12 @@ def describe(opts: OppReceiveOptions, s: Source, f: Received | None
     a complete file must then be byte-identical, with its Length."""
     data = s.path.read_bytes()
     if f is None:
-        expected = opts.answer == "yes" and opts.cancel_at is None and opts.drop_at is None
         return f"{s.name}: {len(data)} bytes, never offered", (
-            "never offered" if expected else None)
+            "never offered" if whole_wanted(opts) else None)
     head = (f"{s.name}: {len(data)} bytes, {f.outcome}, {len(f.body)} in {f.packets} "
             f"packet(s)" + (f", {f.kbps:.1f} KiB/s" if f.outcome == "complete" else ""))
     if f.outcome != "complete":
-        whole_wanted = opts.answer == "yes" and opts.cancel_at is None and opts.drop_at is None
-        return head, f"{f.outcome}, not complete" if whole_wanted else None
+        return head, f"{f.outcome}, not complete" if whole_wanted(opts) else None
     if opts.answer == "no":
         return head, "kept, though refused"
     if f.length != len(data):
@@ -209,14 +229,103 @@ class Pc:
         return True
 
 
+class SimReceiver:
+    """With receiver_sim: the second simulator on controller B, its offers
+    answered files=yes or no, powering off drop_at bytes into a file"""
+
+    def __init__(self, opts: OppReceiveOptions, sim: Path, link: LocalLink,
+                 tally: Tally) -> None:
+        self.opts = opts
+        self.sim = sim
+        self.out = opts.out / "receiver"
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.server = StackHciServer(link, StackSettings(opts.receiver_address,
+                                                         acl_rate=opts.stack.acl_rate),
+                                     tally, self.out / "hci-stack.btsnoop")
+        self.downloads = sim / "simdisk" / "Downloads"
+        self.proc: subprocess.Popen[bytes] | None = None
+
+    def saved(self, name: str) -> list[Path]:
+        """NAME in Downloads, and the copies the apps saved as NAME (N).EXT"""
+        stem, ext = Path(name).stem, Path(name).suffix
+        copy = re.compile(re.escape(stem) + r"( \(\d+\))?" + re.escape(ext))
+        if not self.downloads.is_dir():
+            return []
+        return [p for p in self.downloads.iterdir() if copy.fullmatch(p.name)]
+
+    async def start(self, host: str | None, port: int) -> None:
+        """Its controller's server on PORT, then the simulator, up once it
+        is discoverable"""
+        await self.server.start(host, port)
+        words = ["on=1", f"discoverable={int(self.opts.timeout)}",
+                 f"files={self.opts.answer}", "autoaccept=off"]
+        if self.opts.drop_at is not None:
+            words.append(f"shutdown={self.opts.drop_at}")
+        self.proc = launch_sim(self.sim, self.out, f"{host or '127.0.0.1'}:{port}",
+                               self.server.port, " ".join(words))
+        deadline = time.monotonic() + self.opts.timeout
+        while "bt-test: discoverable" not in self.log():
+            if self.proc.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError("the receiving simulator did not become discoverable")
+            await asyncio.sleep(POLL_S)
+
+    def log(self) -> str:
+        path = self.out / "sim.log"
+        return path.read_text(errors="replace") if path.is_file() else ""
+
+    def offers(self) -> dict[str, tuple[str, int]]:
+        """Each file offered to it, by name: its last state and bytes in"""
+        names: dict[str, str] = {}
+        last: dict[str, tuple[str, int]] = {}
+        for fid, state, done, name in FILE_LINE.findall(self.log()):
+            if name.strip():
+                names.setdefault(fid, name.strip())
+            last[fid] = (state, int(done))
+        return {names[i]: v for i, v in last.items() if i in names}
+
+    def stop(self) -> None:
+        if self.proc is not None:
+            stop_sim(self.proc)
+        self.server.close()
+
+
+def judge_sim(opts: OppReceiveOptions, sources: list[Source], rx: SimReceiver,
+              push: PushLog) -> Verdict:
+    """What the receiving simulator saved and saw of each file, and the
+    sender's results, against what the run asked for"""
+    v = Verdict(reasons=result_faults(opts, len(sources), push))
+    offers = rx.offers()
+    for s in sources:
+        data = s.path.read_bytes()
+        state, done = offers.get(s.name, ("never offered", 0))
+        saved = rx.saved(s.name)
+        line = f"{s.name}: {len(data)} bytes, {state} ({done} in), saved {len(saved)}"
+        fault = None
+        if not whole_wanted(opts):
+            fault = "saved, though not sent whole" if saved else None
+        elif len(saved) != 1:
+            fault = f"saved {len(saved)} times, not once"
+        elif (kept := saved[0].read_bytes()) != data:
+            fault = "differs: " + "; ".join(damage(data, kept))
+        else:
+            line += ": whole"
+        v.lines.append(line)
+        if fault:
+            v.reasons.append(f"{s.name}: {fault}")
+    return v
+
+
 class Run:
-    """The computer, the files and the simulator's send of one run"""
+    """The computer (or receiving simulator), the files and the
+    simulator's send of one run"""
 
     def __init__(self, opts: OppReceiveOptions, tally: Tally) -> None:
         self.opts = opts
         self.tally = tally
         link = LocalLink()
-        self.pc = Pc(opts, link, tally)
+        self.pc = None if opts.receiver_sim else Pc(opts, link, tally)
+        self.rx = (SimReceiver(opts, opts.receiver_sim, link, tally)
+                   if opts.receiver_sim else None)
         self.server = StackHciServer(link, opts.stack, tally, opts.out / "hci-stack.btsnoop")
         self.dir = opts.sim / "simdisk" / SIM_DIR
         made = [make_file(opts.out, size, opts.pattern) for size in opts.make]
@@ -225,13 +334,21 @@ class Run:
         self.push = PushLog()
 
     def stage(self) -> None:
-        """The files into a folder of their own in simdisk, nothing else there"""
+        """The files into a folder of their own in simdisk, nothing else
+        there; none of them in the receiving simulator's Downloads"""
         self.dir.mkdir(parents=True, exist_ok=True)
         for p in self.dir.iterdir():
             if p.is_file():
                 p.unlink()
         for s in self.sources:
             shutil.copyfile(s.path, self.dir / s.name)
+        self.clear_received()
+
+    def clear_received(self) -> None:
+        if self.rx is not None:
+            for s in self.sources:
+                for p in self.rx.saved(s.name):
+                    p.unlink()
 
     def test_words(self) -> str:
         words = ["on=2", f"send={self.opts.receiver_address}>{self.target}"]
@@ -263,34 +380,46 @@ class Run:
         self.push = parse_push(text)
         if f"bt-test: send {self.target} started" not in text and failure is None:
             failure = "the simulator never started the send"
-        v = judge(self.opts, self.sources, self.pc.server, self.push)
+        if self.rx is not None:
+            v = judge_sim(self.opts, self.sources, self.rx, self.push)
+        else:
+            assert self.pc is not None
+            v = judge(self.opts, self.sources, self.pc.server, self.push)
         reasons = ([failure] if failure else []) + v.reasons
         if self.tally.violations_line():
             reasons.append("HCI/L2CAP violations " + self.tally.violations_line())
         out(f"simulator: states {' '.join(self.push.states) or '-'}; results "
             f"{' '.join(self.push.results) or '-'}; last {self.push.state} {self.push.result}")
-        s = self.pc.server
-        out(f"computer: {s.connects} Connect, {s.aborts} Abort, {s.disconnects} Disconnect; "
-            f"largest request {s.largest} of {self.opts.max_packet} bytes")
+        tail = self.computer_report(out) if self.pc is not None else "  (simulator to simulator)"
         for line in v.lines:
             out(line)
         (self.opts.out / "files.txt").write_text("\n".join(v.lines) + "\n")
+        out("controller patches exercised: " + self.tally.patches_line())
+        if not self.opts.keep:
+            shutil.rmtree(self.dir, ignore_errors=True)
+            self.clear_received()
+        whole = sum(line.endswith(": whole") for line in v.lines)
+        out(f"RESULT: {'FAIL' if reasons else 'PASS'}  files {len(self.sources)}  complete "
+            f"{whole}{tail}" + (f"  [{'; '.join(reasons)}]" if reasons else ""))
+        return not reasons
+
+    def computer_report(self, out: Callable[[str], None]) -> str:
+        """The computer's requests, the files it kept into OUT/received;
+        the RESULT line's packet size and throughput"""
+        assert self.pc is not None
+        s = self.pc.server
+        out(f"computer: {s.connects} Connect, {s.aborts} Abort, {s.disconnects} Disconnect; "
+            f"largest request {s.largest} of {self.opts.max_packet} bytes")
         received = self.opts.out / "received"
         received.mkdir(exist_ok=True)
         for f in s.files:
             if f.outcome == "complete" and f.name:
                 (received / Path(f.name).name).write_bytes(bytes(f.body))
-        out("controller patches exercised: " + self.tally.patches_line())
-        if not self.opts.keep:
-            shutil.rmtree(self.dir, ignore_errors=True)
         whole = [f for f in s.files if f.outcome == "complete"]
         total = sum(len(f.body) for f in whole)
         secs = sum(f.t1 - f.t0 for f in whole)
-        out(f"RESULT: {'FAIL' if reasons else 'PASS'}  files {len(self.sources)}  complete "
-            f"{len(whole)}  largest packet {s.largest} B  throughput "
-            + (f"{total / 1024 / secs:.1f} KiB/s" if total and secs else "-")
-            + (f"  [{'; '.join(reasons)}]" if reasons else ""))
-        return not reasons
+        return (f"  largest packet {s.largest} B  throughput "
+                + (f"{total / 1024 / secs:.1f} KiB/s" if total and secs else "-"))
 
 
 async def run(opts: OppReceiveOptions) -> int:
@@ -301,28 +430,41 @@ async def run(opts: OppReceiveOptions) -> int:
     tally = Tally()
     r = Run(opts, tally)
     r.stage()
-    await r.pc.device.power_on()
-    await r.pc.device.set_discoverable(True)
-    await r.pc.device.set_connectable(True)
     host, port = split_hci(opts.hci)
-    await r.server.start(host, port)
-    log.info("peer ready: stack HCI on %s:%d, computer %s, %d file(s), %d bytes, sending %s",
-             host or "*", r.server.port, opts.receiver_address, len(r.sources),
-             sum(s.path.stat().st_size for s in r.sources), r.target)
-    sim = launch_sim(opts.sim, opts.out, opts.hci, r.server.port, r.test_words())
     failure: str | None = None
-    work = asyncio.ensure_future(r.work(opts.out / "sim.log", lambda: sim.poll() is None))
-    stopped = asyncio.ensure_future(stop.wait())
+    sim: subprocess.Popen[bytes] | None = None
+    work = stopped = None
     try:
+        if r.rx is not None:
+            await r.rx.start(host, port + 1)
+        else:
+            assert r.pc is not None
+            await r.pc.device.power_on()
+            await r.pc.device.set_discoverable(True)
+            await r.pc.device.set_connectable(True)
+        await r.server.start(host, port)
+        log.info("peer ready: stack HCI on %s:%d, %s %s, %d file(s), %d bytes, sending %s",
+                 host or "*", r.server.port, "receiving simulator" if r.rx else "computer",
+                 opts.receiver_address, len(r.sources),
+                 sum(s.path.stat().st_size for s in r.sources), r.target)
+        sim = launch_sim(opts.sim, opts.out, opts.hci, r.server.port, r.test_words())
+        proc = sim
+        work = asyncio.ensure_future(r.work(opts.out / "sim.log",
+                                            lambda: proc.poll() is None))
+        stopped = asyncio.ensure_future(stop.wait())
         await asyncio.wait([work, stopped], return_when=asyncio.FIRST_COMPLETED)
         failure = "stopped by a signal" if stop.is_set() else work.result()
     except Exception as error:      # a Bumble or protocol error ends the run as a FAIL
         failure = why(error)
     finally:
-        work.cancel()
-        stopped.cancel()
-        stop_sim(sim)
+        for task in (work, stopped):
+            if task is not None:
+                task.cancel()
+        if sim is not None:
+            stop_sim(sim)
         r.server.close()
+        if r.rx is not None:
+            r.rx.stop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(sig)
     return 0 if r.report(failure) else 1
@@ -331,7 +473,9 @@ async def run(opts: OppReceiveOptions) -> int:
 def main(opts: OppReceiveOptions) -> int:
     opts.out.mkdir(parents=True, exist_ok=True)
     if opts.forget:
-        for keys in (opts.out / "keys.json", opts.sim / "simdisk/.rockbox/bluetooth.dat"):
+        sims = [opts.sim] + ([opts.receiver_sim] if opts.receiver_sim else [])
+        for keys in [opts.out / "keys.json", *(s / "simdisk/.rockbox/bluetooth.dat"
+                                               for s in sims)]:
             keys.unlink(missing_ok=True)
     with peer_logging(opts.out / "peer.log", opts.verbose, opts.trace):
         return asyncio.run(run(opts))

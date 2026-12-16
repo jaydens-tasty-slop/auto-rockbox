@@ -1,7 +1,8 @@
 """bt-peer oppreceive without the simulator: the virtual computer's OBEX
 server (requests in any pieces, answers, what it keeps and the client's
 faults), the phone's OBEX client against it, the simulator's push lines,
-the run's judgement and the Object Push SDP record; and oppsend's
+the run's judgement (of the computer's files, or of what a receiving
+simulator saved) and the Object Push SDP record; and oppsend's
 auto-accept key check."""
 
 from __future__ import annotations
@@ -182,6 +183,41 @@ def test_judge_the_files_and_results() -> None:
         none, _ = server()
         v = judge(opts, src, none, parse_push("bt-test: push closed noservice 0 0/0"))
         assert len(v.reasons) == 2 and "never offered" in v.reasons[1]
+
+
+def test_judge_what_a_receiving_simulator_saved() -> None:
+    need_bumble()
+    from bumble.link import LocalLink  # noqa: PLC0415
+
+    from auto_rockbox.btpeer.logs import Tally  # noqa: PLC0415
+    from auto_rockbox.btpeer.oppreceive import SimReceiver, Source, judge_sim  # noqa: PLC0415
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        data = pattern_bytes(3000)
+        (root / "f.bin").write_bytes(data)
+        src = [Source(root / "f.bin", "/arb-oppreceive/f.bin")]
+        opts = OppReceiveOptions(out=root / "out", sim=root, receiver_sim=root / "rx")
+        rx = SimReceiver(opts, root / "rx", LocalLink(), Tally())
+        (rx.out / "sim.log").write_text("bt-test: file 1 offered 0/3000 f.bin\n"
+                                        "bt-test: file 1 receiving 1000/3000 f.bin\n"
+                                        "bt-test: file 1 done 3000/3000 \n")
+        rx.downloads.mkdir(parents=True)
+        ok = parse_push("bt-test: push none ok 1 0/0")
+        v = judge_sim(opts, src, rx, ok)
+        assert v.reasons == ["f.bin: saved 0 times, not once"]
+        assert v.lines == ["f.bin: 3000 bytes, done (3000 in), saved 0"]
+        (rx.downloads / "f.bin").write_bytes(data)
+        (rx.downloads / "g.bin").write_bytes(data)
+        assert judge_sim(opts, src, rx, ok).reasons == []
+        (rx.downloads / "f (1).bin").write_bytes(data[:100] + bytes(64) + data[164:])
+        assert [p.name for p in sorted(rx.saved("f.bin"))] == ["f (1).bin", "f.bin"]
+        (rx.downloads / "f.bin").unlink()
+        v = judge_sim(opts, src, rx, ok)
+        assert len(v.reasons) == 1 and "differs" in v.reasons[0]
+        no = OppReceiveOptions(out=root / "out", sim=root, receiver_sim=root / "rx",
+                               answer="no")
+        v = judge_sim(no, src, rx, parse_push("bt-test: push none declined 1 0/0"))
+        assert v.reasons == ["f.bin: saved, though not sent whole"]
 
 
 def test_the_object_push_record() -> None:

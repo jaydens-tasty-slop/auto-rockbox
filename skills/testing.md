@@ -363,7 +363,13 @@ with its area), gated by a feature when a player may lack what they need.
   file's result in the simulator's `bt-test: push` lines must match
   (ok; declined; cancelled, with an Abort; lost or failed). No request
   may exceed the computer's largest packet. The computer keeps its files
-  in OUT/received.
+  in OUT/received. With `--receiver-sim DIR` a second simulator receives
+  instead, player to player: DIR is a build directory of its own
+  (`rockboxui` and `simdisk/` copied from `--sim`'s will do, again after
+  each rebuild), its HCI on the next port. It answers `--answer` with its
+  own `files=`, `--drop-at N` powers it off N bytes into a file, and what
+  it saved in its `simdisk/Downloads` must be byte-identical. Give
+  `--forget` so the two pair afresh.
 - **`pcsink`** and **`pcheadset`** use this PC's adapter against the
   player: the PC as an A2DP sink, or as a headset paging the player cycle
   after cycle. `arb yp3 bt-peer hid` is the HID device over the air.

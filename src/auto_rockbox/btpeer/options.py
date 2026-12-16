@@ -272,6 +272,7 @@ class OppReceiveOptions:
     forget: bool = False
     verbose: bool = False
     trace: bool = False
+    receiver_sim: Path | None = None    # a second simulator receives, not the computer
 
 
 @dataclass
