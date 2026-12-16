@@ -319,13 +319,19 @@ with its area), gated by a feature when a player may lack what they need.
   again while the pad stays up.
 - **`oppsend`** is a phone sending files (OBEX object push) to the
   simulator, which it starts discoverable; its test hook answers each
-  offer (`--answer`) or cancels a file half way (`--cancel-at`), the phone
-  may abort one (`--abort-at`). What reaches `simdisk/Downloads` must hash
-  the same under the name the apps give it, nothing may be left of the
-  rest; the run deletes what it put there. `--sink` sends beside a stream
-  and judges it as a sink run. The phone's controller is paced at the
-  stack's air rate, but the round trips are the host's: the throughput is
-  the stack's ceiling, not the radio's.
+  offer (`--answer`), cancels a file half way (`--cancel-at`) or shuts
+  down (`--shutdown-at`); the phone may abort one (`--abort-at`) or break
+  the first off with a new Connect (`--reconnect-at`). What reaches
+  `simdisk/Downloads` must hash the same under the name the apps give it,
+  nothing may be left of the rest, and the apps must see each saved file
+  done; the run deletes what it put there. `--sink` streams first: taking
+  a file stops playback, so the stream must stop then. `--acl-rate`
+  paces the phone's controller (0: unpaced); the round trips are the
+  host's, so the throughput is the stack's ceiling, not the radio's.
+  `arb yp3 bt-peer oppsend` sends to a real player through BlueZ's RFCOMM
+  socket instead (paired, Bluetooth on), each offer answered with a key on
+  its shell; KiB/s and SHA-256 per file, `--read-back` checks them over
+  USB storage (which boots the configured dev build).
 - **`pcsink`** and **`pcheadset`** use this PC's adapter against the
   player: the PC as an A2DP sink, or as a headset paging the player cycle
   after cycle. `arb yp3 bt-peer hid` is the HID device over the air.

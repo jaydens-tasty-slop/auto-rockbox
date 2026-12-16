@@ -32,11 +32,12 @@ from __future__ import annotations
 import argparse
 import re
 from argparse import Namespace
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, suppress
 from dataclasses import fields
 from pathlib import Path
 
+from .. import card
 from ..btpeer import adapter_lent, need_bumble
 from ..btpeer.hidkeys import KINDS, SimButtons, keys_for
 from ..btpeer.options import (
@@ -47,6 +48,7 @@ from ..btpeer.options import (
     STACK_ADDRESS,
     HeadsetOptions,
     HidOptions,
+    OppAirOptions,
     OppOptions,
     PcSinkOptions,
     SinkHidOptions,
@@ -120,6 +122,7 @@ def sink_cmd(ctx: Context, args: Namespace) -> int:
         stack=StackSettings(args.stack_address, args.acl_size, args.acl_count, args.acl_rate,
                             eir=not args.no_eir),
         sink_address=args.sink_address, mtu=args.mtu, connect=args.connect,
+        computer=args.computer,
         connect_delay=args.connect_delay, connect_timeout=args.connect_timeout,
         sink_central=args.sink_central, sink_no_switch=args.sink_no_switch,
         configure=args.configure, keys=parse_steps(args.keys or ""),
@@ -213,8 +216,11 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
     it. The files that should arrive must be whole in simdisk/Downloads
     under the name the apps give them (" (1)" when taken); nothing may be
     left of the others; the run deletes what it put there (--keep: not).
-    --sink: the virtual sink streams a 1 kHz tone first and the files go
-    beside it; the stream is judged as a sink run's. Prints the
+    --reconnect-at N: the phone breaks the first file off with a new
+    Connect that far in. --shutdown-at N: the simulator shuts down that far
+    into a file. --sink: the virtual sink streams a 1 kHz tone first;
+    taking a file stops playback, so the stream must stop at the first
+    answer, and is judged as a sink run's up to there. Prints the
     throughput. Exit 0: PASS. Outputs in OUT: peer.log, sim.log,
     files.txt, hci-stack.btsnoop, keys.json; with --sink stream.sbc,
     stream.wav, sink/keys.json."""
@@ -222,18 +228,21 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
     from ..btpeer import opp  # noqa: PLC0415
     if not args.file and not args.make:
         raise UsageError("nothing to send: give FILE... or --make SIZE")
-    if args.cancel_at is not None and args.answer != "yes":
-        raise UsageError("--cancel-at needs --answer yes")
+    if args.answer != "yes" and (args.cancel_at is not None or args.shutdown_at is not None):
+        raise UsageError("--cancel-at and --shutdown-at need --answer yes")
     for f in args.file:
         if not f.is_file():
             raise UsageError(f"{f}: no such file")
     return opp.main(OppOptions(
         out=_out(ctx, args.out, "bt-oppsend"), sim=args.sim, files=list(args.file),
-        make=args.make or [], hci=_hci(ctx, args.hci), stack=StackSettings(args.stack_address),
+        make=args.make or [], hci=_hci(ctx, args.hci),
+        stack=StackSettings(args.stack_address, acl_rate=args.acl_rate),
         sender_address=args.sender_address, answer=args.answer, cancel_at=args.cancel_at,
-        abort_at=args.abort_at, frame_size=args.frame_size, discoverable=args.discoverable,
-        sink=args.sink, sink_address=args.sink_address, timeout=args.timeout, keep=args.keep,
-        forget=args.forget, verbose=args.verbose, trace=args.trace))
+        abort_at=args.abort_at, shutdown_at=args.shutdown_at,
+        reconnect_at=args.reconnect_at, frame_size=args.frame_size,
+        discoverable=args.discoverable, sink=args.sink, sink_address=args.sink_address,
+        timeout=args.timeout, keep=args.keep, forget=args.forget, verbose=args.verbose,
+        trace=args.trace))
 
 
 def hid_air_cmd(ctx: Context, args: Namespace) -> int:
@@ -258,6 +267,38 @@ def hid_air_cmd(ctx: Context, args: Namespace) -> int:
     opts.stay, opts.play = args.stay, args.play
     with adapter_lent(ctx.t.player):
         return hid.main_air(opts, ctx.t.shell(), adapter, player)
+
+
+def oppsend_air_cmd(ctx: Context, args: Namespace) -> int:
+    """This PC sends files to the player (a dev build with its USB shell,
+    Bluetooth on, paired with this PC) through BlueZ's RFCOMM socket, as a
+    computer's "send via Bluetooth" does: no obexd, no Bumble, the adapter
+    stays BlueZ's. Each offer is answered on the player with a key through
+    the shell (--answer yes: S, no: L), until the answer comes. Prints each
+    file's KiB/s and SHA-256. --read-back: the player then boots --image
+    (default its configured dev build) as USB storage and each file that
+    should have arrived must hash the same in /Downloads (deleted after,
+    --keep: left). Exit 0: PASS. Outputs in OUT: peer.log, files.txt."""
+    from ..btpeer import oppair  # noqa: PLC0415
+    player = args.addr or ctx.t.conf.get("bt_address")
+    if not isinstance(player, str):
+        raise ConfigError(f"no --addr given and no [targets.{ctx.t.name}] bt_address "
+                          "(its BD_ADDR)")
+    if not args.file and not args.make:
+        raise UsageError("nothing to send: give FILE... or --make SIZE")
+    for f in args.file:
+        if not f.is_file():
+            raise UsageError(f"{f}: no such file")
+    opts = OppAirOptions(out=_out(ctx, args.out, "bt-oppsend"), player=player,
+                         files=list(args.file), make=args.make or [], channel=args.channel,
+                         answer=args.answer, abort_at=args.abort_at, keep=args.keep,
+                         verbose=args.verbose)
+
+    @contextmanager
+    def mounted() -> Generator[Path]:
+        with ctx.t.mass_storage(args.seconds, args.image) as dev, card.mounted(dev) as mp:
+            yield mp
+    return oppair.main(opts, ctx.t.shell(), mounted if args.read_back else None)
 
 
 def pcsink_cmd(ctx: Context, args: Namespace) -> int:
@@ -380,6 +421,9 @@ command("bt-peer sink", target=False, help="virtual A2DP sink + AVRCP controller
     arg("--no-eir", action="store_true", help="controller A refuses Write_Inquiry_Mode(2): "
         "no EIR, the stack must ask for names"),
     arg("--connect", action="store_true", help="the sink pages the stack"),
+    arg("--computer", action="store_true", help="the sink has a computer's class of device, "
+        "as a PC sink (the stack takes a computer that pages it as a peer, unless it was its "
+        "headset before)"),
     arg("--connect-delay", type=float, default=3.0, metavar="S"),
     arg("--connect-timeout", type=float, default=60.0, metavar="S"),
     arg("--sink-central", action="store_true",
@@ -479,13 +523,22 @@ command("bt-peer oppsend", target=False, help="virtual phone sending files to th
         help="the simulator cancels each file once N bytes are in"),
     arg("--abort-at", type=_size, metavar="N",
         help="the phone aborts each file once it sent N bytes"),
+    arg("--reconnect-at", type=_size, metavar="N",
+        help="the phone sends a new Connect once it sent N bytes of the first file (it "
+        "goes; the others must arrive whole)"),
+    arg("--shutdown-at", type=_size, metavar="N",
+        help="the simulator shuts down once N bytes of a file are in (nothing of it may "
+        "be left)"),
     arg("--frame-size", type=int, default=1000, metavar="N1",
         help="the RFCOMM frame size the phone asks for (default 1000)"),
     arg("--discoverable", type=float, default=120.0, metavar="S",
         help="the simulator makes the stack discoverable for S s (default 120)"),
     arg("--sink", action="store_true",
-        help="the virtual sink streams a tone from the simulator, the files go beside it"),
+        help="the virtual sink streams a tone from the simulator first; it must stop when "
+        "a file is taken"),
     _HCI, _STACK,
+    arg("--acl-rate", type=int, default=1000, metavar="KBIT", help="air rate that paces "
+        "the phone's and controller A's ACL packets (0: at once; default 1000)"),
     arg("--sender-address", default=OPP_ADDRESS, help=f"the phone's (default {OPP_ADDRESS})"),
     arg("--sink-address", default=SINK_ADDRESS, help=f"the sink's (default {SINK_ADDRESS})"),
     arg("--timeout", type=float, default=60.0, metavar="S",
@@ -502,6 +555,31 @@ command("bt-peer hid", target={"yp3"}, needs={"shell"},
     arg("--play", metavar="FILE", help="the player plays FILE meanwhile"),
     arg("-v", "--verbose", action="store_true", help="Bumble's debug log too"),
 ])(hid_air_cmd)
+
+command("bt-peer oppsend", target={"yp3"}, needs={"shell"},
+        help="this PC sends files to the player over BlueZ's RFCOMM socket (object push)",
+        args=[
+    arg("file", nargs="*", type=Path, metavar="FILE", help="files to send, in order"),
+    arg("--make", type=_size, action="append", metavar="SIZE",
+        help="also send a file of SIZE random bytes (123, 300K, 5M); may repeat"),
+    _TARGET_ADDR,
+    arg("--channel", type=int, default=2, metavar="N",
+        help="the player's Object Push RFCOMM channel (default 2)"),
+    arg("--answer", choices=("yes", "no"), default="yes",
+        help="the key pressed at each offer: yes (S) or no (L) (default yes)"),
+    arg("--abort-at", type=_size, metavar="N",
+        help="this PC aborts each file once it sent N bytes"),
+    arg("--read-back", action="store_true",
+        help="then boot the player as USB storage and check the files in /Downloads"),
+    arg("--image", type=Path, metavar="ELF",
+        help="with --read-back: the build to boot as USB storage (default the configured "
+        "dev build)"),
+    arg("--seconds", type=int, default=300, metavar="S",
+        help="with --read-back: USB storage at most this long (default 300)"),
+    arg("--keep", action="store_true", help="with --read-back: leave the files received"),
+    arg("-v", "--verbose", action="store_true", help="debug log too"),
+    _out_arg("bt-oppsend"),
+])(oppsend_air_cmd)
 
 command("bt-peer pcsink", target=False, help="this PC as the player's A2DP sink (BlueZ); "
         "analyse the stream", args=[

@@ -52,6 +52,7 @@ from .media import Recorder, judge
 from .options import SinkOptions, Step, split_hci
 from .profiles import (
     HEADPHONES_COD,
+    LAPTOP_COD,
     SBC,
     authenticate,
     classic_device,
@@ -265,7 +266,7 @@ class Sink:
         self.ctrl = PeerController("B", link, opts.sink_address, tally, acl_size=1021,
                                    acl_count=64, le=False)
         self.device = classic_device(
-            SINK_NAME, HEADPHONES_COD,
+            SINK_NAME, LAPTOP_COD if opts.computer else HEADPHONES_COD,
             _RoleHost(self.ctrl, opts.sink_central, opts.sink_no_switch),
             opts.out / "keys.json", just_works(), address=opts.sink_address)
         self.device.sdp_service_records = sink_records(opts.abs_volume is not None)

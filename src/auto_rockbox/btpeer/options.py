@@ -92,6 +92,7 @@ class SinkOptions:
     sink_address: str = SINK_ADDRESS
     mtu: int = 672                  # the sink's L2CAP MTU for AVDTP channels
     connect: bool = False           # the sink pages the stack
+    computer: bool = False          # a computer's class of device (a PC as sink)
     connect_delay: float = 3.0
     connect_timeout: float = 60.0
     sink_central: bool = False      # accept the stack's page as central (BlueZ does)
@@ -116,6 +117,22 @@ class SinkOptions:
     forget: bool = False
     verbose: bool = False
     trace: bool = False
+
+
+@dataclass
+class OppAirOptions:
+    """bt-peer oppsend on a player: this PC sends files to it through BlueZ's
+    RFCOMM socket, each offer answered by a key on the player's dev shell"""
+
+    out: Path
+    player: str                     # the player's BD_ADDR
+    files: list[Path] = field(default_factory=list)
+    make: list[int] = field(default_factory=list)   # sizes of random files to send too
+    channel: int = 2                # the player's Object Push RFCOMM channel (sdp.c)
+    answer: str = "yes"             # the key pressed at each offer: yes (S) or no (L)
+    abort_at: int | None = None     # the PC aborts each file this far in
+    keep: bool = False              # with a card mount: leave the files received
+    verbose: bool = False
 
 
 @dataclass
@@ -202,6 +219,8 @@ class OppOptions:
     answer: str = "yes"             # the simulator's answer to each offer: yes, no, none
     cancel_at: int | None = None    # the simulator cancels each file this far in
     abort_at: int | None = None     # the phone aborts each file this far in
+    shutdown_at: int | None = None  # the simulator shuts down this far into a file
+    reconnect_at: int | None = None  # the phone connects again this far into the first
     frame_size: int = 1000          # the RFCOMM N1 the phone asks for
     discoverable: float = 120.0     # s: how long the simulator makes the stack so
     sink: bool = False              # files beside the virtual sink's stream

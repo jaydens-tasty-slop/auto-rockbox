@@ -21,6 +21,7 @@ from .sbc import MAX_BITPOOL, Element
 
 E = hci.HCI_ErrorCode
 HEADPHONES_COD = 0x240404           # audio/video, wearable headset
+LAPTOP_COD = 0x24010C               # audio, rendering; computer, laptop (a PC sink)
 SBC = a2dp.SbcMediaCodecInformation
 
 

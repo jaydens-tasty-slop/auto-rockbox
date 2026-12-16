@@ -8,17 +8,23 @@ and connects OBEX, then puts each file in packets as large as the server
 takes and disconnects.
 
 The simulator answers each offer's screen (files=yes or no; none leaves it
-to time out) and may cancel a file once N bytes are in (cancel=N); the
-phone may abort one itself (abort_at). What arrives in simdisk/Downloads
+to time out) and may cancel a file once N bytes are in (cancel=N) or shut
+down (shutdown=N: the transfer breaks off with the link); the phone may
+abort one itself (abort_at), or break the first one off with a new
+Connect (reconnect_at: the others must then arrive whole, under their own
+names). What arrives in simdisk/Downloads
 is checked against what was sent: each accepted file whole (SHA-256)
 under the name the apps give it (" (1)" and so on when the name is
-taken), nothing left of the others. The files the run made there are
+taken), nothing left of the others; and each one seen done through the
+apps' bt_file_info(), though the next was offered first. The files the run made there are
 deleted afterwards (keep: left).
 
 With sink, the virtual sink (sink.py) first streams a 1 kHz tone from the
-simulator, and the files go beside the stream: the stack is linked to the
-sink, so the phone can only page it while it is discoverable. The stream
-is judged as a sink run's after its lead (multipoint: audio first).
+simulator, then the files come: the stack is linked to the sink, so the
+phone can only page it while it is discoverable. Accepting a file stops
+playback (its memory takes the file), so the stream must stop within
+STOP_S of the first answer, and the files arrive whole meanwhile; the
+stream up to then is judged as a sink run's after its lead.
 
 Exit 0: PASS. Outputs in OUT: peer.log, sim.log, hci-stack.btsnoop,
 keys.json (the phone's), files.txt (one line per file); with sink also
@@ -30,11 +36,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import random
 import re
 import signal
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from bumble import core, hci, rfcomm
@@ -49,6 +53,17 @@ from .controller import PeerController, StackHciServer
 from .hid import launch_sim, stop_sim
 from .logs import Tally, log, peer_logging, why
 from .media import FAILING, TONE_TOLERANCE, Recorder
+from .obex import (
+    CONNECT_PACKET,
+    FORBIDDEN,
+    SUCCESS,
+    ObexClient,
+    Sent,
+    free_name,
+    make_file,
+    response_name,
+    stored_name,
+)
 from .options import OppOptions, SinkOptions, split_hci
 from .profiles import authenticate, classic_device, just_works
 from .sink import Sink, decode
@@ -57,173 +72,12 @@ from .sinkhid import ensure_tone
 PHONE_NAME = "Bumble Phone"
 PHONE_COD = 0x5A020C            # object transfer, telephony...; phone, smartphone
 
-# OBEX (IrOBEX 1.5): opcodes (final bit set), response codes, headers
-OP_CONNECT, OP_DISCONNECT, OP_PUT, OP_PUT_FINAL, OP_ABORT = 0x80, 0x81, 0x02, 0x82, 0xFF
-CONTINUE, SUCCESS, FORBIDDEN = 0x90, 0xA0, 0xC3
-HI_NAME, HI_LENGTH, HI_BODY, HI_END_OF_BODY = 0x01, 0xC3, 0x48, 0x49
-RESPONSES = {CONTINUE: "Continue", SUCCESS: "Success", 0xC0: "Bad Request",
-             FORBIDDEN: "Forbidden", 0xC6: "Not Acceptable", 0xD0: "Internal Server Error",
-             0xD1: "Not Implemented", 0xD3: "Service Unavailable",
-             0xE0: "Database Full"}
-OBEX_VERSION = 0x10
-OUR_MAX = 0xFFFF                # the largest packet the phone takes
-PKT_HDR = 3                     # opcode, length
-FIELDS = 4                      # Connect: version, flags, maximum packet length
-
 INQUIRY_S = 3.0                 # each inquiry the phone makes to find the stack
-ANSWER_S = 60.0                 # an offer's answer: the user's (BlueZ waits as long)
-RESPONSE_S = 10.0
 SECURE_S = 10.0                 # for the stack to secure a link it made
 LEAD_S = 3.0                    # the stream's start that is not judged
 FLOWING_S = 1.0                 # media arrived this recently: the stream flows
-AFTER_S = 3.0                   # stream kept after the files, then judged
-UNSAFE = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]')
-
-
-def obex_packet(op: int, payload: bytes) -> bytes:
-    return bytes([op]) + (PKT_HDR + len(payload)).to_bytes(2, "big") + payload
-
-
-def text_header(hi: int, text: str) -> bytes:
-    value = text.encode("utf-16-be") + b"\0\0"
-    return bytes([hi]) + (3 + len(value)).to_bytes(2, "big") + value
-
-
-def bytes_header(hi: int, value: bytes) -> bytes:
-    return bytes([hi]) + (3 + len(value)).to_bytes(2, "big") + value
-
-
-def response_name(code: int | None) -> str:
-    if code is None:
-        return "no answer"
-    return f"0x{code:02X} {RESPONSES.get(code, '?')}"
-
-
-def stored_name(name: str) -> str:
-    """The file name the stack makes of NAME (obex.c): characters a file
-    name cannot hold as "_", no leading dot (names under 128 bytes)"""
-    safe = UNSAFE.sub("_", name)
-    return "_" + safe[1:] if safe.startswith(".") else safe
-
-
-def free_name(name: str, taken: set[str]) -> str:
-    """The name the apps give a file in Downloads (bluetooth_transfer.c):
-    NAME, else " (n)" before its extension"""
-    dot = name.rfind(".")
-    base, ext = (name[:dot], name[dot:]) if dot > 0 else (name, "")
-    n = 0
-    candidate = name
-    while candidate.lower() in {t.lower() for t in taken}:    # FAT: case blind
-        n += 1
-        candidate = f"{base} ({n}){ext}"
-    return candidate
-
-
-def make_file(out: Path, size: int) -> Path:
-    """A file of SIZE random bytes in OUT (the same bytes each run)"""
-    path = out / f"random-{size}.bin"
-    if not path.exists() or path.stat().st_size != size:
-        path.write_bytes(random.Random(size).randbytes(size))
-    return path
-
-
-@dataclass
-class Sent:
-    """One file put, and what came of it"""
-
-    path: Path
-    name: str                   # as sent
-    size: int
-    sha256: str
-    code: int | None = None     # the final response
-    bytes_sent: int = 0
-    first: int = 0              # ...of them in the offer's packet
-    seconds: float = 0.0        # from the offer's answer to the end
-    saved_as: str | None = None     # its name in Downloads, if it should be there
-    result: str = ""
-
-    @property
-    def after_answer(self) -> int:
-        return self.bytes_sent - self.first
-
-    @property
-    def kbps(self) -> float:
-        return self.after_answer / 1024 / self.seconds if self.seconds else 0.0
-
-
-class ObexClient:
-    """OBEX over an RFCOMM DLC, one request at a time"""
-
-    def __init__(self, dlc: rfcomm.DLC) -> None:
-        self.dlc = dlc
-        self.rx = bytearray()
-        self.responses: asyncio.Queue[bytes] = asyncio.Queue()
-        self.max = 255                  # the server's largest packet, after Connect
-        dlc.sink = self.on_data
-
-    def on_data(self, data: bytes) -> None:
-        self.rx += data
-        while len(self.rx) >= PKT_HDR:
-            n = int.from_bytes(self.rx[1:3], "big")
-            if n < PKT_HDR:
-                log.warning("OBEX: response with length %d dropped", n)
-                self.rx.clear()
-                return
-            if len(self.rx) < n:
-                return
-            self.responses.put_nowait(bytes(self.rx[:n]))
-            del self.rx[:n]
-
-    async def request(self, packet: bytes, timeout: float = RESPONSE_S) -> bytes:
-        self.dlc.write(packet)
-        return await asyncio.wait_for(self.responses.get(), timeout)
-
-    async def connect(self) -> int:
-        rsp = await self.request(obex_packet(
-            OP_CONNECT, bytes([OBEX_VERSION, 0]) + OUR_MAX.to_bytes(2, "big")))
-        if len(rsp) >= PKT_HDR + FIELDS:
-            self.max = min(int.from_bytes(rsp[5:7], "big"), OUR_MAX)
-        log.info("OBEX: Connect: %s, server packets up to %d", response_name(rsp[0]),
-                 self.max)
-        return rsp[0]
-
-    async def disconnect(self) -> int:
-        rsp = await self.request(obex_packet(OP_DISCONNECT, b""))
-        log.info("OBEX: Disconnect: %s", response_name(rsp[0]))
-        return rsp[0]
-
-    async def put(self, name: str, data: bytes, abort_at: int | None, f: Sent) -> None:
-        """Puts DATA as NAME: the first packet with Name, Length and as much
-        body as fits, then Body packets, End-of-Body in the last; with
-        ABORT_AT, an Abort once that many bytes went. F gets the final
-        response (to the last packet, the one that refused, or the Abort),
-        the bytes sent and the time from the offer's answer to the end."""
-        sent = 0
-        first = True
-        t0 = time.monotonic()
-        while True:
-            if abort_at is not None and not first and sent >= abort_at:
-                rsp = await self.request(obex_packet(OP_ABORT, b""))
-                log.info("OBEX: Abort after %d bytes: %s", sent, response_name(rsp[0]))
-                f.code, f.bytes_sent, f.seconds = rsp[0], sent, time.monotonic() - t0
-                return
-            headers = (text_header(HI_NAME, name)
-                       + bytes([HI_LENGTH]) + len(data).to_bytes(4, "big")) if first else b""
-            room = self.max - PKT_HDR - len(headers) - 3
-            chunk = data[sent:sent + room]
-            last = sent + len(chunk) >= len(data)
-            packet = obex_packet(OP_PUT_FINAL if last else OP_PUT, headers + bytes_header(
-                HI_END_OF_BODY if last else HI_BODY, chunk))
-            rsp = await self.request(packet, ANSWER_S if first else RESPONSE_S)
-            sent += len(chunk)
-            if first:
-                log.info("OBEX: offer of %s answered: %s", name, response_name(rsp[0]))
-                t0 = time.monotonic()
-                f.first = sent
-            first = False
-            if last or rsp[0] != CONTINUE:
-                f.code, f.bytes_sent, f.seconds = rsp[0], sent, time.monotonic() - t0
-                return
+STOP_S = 2.0                    # the stream ends this soon after the first answer
+DONE_LINE = re.compile(r"^bt-test: file \d+ done ", re.MULTILINE)
 
 
 class Phone:
@@ -296,11 +150,18 @@ class Phone:
         self.mtu = dlc.mtu
         log.info("RFCOMM: DLC open, frames up to %d bytes (asked %d)", dlc.mtu,
                  self.opts.frame_size)
-        obex = ObexClient(dlc)
+        async def send(packet: bytes) -> None:
+            dlc.write(packet)
+        obex = ObexClient(send)
+        dlc.sink = obex.on_data
         if (code := await obex.connect()) != SUCCESS:
             return f"OBEX Connect answered {response_name(code)}"
-        for f in files:
-            await obex.put(f.name, f.path.read_bytes(), self.opts.abort_at, f)
+        for i, f in enumerate(files):
+            if not i and self.opts.reconnect_at is not None:
+                await obex.put(f.name, f.path.read_bytes(), self.opts.reconnect_at, f,
+                               CONNECT_PACKET)
+            else:
+                await obex.put(f.name, f.path.read_bytes(), self.opts.abort_at, f)
             log.info("put %s: %s, %d of %d bytes, %.2f s after the answer (%.1f KiB/s)",
                      f.name, response_name(f.code), f.bytes_sent, f.size, f.seconds, f.kbps)
         await obex.disconnect()
@@ -318,10 +179,11 @@ def check(opts: OppOptions, files: list[Sent], before: set[str], downloads: Path
     # refused, timed out (No) or cancelled: Forbidden; else Success (to the
     # last packet, or to the Abort)
     refused = opts.answer != "yes" or opts.cancel_at is not None
-    want = FORBIDDEN if refused else SUCCESS
-    whole = not refused and opts.abort_at is None
-    for f in files:
-        if whole:
+    cut = opts.shutdown_at is not None          # no final response at all
+    want = None if cut else FORBIDDEN if refused else SUCCESS
+    whole = not refused and not cut and opts.abort_at is None
+    for i, f in enumerate(files):
+        if whole and (i or opts.reconnect_at is None):
             f.saved_as = free_name(stored_name(f.name), taken)
             taken.add(f.saved_as)
         if f.code != want:
@@ -348,7 +210,7 @@ def check(opts: OppOptions, files: list[Sent], before: set[str], downloads: Path
 
 
 class Stream:
-    """With sink: the sink streaming a tone beside the files"""
+    """With sink: the sink streaming a tone until the first file is taken"""
 
     def __init__(self, opts: OppOptions, link: LocalLink, tally: Tally) -> None:
         self.recorder = Recorder(opts.out / "stream.sbc")
@@ -359,6 +221,11 @@ class Stream:
     def flowing(self) -> bool:
         p = self.recorder.packets
         return bool(p) and time.monotonic() - p[-1].arrival < FLOWING_S
+
+    def stopped_by(self, t: float) -> bool:
+        """The last media came before T (time.monotonic())"""
+        p = self.recorder.packets
+        return bool(p) and p[-1].arrival < t
 
     async def wait_flowing(self, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
@@ -427,20 +294,30 @@ class Run:
             words.append(f"files={o.answer}")
         if o.cancel_at is not None:
             words.append(f"cancel={o.cancel_at}")
+        if o.shutdown_at is not None:
+            words.append(f"shutdown={o.shutdown_at}")
         if self.stream:
             words = ["scan", f"connect={o.sink_address}",
                      f"play={ensure_tone(o.sim, o.expect_freq)}", *words]
         return " ".join(["on=2", *words])
 
     async def work(self) -> str | None:
-        """The stream first (with sink), then the files; a failure, or None"""
+        """The stream first (with sink), then the files, which stop it; a
+        failure, or None"""
         if self.stream and not await self.stream.wait_flowing(self.opts.timeout):
             return "the sink's stream did not start"
+        if self.opts.shutdown_at is not None:
+            try:
+                await self.phone.send(self.files)
+            except Exception as error:      # the link goes with the simulator
+                log.info("the transfer broke off: %s", why(error))
+                return None
+            return "the transfer outlived the shutdown"
         failure = await self.phone.send(self.files)
-        if self.stream and failure is None:
-            await asyncio.sleep(AFTER_S)
-            if not self.stream.flowing():
-                failure = "the sink's stream stopped"
+        first = self.files[0].answered if self.files else 0.0
+        if self.stream and failure is None and first and not self.stream.stopped_by(
+                first + STOP_S):
+            failure = "the stream went on after a file was taken"
         return failure
 
     def report(self, failure: str | None) -> bool:
@@ -449,6 +326,11 @@ class Run:
         out("=" * 25 + " bt-peer oppsend report " + "=" * 25)
         reasons = [failure] if failure else []
         reasons += check(self.opts, self.files, self.before, self.downloads)
+        sim_log = self.opts.out / "sim.log"
+        done = len(DONE_LINE.findall(sim_log.read_text(errors="replace"))
+                   ) if sim_log.is_file() else 0
+        if done != (want := sum(f.saved_as is not None for f in self.files)):
+            reasons.append(f"the apps saw {done} file(s) done, not {want}")
         lines = [f"{f.name}: {f.size} bytes, {response_name(f.code)}, {f.bytes_sent} sent, "
                  f"{f.seconds:.2f} s after the answer ({f.kbps:.1f} KiB/s): {f.result}"
                  for f in self.files]
@@ -468,7 +350,7 @@ class Run:
                 (self.downloads / str(f.saved_as)).unlink(missing_ok=True)
         out(f"RESULT: {'FAIL' if reasons else 'PASS'}  files {len(self.files)}  whole "
             f"{len(whole)}  RFCOMM frames {self.phone.mtu} B  throughput "
-            + (f"{total / 1024 / secs:.1f} KiB/s" if secs else "-")
+            + (f"{total / 1024 / secs:.1f} KiB/s" if total and secs else "-")
             + (f"  [{'; '.join(reasons)}]" if reasons else ""))
         return not reasons
 
