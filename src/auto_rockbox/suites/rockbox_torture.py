@@ -1651,10 +1651,16 @@ class RockboxTorture(TortureSuite):
 
     def ui_idle(self, limit: float = 90) -> None:
         """Waits while the UI thread misses its 10 s ping (e.g. a free-space
-        rescan, ~35 s on a 32 GB card): keys meanwhile are lost"""
+        rescan, ~35 s on a 32 GB card): keys meanwhile are lost. Still busy
+        after LIMIT: where every thread waits (`threads`) into the step's
+        output, as the hang that it is (TS28 night1215 553: the MPEG player
+        held the UI 5.5 min, and nothing said where)"""
         end = time.monotonic() + limit
-        while time.monotonic() < end and self.health().num("ui_age") > 10:
+        while time.monotonic() < end:
+            if self.health().num("ui_age") <= 10:
+                return
             time.sleep(1)
+        self.sh("threads")
 
     def home(self) -> bool:
         """Home (Up+Left) twice: the main menu, with its first item selected

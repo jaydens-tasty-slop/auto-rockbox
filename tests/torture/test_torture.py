@@ -564,6 +564,28 @@ def test_homeonce() -> None:
         assert any(c.startswith("cfg ") and c.endswith("t_base.cfg") for c in cmds)
 
 
+def ui_idle_case(busy: bool) -> list[str]:
+    """ui_idle's commands on a UI that misses its ping (BUSY) or not"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        answer = p.dev.answer
+
+        def reply(line: str) -> list[str]:
+            if line == "health" and busy:
+                return [HEALTH.replace("ui_age 6", "ui_age 99")]
+            return answer(line)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply):
+            s.ui_idle(3)
+        return p.dev.sent[sent:]
+
+
+def test_ui_idle_traces_a_hang() -> None:
+    """a UI that answers its ping again is waited for; one still busy at the
+    limit gets `threads` (where every thread waits) into the step's output"""
+    assert "threads" not in ui_idle_case(False)
+    assert "threads" in ui_idle_case(True)
+
+
 MAIN_NAMES = ("Files", "Database", "", "Settings", "Recording", "FM Radio", "Playlists",
               "Plugins", "System", "Shortcuts")
 
