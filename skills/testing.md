@@ -319,8 +319,10 @@ with its area), gated by a feature when a player may lack what they need.
   again while the pad stays up.
 - **`oppsend`** is a phone sending files (OBEX object push) to the
   simulator, which it starts discoverable; its test hook answers each
-  offer (`--answer`), cancels a file half way (`--cancel-at`) or shuts
-  down (`--shutdown-at`); the phone may abort one (`--abort-at`) or break
+  offer (`--answer`; `--press-once S`: one press only; `none`: no key may
+  be pressed), on a dark screen with `--backlight S`, cancels a file half
+  way (`--cancel-at`) or shuts down (`--shutdown-at`); the phone may abort
+  one (`--abort-at`) or break
   the first off with a new Connect (`--reconnect-at`). What reaches
   `simdisk/Downloads` must hash the same under the name the apps give it,
   nothing may be left of the rest, and the apps must see each saved file
@@ -329,9 +331,13 @@ with its area), gated by a feature when a player may lack what they need.
   paces the phone's controller (0: unpaced); the round trips are the
   host's, so the throughput is the stack's ceiling, not the radio's.
   `arb yp3 bt-peer oppsend` sends to a real player through BlueZ's RFCOMM
-  socket instead (paired, Bluetooth on), each offer answered with a key on
-  its shell; KiB/s and SHA-256 per file, `--read-back` checks them over
-  USB storage (which boots the configured dev build).
+  socket instead (from libc: uv's Python has no AF_BLUETOOTH; paired,
+  Bluetooth on), each offer answered with a key on its shell (a press
+  under way ends before the next offer; `--answer none`: none); KiB/s
+  and SHA-256 per file, `--read-back` checks them over USB storage (which
+  boots the configured dev build). Dev builds log a line per file saying
+  where its time went (`bt: obex file N: ... ms; ... packets`), and each
+  shell key script as it starts (`keys: S (shell)`).
 - **`pcsink`** and **`pcheadset`** use this PC's adapter against the
   player: the PC as an A2DP sink, or as a headset paging the player cycle
   after cycle. `arb yp3 bt-peer hid` is the HID device over the air.

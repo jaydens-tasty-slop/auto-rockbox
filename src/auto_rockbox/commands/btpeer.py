@@ -208,7 +208,9 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
     """A virtual phone (its own controller; controller A served as H4 over
     TCP) sends files to the stack's object push server in the simulator,
     which it starts in --sim: Bluetooth on and discoverable, each offer
-    answered --answer (none: its screen times out to No). The phone finds
+    answered --answer (none: its screen times out to No, and no key may be
+    pressed; --press-once S: one press S s after the offer; --backlight S:
+    the screen goes dark S s after a key). The phone finds
     the stack by inquiry, pages and pairs, looks up the Object Push channel
     over SDP, opens it, connects OBEX and puts each file (FILE..., and
     --make SIZE random ones), then disconnects. --cancel-at N: the
@@ -230,6 +232,8 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
         raise UsageError("nothing to send: give FILE... or --make SIZE")
     if args.answer != "yes" and (args.cancel_at is not None or args.shutdown_at is not None):
         raise UsageError("--cancel-at and --shutdown-at need --answer yes")
+    if args.answer == "none" and args.press_once is not None:
+        raise UsageError("--press-once needs --answer yes or no")
     for f in args.file:
         if not f.is_file():
             raise UsageError(f"{f}: no such file")
@@ -237,7 +241,8 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
         out=_out(ctx, args.out, "bt-oppsend"), sim=args.sim, files=list(args.file),
         make=args.make or [], hci=_hci(ctx, args.hci),
         stack=StackSettings(args.stack_address, acl_rate=args.acl_rate),
-        sender_address=args.sender_address, answer=args.answer, cancel_at=args.cancel_at,
+        sender_address=args.sender_address, answer=args.answer,
+        press_once=args.press_once, backlight=args.backlight, cancel_at=args.cancel_at,
         abort_at=args.abort_at, shutdown_at=args.shutdown_at,
         reconnect_at=args.reconnect_at, frame_size=args.frame_size,
         discoverable=args.discoverable, sink=args.sink, sink_address=args.sink_address,
@@ -274,7 +279,8 @@ def oppsend_air_cmd(ctx: Context, args: Namespace) -> int:
     Bluetooth on, paired with this PC) through BlueZ's RFCOMM socket, as a
     computer's "send via Bluetooth" does: no obexd, no Bumble, the adapter
     stays BlueZ's. Each offer is answered on the player with a key through
-    the shell (--answer yes: S, no: L), until the answer comes. Prints each
+    the shell (--answer yes: S, no: L), until the answer comes (none: no
+    key, each offer must time out to No). Prints each
     file's KiB/s and SHA-256. --read-back: the player then boots --image
     (default its configured dev build) as USB storage and each file that
     should have arrived must hash the same in /Downloads (deleted after,
@@ -519,6 +525,12 @@ command("bt-peer oppsend", target=False, help="virtual phone sending files to th
     arg("--answer", choices=("yes", "no", "none"), default="yes",
         help="the simulator's answer to each offer (none: its screen times out to No "
         "after 30 s; default yes)"),
+    arg("--press-once", type=int, metavar="S",
+        help="answer with one press only, S s after each offer (default: a press a "
+        "second until answered)"),
+    arg("--backlight", type=int, metavar="S",
+        help="the simulator's backlight goes off S s after a key (offers come on a dark "
+        "screen; default as set)"),
     arg("--cancel-at", type=_size, metavar="N",
         help="the simulator cancels each file once N bytes are in"),
     arg("--abort-at", type=_size, metavar="N",
@@ -565,8 +577,9 @@ command("bt-peer oppsend", target={"yp3"}, needs={"shell"},
     _TARGET_ADDR,
     arg("--channel", type=int, default=2, metavar="N",
         help="the player's Object Push RFCOMM channel (default 2)"),
-    arg("--answer", choices=("yes", "no"), default="yes",
-        help="the key pressed at each offer: yes (S) or no (L) (default yes)"),
+    arg("--answer", choices=("yes", "no", "none"), default="yes",
+        help="the key pressed at each offer: yes (S) or no (L); none: no key, each "
+        "offer times out to No (default yes)"),
     arg("--abort-at", type=_size, metavar="N",
         help="this PC aborts each file once it sent N bytes"),
     arg("--read-back", action="store_true",

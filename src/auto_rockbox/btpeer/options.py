@@ -129,7 +129,7 @@ class OppAirOptions:
     files: list[Path] = field(default_factory=list)
     make: list[int] = field(default_factory=list)   # sizes of random files to send too
     channel: int = 2                # the player's Object Push RFCOMM channel (sdp.c)
-    answer: str = "yes"             # the key pressed at each offer: yes (S) or no (L)
+    answer: str = "yes"             # the key pressed at each offer: yes (S), no (L), none
     abort_at: int | None = None     # the PC aborts each file this far in
     keep: bool = False              # with a card mount: leave the files received
     verbose: bool = False
@@ -217,6 +217,8 @@ class OppOptions:
     stack: StackSettings = field(default_factory=StackSettings)
     sender_address: str = OPP_ADDRESS
     answer: str = "yes"             # the simulator's answer to each offer: yes, no, none
+    press_once: int | None = None   # s: one press of it this long after each offer
+    backlight: int | None = None    # s: the simulator's backlight timeout (a dark screen)
     cancel_at: int | None = None    # the simulator cancels each file this far in
     abort_at: int | None = None     # the phone aborts each file this far in
     shutdown_at: int | None = None  # the simulator shuts down this far into a file

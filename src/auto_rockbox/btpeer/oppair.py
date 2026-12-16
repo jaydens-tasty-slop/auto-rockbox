@@ -1,11 +1,16 @@
 """bt-peer oppsend on a player: this PC sends files to the player's object
-push server through BlueZ's RFCOMM socket (AF_BLUETOOTH; no obexd, no
-Bumble: the adapter stays BlueZ's, already paired with the player). It
-connects OBEX and puts each file in packets as large as the player takes,
-then disconnects. Each offer is answered on the player through its dev
-shell, `keys S` (Yes) or `keys L` (No), PRESS_FIRST_S after the offer and
-again every PRESS_AGAIN_S until the answer comes (a press can come before
-the screen does).
+push server through BlueZ's RFCOMM socket (no obexd, no Bumble: the
+adapter stays BlueZ's, already paired with the player). It connects OBEX
+and puts each file in packets as large as the player takes, then
+disconnects. Each offer is answered on the player through its dev shell,
+`keys S` (Yes) or `keys L` (No), PRESS_FIRST_S after the offer and again
+every PRESS_AGAIN_S until the answer comes (a press can come before the
+screen does); a press under way when the answer comes ends before the next
+file is offered, so that it cannot answer that one. With answer none no
+key is pressed: each offer must time out to No.
+
+The socket comes from libc (socket(2), connect(2)), then is wrapped by
+Python: the Python arb runs on (uv's builds) may have no AF_BLUETOOTH.
 
 Each file's line gives its final response, its KiB/s (from the offer's
 answer to the end) and its SHA-256. With a card (the player booted as USB
@@ -20,7 +25,11 @@ Exit 0: PASS. Outputs in OUT: peer.log, files.txt.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import ctypes
+import errno
 import hashlib
+import os
 import socket
 import time
 from collections.abc import Callable
@@ -43,21 +52,76 @@ from .options import OppAirOptions
 CONNECT_S = 30.0                # RFCOMM channel up (paging, security)
 PRESS_FIRST_S = 2.0             # the offer's screen is up by then
 PRESS_AGAIN_S = 3.0
+PRESS_POLL_S = 0.05             # for the answer, between presses
 KEYS = {"yes": "S", "no": "L"}  # dev shell key script letters (devlog.h)
 COPIES_MAX = 99                 # "name (99).ext": the last name the apps try
+
+AF_BLUETOOTH = 31               # linux/socket.h
+BTPROTO_RFCOMM = 3              # bluetooth/bluetooth.h
 
 CardMount = Callable[[], AbstractContextManager[Path]]
 ShellCall = Callable[[str, float], Reply]      # a dev shell command line, its timeout
 
 
+class SockaddrRc(ctypes.Structure):
+    """struct sockaddr_rc (bluetooth/rfcomm.h): the BD_ADDR's least
+    significant byte first"""
+
+    _fields_ = (("family", ctypes.c_ushort), ("bdaddr", ctypes.c_ubyte * 6),
+                ("channel", ctypes.c_ubyte))
+
+
+def sockaddr_rc(addr: str, channel: int) -> SockaddrRc:
+    """ADDR ("AA:BB:CC:DD:EE:FF") and CHANNEL as connect(2) takes them"""
+    octets = bytes.fromhex(addr.replace(":", ""))
+    if len(octets) != 6:
+        raise ValueError(f"{addr!r}: not a BD_ADDR")
+    return SockaddrRc(AF_BLUETOOTH, (ctypes.c_ubyte * 6)(*reversed(octets)), channel)
+
+
+async def rfcomm_connect(addr: str, channel: int, timeout: float) -> socket.socket:
+    """A non-blocking RFCOMM socket connected to ADDR's CHANNEL"""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.socket.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int)
+    libc.connect.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_uint)
+    fd = libc.socket(AF_BLUETOOTH, socket.SOCK_STREAM | socket.SOCK_NONBLOCK
+                     | socket.SOCK_CLOEXEC, BTPROTO_RFCOMM)
+    if fd < 0:
+        err = ctypes.get_errno()
+        raise OSError(err, f"RFCOMM socket: {os.strerror(err)}")
+    sock = socket.socket(fileno=fd)
+    try:
+        sock.setblocking(False)
+        sa = sockaddr_rc(addr, channel)
+        if libc.connect(fd, ctypes.byref(sa), ctypes.sizeof(sa)) < 0:
+            if (err := ctypes.get_errno()) != errno.EINPROGRESS:
+                raise OSError(err, f"RFCOMM connect: {os.strerror(err)}")
+            loop = asyncio.get_running_loop()
+            writable = loop.create_future()
+            loop.add_writer(fd, lambda: writable.done() or writable.set_result(None))
+            try:
+                await asyncio.wait_for(writable, timeout)
+            finally:
+                loop.remove_writer(fd)
+            if err := sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
+                raise OSError(err, f"RFCOMM connect: {os.strerror(err)}")
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
 async def press(shell: ShellCall, key: str, f: Sent) -> None:
-    """KEY on the player until F's offer is answered"""
-    await asyncio.sleep(PRESS_FIRST_S)
+    """KEY on the player until F's offer is answered; returns once no press
+    is under way"""
+    due = time.monotonic() + PRESS_FIRST_S
     while not f.answered:
-        reply = await asyncio.to_thread(shell, f"keys {key}", 10.0)
-        if not reply.ok:
-            log.warning("shell: keys %s: %s", key, reply.text or "no reply")
-        await asyncio.sleep(PRESS_AGAIN_S)
+        if time.monotonic() >= due:
+            reply = await asyncio.to_thread(shell, f"keys {key}", 10.0)
+            if not reply.ok:
+                log.warning("shell: keys %s: %s", key, reply.text or "no reply")
+            due = time.monotonic() + PRESS_AGAIN_S
+        await asyncio.sleep(PRESS_POLL_S)
 
 
 async def receive(sock: socket.socket, obex: ObexClient) -> None:
@@ -81,11 +145,17 @@ async def put_files(sock: socket.socket, opts: OppAirOptions, shell: ShellCall,
         if (code := await obex.connect()) != SUCCESS:
             return f"OBEX Connect answered {response_name(code)}"
         for f in files:
-            presser = asyncio.ensure_future(press(shell, KEYS[opts.answer], f))
+            presser = (asyncio.ensure_future(press(shell, KEYS[opts.answer], f))
+                       if opts.answer in KEYS else None)
             try:
                 await obex.put(f.name, f.path.read_bytes(), opts.abort_at, f)
+                if presser:
+                    await presser       # not into the next offer
             finally:
-                presser.cancel()
+                if presser and not presser.done():
+                    presser.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await presser
             log.info("put %s: %s, %d of %d bytes, %.2f s after the answer (%.1f KiB/s)",
                      f.name, response_name(f.code), f.bytes_sent, f.size, f.seconds, f.kbps)
         await obex.disconnect()
@@ -96,13 +166,8 @@ async def put_files(sock: socket.socket, opts: OppAirOptions, shell: ShellCall,
 
 async def send(opts: OppAirOptions, shell: ShellCall, files: list[Sent]) -> str | None:
     """The player's channel through BlueZ, then the files over it"""
-    loop = asyncio.get_running_loop()
-    with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM,
-                       socket.BTPROTO_RFCOMM) as sock:
-        sock.setblocking(False)
-        t0 = time.monotonic()
-        await asyncio.wait_for(loop.sock_connect(sock, (opts.player, opts.channel)),
-                               CONNECT_S)
+    t0 = time.monotonic()
+    with await rfcomm_connect(opts.player, opts.channel, CONNECT_S) as sock:
         log.info("RFCOMM: channel %d up in %.2f s", opts.channel, time.monotonic() - t0)
         return await put_files(sock, opts, shell, files)
 

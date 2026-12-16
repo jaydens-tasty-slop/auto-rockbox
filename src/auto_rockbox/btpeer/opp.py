@@ -7,8 +7,11 @@ pairs (Just Works), looks up the Object Push channel over SDP, opens it
 and connects OBEX, then puts each file in packets as large as the server
 takes and disconnects.
 
-The simulator answers each offer's screen (files=yes or no; none leaves it
-to time out) and may cancel a file once N bytes are in (cancel=N) or shut
+The simulator answers each offer's screen (files=yes or no, a press a
+second until it is answered, or one press only: press_once; none leaves it
+to time out: no key may be pressed then), the screen dark when the offer
+comes if its backlight goes off soon (backlight), and may cancel a file
+once N bytes are in (cancel=N) or shut
 down (shutdown=N: the transfer breaks off with the link); the phone may
 abort one itself (abort_at), or break the first one off with a new
 Connect (reconnect_at: the others must then arrive whole, under their own
@@ -78,6 +81,7 @@ LEAD_S = 3.0                    # the stream's start that is not judged
 FLOWING_S = 1.0                 # media arrived this recently: the stream flows
 STOP_S = 2.0                    # the stream ends this soon after the first answer
 DONE_LINE = re.compile(r"^bt-test: file \d+ done ", re.MULTILINE)
+KEY_LINE = re.compile(r"^bt-test: file \d+ key$", re.MULTILINE)
 
 
 class Phone:
@@ -292,6 +296,10 @@ class Run:
         words = [f"discoverable={int(o.discoverable)}"]
         if o.answer != "none":
             words.append(f"files={o.answer}")
+        if o.press_once is not None:
+            words.append(f"once={o.press_once}")
+        if o.backlight is not None:
+            words.append(f"backlight={o.backlight}")
         if o.cancel_at is not None:
             words.append(f"cancel={o.cancel_at}")
         if o.shutdown_at is not None:
@@ -327,10 +335,15 @@ class Run:
         reasons = [failure] if failure else []
         reasons += check(self.opts, self.files, self.before, self.downloads)
         sim_log = self.opts.out / "sim.log"
-        done = len(DONE_LINE.findall(sim_log.read_text(errors="replace"))
-                   ) if sim_log.is_file() else 0
-        if done != (want := sum(f.saved_as is not None for f in self.files)):
+        text = sim_log.read_text(errors="replace") if sim_log.is_file() else ""
+        if (done := len(DONE_LINE.findall(text))) != (
+                want := sum(f.saved_as is not None for f in self.files)):
             reasons.append(f"the apps saw {done} file(s) done, not {want}")
+        keys = len(KEY_LINE.findall(text))
+        if self.opts.answer == "none" and keys:
+            reasons.append(f"{keys} key(s) pressed with --answer none")
+        elif self.opts.press_once is not None and keys != len(self.files):
+            reasons.append(f"{keys} key(s) pressed for {len(self.files)} offer(s)")
         lines = [f"{f.name}: {f.size} bytes, {response_name(f.code)}, {f.bytes_sent} sent, "
                  f"{f.seconds:.2f} s after the answer ({f.kbps:.1f} KiB/s): {f.result}"
                  for f in self.files]
