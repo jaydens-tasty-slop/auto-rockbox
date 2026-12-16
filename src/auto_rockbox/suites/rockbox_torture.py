@@ -101,7 +101,9 @@ import dataclasses
 import itertools
 import json
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from argparse import Namespace
@@ -1034,6 +1036,7 @@ class RockboxTorture(TortureSuite):
         self.pending: list[tuple[str, str]] = []    # messages a scenario read early
         self.last_msg = ""              # the last message's text read, of any step
         self.step_expected: list[re.Pattern[str]] = []  # and the ones this step may show
+        self.card_deleted = ""          # a delete in card_dir this step's keys confirmed
         self.messages: Counter[tuple[str, str]] = Counter()
         self.msgs_lost = 0
         self.decodes = DecodeHashes()
@@ -1165,10 +1168,11 @@ class RockboxTorture(TortureSuite):
     def boot_request(self) -> RunRequest:
         return RunRequest(self.image, 0, settings=self.boot_settings(), usb=True)
 
-    def put_card_files(self) -> None:
+    def put_card_files(self, tone: bool = False) -> None:
         """The settings files into card_dir before the run's first boot, with
         the player booted from the run's image as USB mass storage; a player
-        that puts them there at every boot overrides this"""
+        that puts them there at every boot overrides this. TONE: the tone
+        too, made again (media.tone) if it is missing."""
         if not self.target.has("storage"):
             raise TortureError(f"{self.target.name}: no USB mass storage to put the settings "
                                f"files into {self.card_dir} on its card")
@@ -1178,6 +1182,11 @@ class RockboxTorture(TortureSuite):
             folder.mkdir(parents=True, exist_ok=True)
             for name, text in self.cfgs().items():
                 (folder / name).write_text(text)
+            mp3 = folder / PurePosixPath(self.tone).name
+            if tone and not mp3.exists():
+                with tempfile.TemporaryDirectory() as tmp:
+                    shutil.copyfile(next(f for f in media.tone(Path(tmp))
+                                         if f.name == mp3.name), mp3)
         print(f"settings files in {self.card_dir} on the card")
 
     def prepare(self) -> None:
@@ -1246,8 +1255,22 @@ class RockboxTorture(TortureSuite):
         # step's (TS17 torture 2026-12-10, codecs and shuffle failed on a
         # video the step before had left playing)
         self.leave_video_player()
-        return (self.take_messages() + self.charge_check() + self.sink_check()
-                + self.clock_check() + self.stacks.add(self.sh("mem")))
+        problems = (self.take_messages() + self.charge_check() + self.sink_check()
+                    + self.clock_check() + self.stacks.add(self.sh("mem")))
+        if self.card_deleted:
+            self.restore_card_files()
+        return problems
+
+    def restore_card_files(self) -> None:
+        """The run's files in card_dir again, and a boot: random keys in
+        Files can delete them (TS28 night1215 638: "Delete? /ts28test" was
+        confirmed, and every later step that played the tone or loaded a
+        settings file failed or ran without it)"""
+        what, self.card_deleted = self.card_deleted, ""
+        self.note(f'"{what}": the run\'s files put back')
+        with self.lock_released():
+            self.put_card_files(tone=True)
+        self.boot()
 
     def clock_offset(self) -> float | None:
         """The player's clock (`date`) less this PC's local time, s; None
@@ -1406,6 +1429,8 @@ class RockboxTorture(TortureSuite):
                 self.msgs_lost += int(text)
             else:
                 self.messages[(kind, text)] += 1
+                if text.startswith("Deleting") and self.card_dir in text:
+                    self.card_deleted = text
         bad += message_problems(msgs, self.expected_msgs.get(self.step.name),
                                 SHARED_EXPECTED_MSGS.get(self.step.name), *self.step_expected)
         self.step_expected = []

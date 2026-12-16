@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ... import media
 from ...elf import Elf
 from ...suites.rockbox_torture import (
     BT_HID,
@@ -94,6 +95,7 @@ class Yp3Torture(RockboxTorture):
     crash_lines = r"\bHANG:"        # the heartbeat watchdog's last word
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:
+        self.push_tone = False          # the next boot pushes the tone (put_card_files)
         super().__init__(target, image, **kw)
         if not isinstance(target, Yp3):
             raise TypeError(f"{target.name}: not a YP3")
@@ -110,10 +112,16 @@ class Yp3Torture(RockboxTorture):
         for name, text in self.cfgs().items():
             (self.out / name).write_text(text)
             pushes.append((self.out / name, self.card_path(name)))
+        if self.push_tone:                  # deleted on the player: made again
+            self.push_tone = False
+            tone = next(f for f in media.tone(self.out) if f.suffix == ".mp3")
+            pushes.append((tone, self.tone))
         return Yp3Run(self.image, 0, usb=True, settings=self.boot_settings(), pushes=pushes)
 
-    def put_card_files(self) -> None:
-        """Every boot pushes them (boot_request)"""
+    def put_card_files(self, tone: bool = False) -> None:
+        """Every boot pushes them (boot_request); TONE: the tone too, at the
+        next boot"""
+        self.push_tone = tone
 
     def wait_host(self, timeout: float) -> bool:
         return wait_rom(time.monotonic() + timeout, port=self.yp3.usb_port) is not None

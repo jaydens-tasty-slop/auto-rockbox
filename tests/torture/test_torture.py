@@ -1875,6 +1875,34 @@ def test_library_track_backs_out_of_dead_ends() -> None:
         assert len(listed) == rt.LIBRARY_LS
 
 
+def test_card_files_put_back() -> None:
+    """Random keys that delete the run's folder (Files: "Delete?", yes,
+    night1215 638): its settings files and the tone (made again) go back on
+    the card over mass storage, then a boot, with a note; a step without
+    such a delete leaves the card alone"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        folder = p.card / s.card_dir.lstrip("/")
+
+        def tone(out: Path) -> list[Path]:
+            (out / "tone.mp3").write_bytes(b"ID3")
+            return [out / "tone.wav", out / "tone.mp3"]
+        with mock.patch.object(rt.media, "tone", tone):
+            stored = len(p.storage_boots)
+            assert step_outcome(s, "monkey").problems == []
+            assert len(p.storage_boots) == stored             # nothing deleted
+            for f in folder.iterdir():
+                f.unlink()
+            folder.rmdir()
+            p.dev.msgs += [f"yesno Delete? / {s.card_dir}", f"splash Deleting... {s.card_dir}"]
+            boots = len(p.requests)
+            out = step_outcome(s, "monkey")
+        assert out.problems == [], out
+        assert f'"Deleting... {s.card_dir}": the run\'s files put back' in out.note, out
+        assert (folder / "tone.mp3").read_bytes() == b"ID3"
+        assert (folder / "t_wake.cfg").read_text() == rt.CFGS["t_wake.cfg"]
+        assert len(p.storage_boots) == stored + 1 and len(p.requests) == boots + 1
+
+
 def test_boot_and_steps() -> None:
     """A new player's suite with RockboxTorture's defaults: the settings files
     on its card over mass storage once, before the boot with the shell;

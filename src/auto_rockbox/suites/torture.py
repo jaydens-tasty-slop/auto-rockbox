@@ -336,6 +336,18 @@ class TortureSuite(Suite):
             self._lock.__exit__(None, None, None)
             self._lock = None
 
+    @contextmanager
+    def lock_released(self) -> Generator[None]:
+        """The run's device lock let go meanwhile, for a command that takes
+        it itself (mass storage), and taken again"""
+        self.unlock()
+        try:
+            yield
+        finally:
+            lock = self.target.lock()
+            lock.__enter__()            # DeviceBusy: another process took the player
+            self._lock = lock
+
     def card_check(self) -> str:
         """The card's filesystem check after the run, over USB mass storage
         (the run's device lock let go for it): its verdict for the report"""
@@ -372,7 +384,7 @@ class TortureSuite(Suite):
 
     def check(self, step: StepContext, outcome: Outcome) -> list[str]:
         problems: list[str] = []
-        mark = len(self.transcript)
+        mark, noted = len(self.transcript), len(self.notes)
         try:
             problems += self.after_step()
             problems += self.settle()
@@ -390,6 +402,8 @@ class TortureSuite(Suite):
         # judged come from the player's list, not the step's own replies
         if after := self.transcript[mark:]:
             outcome.output += "\n".join(["", "After the step:", *after]) + "\n"
+        if self.notes[noted:]:                  # the checks' own notes (a repair)
+            outcome.note = "; ".join(filter(None, [outcome.note, *self.notes[noted:]]))
         return problems
 
     def recover(self, step: StepContext, outcome: Outcome) -> bool:
