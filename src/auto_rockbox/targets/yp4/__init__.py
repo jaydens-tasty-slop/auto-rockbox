@@ -11,6 +11,7 @@ from SRAM.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import cached_property
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from PIL.Image import Image
 
-from ... import fb
+from ... import card, fb
 from ...elf import Elf, Symbolizer
 from ...registry import register_target
 from ...target import Battery, Lcd, RunRequest, Target
@@ -27,9 +28,10 @@ from ...workspace import ConfigError, Workspace
 from ..yp3.retained import Names, decode_log
 from .image import DEV_CONFIG, ImageError, dev_image
 from .power import CHARGE_LIMIT_MV, guard
-from .rom import ROM_SERIAL, Op, Rom, build_payload, guard_code, wait_rom
+from .rom import ROM_SERIAL, Op, Rom, build_payload, guard_code, rom_device, wait_rom
 
 FB_SYMBOL = "lcd_static_framebuffer"    # Rockbox's framebuffer
+USB_PRODUCT = "0001"    # the dev build's USB product (sl6806.h USB_PRODUCT_ID, pid.codes)
 
 
 @register_target
@@ -49,11 +51,16 @@ class Yp4(Target):
         charge_limit_mv = 4180   the run guard turns the charger off at this cell
                        voltage (power.py; download mode leaves it on)
         battery_log    the guard's log (default build/battery.log)
+        usb_elf        the build the card commands boot as USB mass storage, one
+                       with the SL6806's USB (-DYP4_USB) (default
+                       build/<name>-usb/rockbox.elf)
+        card_uuid      the card's filesystem UUID, if known; else the card is
+                       the Rockbox disk on usb_port
     """
 
     name = "yp4"
     summary = "SL6806, 4 MiB NOR, 2\" panel; boot ROM download mode 301a:2800 (bring-up)"
-    capabilities = frozenset({"battery", "framebuffer"})
+    capabilities = frozenset({"battery", "framebuffer", "storage"})
     lcd = Lcd(240, 296)             # the panel's 240x296 (Y4-F-0025, on camera 2026-12-15)
     key_letters = "UDLRS"
     rom_serial = ROM_SERIAL
@@ -89,6 +96,31 @@ class Yp4(Target):
     @property
     def default_elf(self) -> Path:
         return self.conf.opt_path("elf") or self.ws.build_dir / self.name / "rockbox.elf"
+
+    @property
+    def usb_elf(self) -> Path:
+        return (self.conf.opt_path("usb_elf")
+                or self.ws.build_dir / f"{self.name}-usb" / "rockbox.elf")
+
+    @contextmanager
+    def mass_storage(self, seconds: int, image: Path | None = None) -> Generator[Path]:
+        """Boots IMAGE (default: config `usb_elf`) with usb=storage for
+        SECONDS: Rockbox starts its USB once the card mounts. The card is
+        looked for on this player's port only; the player comes back at its
+        return time (no recovery request on the SL6806 yet)."""
+        req = RunRequest(image or self.usb_elf, seconds, settings={"usb": "storage"})
+        uuid = self.conf.string("card_uuid") if "card_uuid" in self.conf.data else None
+        with self.lock():
+            self.before_run(req)
+            self.launch(req)
+            t0, booted = time.monotonic(), self._previous
+            try:
+                yield card.wait(uuid, timeout=240, product=USB_PRODUCT,
+                                alive=lambda: rom_device(self.usb_port) in (None, booted),
+                                port=self.usb_port)
+            finally:
+                returned = self.wait_return(t0 + seconds + self.return_margin, lambda: None)
+                self.after_run(req, returned)
 
     @property
     def battery_log(self) -> Path:
