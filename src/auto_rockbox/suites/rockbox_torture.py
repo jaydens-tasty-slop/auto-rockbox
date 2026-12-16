@@ -2878,7 +2878,7 @@ def video(t: RockboxTorture) -> str | None:
     time.sleep(2)
     if TOUCH_GESTURES in t.features and t.rng.random() < VIDEO_STROKE_P and \
             t.in_plugin() and image_has(t.image, PLUGIN_EDGES_SYMBOL):
-        return v + stroke_out(t, h, "video")
+        return v + stroke_out(t, h, "video", card=True)
     return close_video(t, v, h)
 
 
@@ -2973,16 +2973,21 @@ def close_video(t: RockboxTorture, v: str, h: Health) -> str:
 
 
 def stroke_out(t: RockboxTorture, h: Health, label: str,
-               ignore: tuple[str, ...] = ()) -> str:
-    """Out of a video plugin (or a menu card of its, which random keys may
-    have left open) by an edge's stroke, as the core takes them (the TS28's
-    hands: five strokes up were seeks, two in from the left did nothing;
-    the MPEG player had no way out by touch): Home must give the main
-    menu, Back the browser it was opened from. LABEL names the shots;
-    IGNORE as check_health's"""
+               ignore: tuple[str, ...] = (), card: bool = False) -> str:
+    """Out of a video plugin by an edge's stroke, as the core takes them
+    (the TS28's hands: five strokes up were seeks, two in from the left did
+    nothing; the MPEG player had no way out by touch): Home must give the
+    main menu, Back the browser it was opened from. CARD: random keys may
+    have left its menu card open, where Back closes the card as a menu's
+    Back does (the Video Player's; TS28 hold1216 steps 1 and 4), and a
+    second Back stroke leaves. LABEL names the shots; IGNORE as
+    check_health's"""
     home = t.rng.random() < 0.5
     t.keys(f"{t.home_swipe if home else t.back_swipe} {SWIPE_WAIT_MS}")
     what = f", left by the {'Home' if home else 'Back'} stroke"
+    if card and not home and t.in_plugin():
+        t.keys(f"{t.back_swipe} {SWIPE_WAIT_MS}")
+        what += " twice (its card open?)"
     want = ACT_MAINMENU if home else ACT_FILEBROWSER
     if t.in_plugin():
         t.fail(f"{what[2:]}: still in the plugin ({t.screen(label)})")
