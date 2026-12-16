@@ -88,7 +88,7 @@ class Yp4(Target):
 
     @property
     def default_elf(self) -> Path:
-        return self.conf.opt_path("elf") or self.ws.build_dir / "yp4" / "rockbox.elf"
+        return self.conf.opt_path("elf") or self.ws.build_dir / self.name / "rockbox.elf"
 
     @property
     def battery_log(self) -> Path:
