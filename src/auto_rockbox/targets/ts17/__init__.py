@@ -42,6 +42,7 @@ FB_KEEP = 0x100                 # the gadget's status block and a few results: w
                                 # charger guard overwrites at the framebuffer's start
 SETTLE_S = 0.5                  # download mode answers a moment after it enumerates
 SHELL_VID = "1209"              # the dev build's USB vendor (pid.codes test IDs)
+FAILSAFE_SYMBOL = "lark_failsafe_boot"  # system-lark.c: LARK_FAILSAFE builds
 
 
 # dev-lark.c's last lines before a return: the framebuffer's CRC as memory held it
@@ -110,6 +111,9 @@ class Ts17(Target):
 
     def image(self) -> Path:
         return self.conf.opt_path("image") or self.ws.build_dir / self.name / "rockbox.elf"
+
+    def failsafe(self, image: Path) -> bool:
+        return image.suffix == ".elf" and FAILSAFE_SYMBOL in Elf(image).symbols
 
     def _flat(self, elf: Path) -> bytes:
         out = self.ws.build_dir / "arb" / self.name / "image.bin"

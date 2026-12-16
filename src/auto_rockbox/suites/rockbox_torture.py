@@ -132,7 +132,7 @@ from ..lock import DeviceBusy, DeviceLock, SharedLock, lease, leased_to
 from ..registry import Context, arg, command
 from ..shot import missing_runs, parse_rows, screenshot
 from ..target import RunRequest, Target
-from .soak import CAUGHT, COAST, FLING, SPRING
+from .soak import ALARM_WOKE, CAUGHT, COAST, FAILSAFE, FAILSAFE_ALARM_MIN, FLING, SPRING
 from .torture import Health, Lost, Records, Register, TortureError, TortureSuite, scenario
 
 # Suite features (Suite.features)
@@ -1069,6 +1069,8 @@ class RockboxTorture(TortureSuite):
         have = {ROCKBOX} | (set() if self.on_meter else {USB_CYCLE})
         if self.pc:
             have |= {BT_PC} | ({BT_BUMBLE} if self.pc.transport and have_bumble() else set())
+        if target.failsafe(self.image):
+            have |= {FAILSAFE}
         self.features = self.features | have
         if self.run_settings.get("speaker") == "0":
             # a night run (--set speaker=0): the image holds the amplifier
@@ -2500,12 +2502,26 @@ def rtc(t: RockboxTorture) -> str | None:
 def hang(t: RockboxTorture) -> str | None:
     """`hang` (half the time with IRQs off): the shell's thread spins until
     the recovery watchdog sends the player back to the host by itself, and
-    the log it leaves names the hang"""
+    the log it leaves names the hang. A failsafe build powers off instead
+    (release.failsafe): the alarm, set first, wakes it into a cold boot that
+    comes back by itself, its log naming the alarm's wake"""
     cmd = "hang irq" if t.rng.random() < 0.5 else "hang"
-    t.expect_return("spinning", f"{cmd}: back by the watchdog (expected)")
-    t.sh(cmd, timeout=HANG_WAIT_S)
+    if FAILSAFE not in t.features:
+        t.expect_return("spinning", f"{cmd}: back by the watchdog (expected)")
+        t.sh(cmd, timeout=HANG_WAIT_S)
+        t.fail(f"`{cmd}` answered: the shell did not spin")
+        return cmd
+    if ALARM_WAKE not in t.features or not t.cold_return_s():
+        return t.skip("the build powers off on a hang, and nothing would wake it")
+    t.sh(f"alarm {FAILSAFE_ALARM_MIN}")
+    t.expect_return(ALARM_WOKE, f"{cmd}: powered off, woken by the alarm (expected)")
+    try:
+        t.sh(cmd, timeout=HANG_WAIT_S)
+    except Lost:
+        t.wait_host(FAILSAFE_ALARM_MIN * 60 + WAKE_BACK_S)
+        raise
     t.fail(f"`{cmd}` answered: the shell did not spin")
-    return cmd
+    return f"{cmd}, failsafe"
 
 
 @rockbox_scenario("wake", area="power", weight=1, needs={ALARM_WAKE})

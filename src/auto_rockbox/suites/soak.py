@@ -52,6 +52,11 @@ WIRED = {"bluetooth": "off"}    # a player that pairs at boot sends its audio el
 TONE_DB = "-20"         # the tone step's volume (dB): the level the torture's tone plays at
 CRASH = "crash test"    # dev_boot's lines for crash=panic: "crash test: panic", the panic's
 CRASH_PANIC = "dev crash test 42"
+FAILSAFE = "failsafe"   # Target.failsafe: a hang or panic powers the build off
+FAILSAFE_ALARM_MIN = 3  # failsafe: the alarm this many minutes on (its minute's start): past
+                        # a hang's heartbeat limit and watchdog bite with a minute to spare
+FAILSAFE_BACK_S = 240   # ...and the run this long past it: the cold boot and its return
+ALARM_WOKE = "alarm woke 1"     # the boot log's RTC line after the alarm's wake
 POWEROFF = ("poweroff test: posting SYS_POWEROFF", "power_off() (dry run): back to the host")
 SDTEST = re.compile(r"sdtest \d+ KiB.* errors (-?\d+)")
 STORAGE_S = 120         # the card's time on this PC for its check
@@ -111,6 +116,8 @@ class SoakSuite(Suite):
         self.settings = {**target.soak_settings, **(settings or {})}
         extra = target.log_faults
         self.faults = re.compile(FAULTS + (f"|{extra}" if extra else ""), re.I)
+        if target.failsafe(image):
+            self.features = self.features | {FAILSAFE}
 
     def start(self, out: Path) -> None:
         if self.shots:      # every step would fail on it at once
@@ -169,9 +176,31 @@ def plain_boot(step: StepContext) -> Outcome:
 @scenario("crash", suite="soak", area="boot", weight=1)
 def crash(step: StepContext) -> Outcome:
     """A panic at boot (crash=panic): the log keeps it and the player comes
-    back to the host by itself, as it must for runs to collect a crash"""
+    back to the host by itself, as it must for runs to collect a crash. A
+    failsafe build powers off instead (failsafe)"""
+    if FAILSAFE in suite(step).features:
+        return Outcome(note="skipped: the build powers off on a panic (failsafe)", skipped=True)
     return boot(step, BOOT_S, settings={"crash": "panic"}, expect=(CRASH_PANIC,),
                 allow=(CRASH,), ends_early=True).outcome
+
+
+@scenario("failsafe", suite="soak", area="power", weight=1, needs={FAILSAFE})
+def failsafe(step: StepContext) -> Outcome:
+    """A release build's failsafe (release.failsafe) in a dev build that has
+    it: a hang (`hang irq` or `hang`) or a panic, at random, powers the player
+    off, with USB in: no return to the host, no reboot. The alarm, set first,
+    wakes it into a cold boot that returns by itself, its log naming the
+    alarm's wake; a player that stayed on logs the alarm while on instead. One
+    that never wakes is lost until its on/off key is pressed."""
+    how = step.rng.choice(["hang irq", "hang", "panic"])
+    alarm = f"alarm {FAILSAFE_ALARM_MIN}"
+    settings = ({"sh": alarm, "crash": "panic"} if how == "panic"
+                else {"sh": f"{alarm}; {how}"})
+    b = boot(step, BOOT_S + FAILSAFE_ALARM_MIN * 60 + FAILSAFE_BACK_S, settings=settings,
+             expect=(ALARM_WOKE,), allow=(CRASH,))
+    ok = not b.outcome.problems and not b.outcome.lost
+    b.outcome.note = f"{how}: powered off, woken by the alarm" if ok else how
+    return b.outcome
 
 
 @scenario("poweroff", suite="soak", area="power", weight=1, needs={"usb-poweroff"})

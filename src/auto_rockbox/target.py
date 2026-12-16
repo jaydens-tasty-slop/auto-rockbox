@@ -126,6 +126,12 @@ class Target(ABC):
         self.ws = ws
         self.conf: Section = ws.target(self.name)
 
+    def failsafe(self, image: Path) -> bool:
+        """Whether IMAGE powers the player off after a hang or panic, as a
+        release build must (release.failsafe), where a dev build returns to
+        the host: the hang and panic steps then set the alarm that wakes it"""
+        return False
+
     @property
     def usb_port(self) -> str | None:
         """The player's USB port now (sysfs name, e.g. "5-3.1.2"), the only
