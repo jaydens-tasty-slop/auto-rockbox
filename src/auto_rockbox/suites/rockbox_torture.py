@@ -2861,9 +2861,10 @@ def video(t: RockboxTorture) -> str | None:
     browser on it, Select: viewers.config must give its type to the Video
     Player, or the browser hides it), random keys, then out (its stats are
     judged with the messages); none where the build has no Video Player"""
-    v, h = open_video(t)
-    if h is None:
-        return v
+    opened = open_video(t)
+    if not isinstance(opened, tuple):
+        return opened
+    v, h = opened
     time.sleep(t.rng.uniform(4, 20))
     # now and then Select held: its menu, which the keys after it may leave
     # open on any item, for the exit to find its way out of
@@ -2884,9 +2885,10 @@ def videohold(t: RockboxTorture) -> str | None:
     panel's buffered send never waited, so no other thread ran, the touch
     thread that would see the lift included: the watchdog's reset). The
     player must still answer, then the exit as video's"""
-    v, h = open_video(t)
-    if h is None:
-        return v
+    opened = open_video(t)
+    if not isinstance(opened, tuple):
+        return opened
+    v, h = opened
     time.sleep(3)
     t.plugin_keys(["S+"])               # its menu card: Select held
     w, ht = t.target.lcd.width, t.target.lcd.height
@@ -2899,16 +2901,16 @@ def videohold(t: RockboxTorture) -> str | None:
     return what + close_video(t, "", h)
 
 
-def open_video(t: RockboxTorture) -> tuple[str | None, Health | None]:
+def open_video(t: RockboxTorture) -> tuple[str, Health] | str | None:
     """video's start: a random /video file opened in the Video Player as a
-    user does. Its file and the health before it; or the step's result and
-    None when the step ends here (skipped, or failed)"""
+    user does. Its file and the health before it; or the step's result when
+    the step ends here (skipped, or failed)"""
     vids = [v for v in ls_entries(t.sh(f"ls {VIDEO_DIR}")) if v.lower().endswith(VIDEO_EXT)]
     if not vids:
-        return t.skip(f"no videos in {VIDEO_DIR}"), None
+        return t.skip(f"no videos in {VIDEO_DIR}")
     viewers = PurePosixPath(VIDEO_PLAYER).parent
     if PurePosixPath(VIDEO_PLAYER).name not in ls_entries(t.sh(f"ls {viewers}")):
-        return t.skip(f"no {VIDEO_PLAYER}: not built for this player"), None
+        return t.skip(f"no {VIDEO_PLAYER}: not built for this player")
     v = t.rng.choice(vids)
     t.ready_to_play()
     # Its settings at their defaults, so its stats compare across steps (the
@@ -2921,18 +2923,18 @@ def open_video(t: RockboxTorture) -> tuple[str | None, Health | None]:
     t.sh(f"browse {VIDEO_DIR}/{v}")     # where Files opens next, as Show in Files
     if t.menu("files") != ACT_FILEBROWSER:
         t.menu_fail(f"Files did not open for {v}")
-        return v, None
+        return v
     sel = t.selection()
     if sel is not None and not (sel.item and v.startswith(sel.item)):
         # the TS28's browser hid every video: the type was the YP3's and
         # TS17's only (rockbox 3a9c91b0)
         t.fail(f"the browser doesn't list {v} (on {sel.item!r}): its type isn't "
                "the Video Player's in viewers.config")
-        return v, None
+        return v
     t.keys("S")
     if not t.wait_in_plugin():
         t.fail(f"Select on {v} in the browser opened no plugin")
-        return v, None
+        return v
     return v, h
 
 
