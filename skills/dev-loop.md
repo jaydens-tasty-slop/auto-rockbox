@@ -76,7 +76,11 @@ the reset clears the dev log.
 - **Line In**: `arb linein analyse 30` gives the level and tone per second
   for the last 30 s, and `arb linein gaps` gives the dropouts. Capture
   stamps run about 3 s behind the player, so shift the window when you line
-  up events. Keep the PC's Line In at unity gain.
+  up events. Keep the PC's Line In at unity gain. `analyse --thd` adds
+  each channel's harmonic distortion: step the output level against the
+  tone's amplitude to find where the output stage clips (the purity column
+  rounds to 100% long before). With USB in, into the PC's grounded input,
+  a player can clip several dB earlier than on battery into headphones.
 - **The card**: `arb TARGET card-run 'ls -R "$MP"'`, `card-push rockbox.zip`
   and `card-check` boot the build as USB mass storage, mount the card and
   run the command, then the player returns. The check is `fsck.fat` with
