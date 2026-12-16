@@ -336,7 +336,10 @@ with its area), gated by a feature when a player may lack what they need.
   more). `--pattern` makes the `--make` files a counter (each 32-bit
   word its offset; also on a player): a damaged copy is reported as runs
   of wrong bytes with the offset they came from (`-666`: the RFCOMM
-  frame before).
+  frame before). `--sniff SLOTS`: the phone asks for sniff mode before
+  each file, between an accepted file's packets and after the last; the
+  stack must take the link out of sniff when it takes a file and refuse
+  sniff until the file ends (the model has the modes, not sniff's timing).
   `arb yp3 bt-peer oppsend` sends to a real player through BlueZ's RFCOMM
   socket instead (from libc: uv's Python has no AF_BLUETOOTH; paired,
   Bluetooth on), each offer answered with a key on its shell (a press

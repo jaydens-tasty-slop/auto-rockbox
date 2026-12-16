@@ -6,7 +6,8 @@ Bumble's controller is made for Bumble's own host. A real stack expects
 more: Command Status for commands it does not support, encryption,
 authentication that asks the host for its link key, page and accept
 timeouts, inquiry, controller ACL buffers that fill and free at air speed,
-and ACL fragmentation. Each patch logs "[patch KEY]" the first time it fires
+ACL fragmentation, and sniff mode that both ends hear of and link policies
+govern. Each patch logs "[patch KEY]" the first time it fires
 (logs.Tally); controller A, the stack's, also reports what a real
 controller would not accept from its host as a violation, which fails the
 run.
@@ -50,6 +51,8 @@ SLOT_S = 0.000625
 # answer, five ticks.
 DISCONNECT_GRACE_S = 0.05
 L2CAP_HDR = 4
+POLICY_SNIFF = 0x0004               # link policy settings: sniff mode allowed
+MODE = hci.HCI_Mode_Change_Event.Mode
 _M = hci.LmpFeatureMask
 
 # Patch 4: Bumble's default lmp_features say BR_EDR_NOT_SUPPORTED. Bumble's
@@ -101,6 +104,8 @@ class LinkState:
     encrypted: bool = False
     in_flight: int = 0              # host ACL packets not yet "sent"
     pdu_left: int = 0               # bytes still due for the L2CAP PDU being sent
+    policy: int | None = None       # link policy settings written for it (None: default)
+    sniff: bool = False             # in sniff mode
     accept_timer: asyncio.TimerHandle | None = None
     auth_role: str | None = None    # "verifier" or "claimant" of a stored-key check
     auth_key: bytes | None = None   # the verifier's key, on the claimant's side
@@ -138,6 +143,7 @@ class PeerController(Controller):
         self.acl_data_packet_length = acl_size
         self.total_num_acl_data_packets = acl_count
         self.air_kbps = air_kbps        # 0: complete host packets at once
+        self.default_policy = 0         # Write_Default_Link_Policy_Settings
         self.rx_frag = rx_frag or acl_size
         self.rx_fuzz = random.Random(rx_fuzz) if rx_fuzz is not None else None
         self.checks = checks            # report host protocol violations
@@ -260,15 +266,61 @@ class PeerController(Controller):
 
     def _accept_and_ignore(self, command: SyncCommand) -> hci.HCI_ReturnParameters:
         self.tally.patch("cfg", f"{command.name} accepted (only page/accept timeouts "
-                                "take effect)")
+                                "and link policies take effect)")
         if command.op_code == hci.HCI_Write_Page_Timeout_Command.op_code:
             self.page_timeout = command.page_timeout * SLOT_S
         elif command.op_code == hci.HCI_Write_Connection_Accept_Timeout_Command.op_code:
             self.accept_timeout = command.connection_accept_timeout * SLOT_S
+        elif command.op_code == hci.HCI_Write_Default_Link_Policy_Settings_Command.op_code:
+            self.default_policy = command.default_link_policy_settings
+        elif (command.op_code == hci.HCI_Write_Link_Policy_Settings_Command.op_code
+              and (conn := self.find_classic_connection_by_handle(command.connection_handle))):
+            self.state(conn).policy = command.link_policy_settings
         rp = command.return_parameters_class
         values = {f.name: getattr(command, f.name, 0) for f in dataclasses.fields(rp)}
         values["status"] = E.SUCCESS
         return rp(**values)
+
+    # -- patch 6: sniff mode on both ends, as the other side's policy allows -
+    def on_hci_sniff_mode_command(self, command: hci.HCI_Sniff_Mode_Command) -> None:
+        self._mode(command.connection_handle, command.op_code, command.sniff_max_interval)
+
+    def on_hci_exit_sniff_mode_command(
+            self, command: hci.HCI_Exit_Sniff_Mode_Command) -> None:
+        self._mode(command.connection_handle, command.op_code, 0)
+
+    def policy(self, conn: Connection) -> int:
+        """CONN's link policy settings: as written for it, else the default"""
+        p = self.state(conn).policy
+        return self.default_policy if p is None else p
+
+    def _mode(self, handle: int, op_code: int, interval: int) -> None:
+        """Sniff mode (INTERVAL slots) for the link with HANDLE, or out of
+        it (0). Bumble tells only the host that asked; a real link tells
+        both ends, and the other side's LM refuses sniff that its link
+        policy does not allow. Mode only: data goes as fast in sniff."""
+        conn = self.find_classic_connection_by_handle(handle)
+        peer, back = self._peer(conn.peer_address) if conn is not None else (None, None)
+        if conn is None or peer is None or back is None:
+            self._send_hci_command_status(E.UNKNOWN_CONNECTION_IDENTIFIER_ERROR, op_code)
+            return
+        sniff = interval > 0
+        if self.state(conn).sniff == sniff:
+            self._send_hci_command_status(E.COMMAND_DISALLOWED_ERROR, op_code)
+            return
+        self._send_hci_command_status(E.SUCCESS, op_code)
+        if sniff and not peer.policy(back) & POLICY_SNIFF:
+            self.tally.patch("6b", "sniff refused: the other side's link policy has none")
+            self.send_hci_packet(hci.HCI_Mode_Change_Event(
+                status=E.LMP_PDU_NOT_ALLOWED_ERROR, connection_handle=handle,
+                current_mode=MODE.ACTIVE, interval=0))
+            return
+        self.tally.patch("6", "sniff mode: Mode Change to both hosts (no sniff timing)")
+        for ctrl, c in ((self, conn), (peer, back)):
+            ctrl.state(c).sniff = sniff
+            ctrl.send_hci_packet(hci.HCI_Mode_Change_Event(
+                status=E.SUCCESS, connection_handle=c.handle,
+                current_mode=MODE.SNIFF if sniff else MODE.ACTIVE, interval=interval))
 
     # -- patch 2: classic encryption ----------------------------------------
     def on_hci_set_connection_encryption_command(

@@ -220,8 +220,11 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
     left of the others; the run deletes what it put there (--keep: not).
     --reconnect-at N: the phone breaks the first file off with a new
     Connect that far in. --shutdown-at N: the simulator shuts down that far
-    into a file. --sink: the virtual sink streams a 1 kHz tone first;
-    taking a file stops playback, so the stream must stop at the first
+    into a file. --sniff SLOTS: the phone asks for sniff mode around each
+    file and between an accepted file's packets: the stack must take the
+    link out of sniff for the file and refuse sniff until it ends.
+    --sink: the virtual sink streams a 1 kHz tone first; taking a file
+    stops playback, so the stream must stop at the first
     answer, and is judged as a sink run's up to there. Prints the
     throughput. Exit 0: PASS. Outputs in OUT: peer.log, sim.log,
     files.txt, hci-stack.btsnoop, keys.json; with --sink stream.sbc,
@@ -246,7 +249,7 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
         sender_address=args.sender_address, answer=args.answer,
         press_once=args.press_once, backlight=args.backlight, cancel_at=args.cancel_at,
         abort_at=args.abort_at, shutdown_at=args.shutdown_at,
-        reconnect_at=args.reconnect_at, frame_size=args.frame_size,
+        reconnect_at=args.reconnect_at, sniff=args.sniff, frame_size=args.frame_size,
         discoverable=args.discoverable, sink=args.sink, sink_address=args.sink_address,
         timeout=args.timeout, keep=args.keep, forget=args.forget, verbose=args.verbose,
         trace=args.trace))
@@ -551,6 +554,10 @@ command("bt-peer oppsend", target=False, help="virtual phone sending files to th
     arg("--shutdown-at", type=_size, metavar="N",
         help="the simulator shuts down once N bytes of a file are in (nothing of it may "
         "be left)"),
+    arg("--sniff", type=int, default=0, metavar="SLOTS",
+        help="the phone asks for sniff mode (this interval) before each file, between "
+        "an accepted file's packets and after the last: the stack must take the link out "
+        "of sniff when it takes a file, refuse sniff until the file ends, then allow it"),
     arg("--frame-size", type=int, default=1000, metavar="N1",
         help="the RFCOMM frame size the phone asks for (default 1000)"),
     arg("--discoverable", type=float, default=120.0, metavar="S",

@@ -81,6 +81,8 @@ SECURE_S = 10.0                 # for the stack to secure a link it made
 LEAD_S = 3.0                    # the stream's start that is not judged
 FLOWING_S = 1.0                 # media arrived this recently: the stream flows
 STOP_S = 2.0                    # the stream ends this soon after the first answer
+MODE_S = 2.0                    # a sniff request's Mode Change
+MODE_SNIFF = hci.HCI_Mode_Change_Event.Mode.SNIFF
 DONE_LINE = re.compile(r"^bt-test: file \d+ done ", re.MULTILINE)
 KEY_LINE = re.compile(r"^bt-test: file \d+ key$", re.MULTILINE)
 
@@ -98,6 +100,47 @@ class Phone:
                                              opts.out / "keys.json", just_works(),
                                              address=opts.sender_address)
         self.mtu = 0
+        self.sniff_faults: list[str] = []
+
+    async def ask_sniff(self, conn: Connection) -> bool | None:
+        """Asks for sniff mode on CONN (--sniff): whether the link went to
+        sniff (False: refused), None if it was in sniff already"""
+        if conn.classic_mode == MODE_SNIFF:
+            return None
+        done: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+
+        def changed(*_args: object) -> None:
+            if not done.done():
+                done.set_result(conn.classic_mode == MODE_SNIFF)
+        conn.on(conn.EVENT_MODE_CHANGE, changed)
+        conn.on(conn.EVENT_MODE_CHANGE_FAILURE, changed)
+        n = self.opts.sniff
+        try:
+            await self.device.send_command(hci.HCI_Sniff_Mode_Command(
+                connection_handle=conn.handle, sniff_max_interval=n, sniff_min_interval=n,
+                sniff_attempt=1, sniff_timeout=0))
+            return await asyncio.wait_for(done, MODE_S)
+        finally:
+            conn.remove_listener(conn.EVENT_MODE_CHANGE, changed)
+            conn.remove_listener(conn.EVENT_MODE_CHANGE_FAILURE, changed)
+
+    async def sniff_around(self, conn: Connection, when: str) -> None:
+        """Before a file and after the last: sniff mode must be allowed"""
+        if await self.ask_sniff(conn) is False:
+            self.sniff_faults.append(f"sniff refused {when}")
+        log.info("sniff: asked %s: link %s", when, "in sniff" if conn.classic_mode ==
+                 MODE_SNIFF else "active")
+
+    async def sniff_within(self, conn: Connection, name: str) -> None:
+        """Between an accepted file's packets: the stack took the link out
+        of sniff when it took the file, and refuses it until the end"""
+        fault = None
+        if conn.classic_mode == MODE_SNIFF:
+            fault = f"the link stayed in sniff during {name}"
+        elif await self.ask_sniff(conn):
+            fault = f"sniff allowed during {name}"
+        if fault and fault not in self.sniff_faults:
+            self.sniff_faults.append(fault)
 
     async def find_stack(self) -> bool:
         """Inquiries until the stack answers one (it is discoverable)"""
@@ -157,11 +200,18 @@ class Phone:
                  self.opts.frame_size)
         async def send(packet: bytes) -> None:
             dlc.write(packet)
-        obex = ObexClient(send)
+        name = ""
+
+        async def between() -> None:
+            await self.sniff_within(conn, name)
+        obex = ObexClient(send, between if self.opts.sniff else None)
         dlc.sink = obex.on_data
         if (code := await obex.connect()) != SUCCESS:
             return f"OBEX Connect answered {response_name(code)}"
         for i, f in enumerate(files):
+            name = f.name
+            if self.opts.sniff:
+                await self.sniff_around(conn, f"before {f.name}")
             if not i and self.opts.reconnect_at is not None:
                 await obex.put(f.name, f.path.read_bytes(), self.opts.reconnect_at, f,
                                CONNECT_PACKET)
@@ -169,6 +219,8 @@ class Phone:
                 await obex.put(f.name, f.path.read_bytes(), self.opts.abort_at, f)
             log.info("put %s: %s, %d of %d bytes, %.2f s after the answer (%.1f KiB/s)",
                      f.name, response_name(f.code), f.bytes_sent, f.size, f.seconds, f.kbps)
+        if self.opts.sniff:
+            await self.sniff_around(conn, "after the last file")
         await obex.disconnect()
         await dlc.disconnect()
         await mux.disconnect()
@@ -337,6 +389,7 @@ class Run:
         out("=" * 25 + " bt-peer oppsend report " + "=" * 25)
         reasons = [failure] if failure else []
         reasons += check(self.opts, self.files, self.before, self.downloads)
+        reasons += self.phone.sniff_faults
         sim_log = self.opts.out / "sim.log"
         text = sim_log.read_text(errors="replace") if sim_log.is_file() else ""
         if (done := len(DONE_LINE.findall(text))) != (

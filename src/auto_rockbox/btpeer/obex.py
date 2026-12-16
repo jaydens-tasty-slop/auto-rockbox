@@ -168,10 +168,13 @@ class Sent:
 
 class ObexClient:
     """OBEX over a byte stream (an RFCOMM channel), one request at a time:
-    SEND writes a packet, on_data() takes the bytes that come back"""
+    SEND writes a packet, on_data() takes the bytes that come back; BETWEEN
+    runs before each of a put's packets after the first"""
 
-    def __init__(self, send: Callable[[bytes], Awaitable[None]]) -> None:
+    def __init__(self, send: Callable[[bytes], Awaitable[None]],
+                 between: Callable[[], Awaitable[None]] | None = None) -> None:
         self.send = send
+        self.between = between
         self.rx = bytearray()
         self.responses: asyncio.Queue[bytes] = asyncio.Queue()
         self.max = 255                  # the server's largest packet, after Connect
@@ -230,6 +233,8 @@ class ObexClient:
             last = sent + len(chunk) >= len(data)
             packet = obex_packet(OP_PUT_FINAL if last else OP_PUT, headers + bytes_header(
                 HI_END_OF_BODY if last else HI_BODY, chunk))
+            if not first and self.between is not None:
+                await self.between()
             rsp = await self.request(packet, ANSWER_S if first else RESPONSE_S)
             sent += len(chunk)
             if first:
