@@ -220,7 +220,8 @@ ACT_NAMES = ["?", "main menu", "WPS", "recording", "FM", "playlist viewer",
              "option select", "playlists", "plugin", "context menu", "system",
              "time/date", "bookmarks", "shortcuts", "id3 info", "usb"]
 AUDIO_PLAYING, AUDIO_PAUSED = 1, 3          # audio_status()
-MUSIC_LEFT_MS = 60_000      # music(): a playing track nearer its end is started over
+MUSIC_LEFT_MS = 60_000      # music(): what a step's music must have left
+MUSIC_TRIES = 4             # music(): tracks played to find one with that
 FM_KHZ = (98100, 101500, 104300, 92500, 88700)
 VOLUME_DB = -20                 # the default [targets.NAME] volume_db
 VOLUME_FLOOR_DB = -200          # below every player's floor: the shell clamps it
@@ -1507,15 +1508,20 @@ class RockboxTorture(TortureSuite):
         """A library track playing under a UI scenario, so health catches the
         hitches the UI causes. Not under a plugin the last step's keys left
         open: one holding the audio buffer (an image the monkey opened) made
-        the shell's play panic (audio_reset_buffer(): OOM!). A track left
-        playing that ends within MUSIC_LEFT_MS is started over: it would stop
-        under the step (TS28 long1212 homedeep 405: 20 ms left, Now Playing
-        gone before its menu key)."""
+        the shell's play panic (audio_reset_buffer(): OOM!). The music must
+        outlast the step by MUSIC_LEFT_MS, or it stops under it: a track left
+        playing nearer its end is started over (TS28 long1212 homedeep 405:
+        20 ms left, Now Playing gone before its menu key), and a track
+        shorter than that gives way to another, in MUSIC_TRIES (next10
+        pullswipe 72: /lr.mp3, 30 s, ended as the pull came)."""
         self.ready_to_play()
-        h = self.health()
-        elapsed, length = h.pair("elapsed")
-        if ((h.num("audio") != AUDIO_PLAYING or length - elapsed < MUSIC_LEFT_MS)
-                and (track := self.library_track())):
+        for _ in range(MUSIC_TRIES):
+            h = self.health()
+            elapsed, length = h.pair("elapsed")
+            if h.num("audio") == AUDIO_PLAYING and length - elapsed >= MUSIC_LEFT_MS:
+                return
+            if not (track := self.library_track()):
+                return
             self.sh(f"play {track}")
             time.sleep(2)
 

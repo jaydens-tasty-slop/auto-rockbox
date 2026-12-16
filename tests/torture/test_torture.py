@@ -2496,7 +2496,9 @@ def test_opened_nothing_renamed_in_place() -> None:
 
 def test_music_near_its_end() -> None:
     """music() leaves a track playing with time left, and starts one over
-    that would end under the step (TS28 long1212 homedeep 405)"""
+    that would end under the step (TS28 long1212 homedeep 405); a track
+    shorter than the time a step needs gives way to another (next10
+    pullswipe 72), in MUSIC_TRIES at most"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         for ago, played in ((10, False), (200, True)):
             p.dev.audio, p.dev.path, p.dev.started = 1, "/a.mp3", p.dev.clock.now - ago
@@ -2504,6 +2506,22 @@ def test_music_near_its_end() -> None:
             s.music()
             assert any(c.startswith("play ") for c in p.dev.sent[sent:]) == played, \
                 (ago, p.dev.sent[sent:])
+        answer = p.dev.answer
+
+        def short(line: str) -> list[str]:     # /short*.mp3 last 30 s
+            out = answer(line)
+            if line == "health" and p.dev.path.startswith("/short"):
+                out = [out[0].replace("/233046 ", "/30000 ")]
+            return out
+        for tracks, plays in ((["/short.mp3", "/long.mp3"], ["/short.mp3", "/long.mp3"]),
+                              (["/short.mp3"] * 9, ["/short.mp3"] * rt.MUSIC_TRIES)):
+            p.dev.audio, p.dev.path = 0, "-"
+            sent = len(p.dev.sent)
+            with mock.patch.object(p.dev, "answer", short), \
+                    mock.patch.object(s, "library_track", side_effect=tracks):
+                s.music()
+            assert [c[5:] for c in p.dev.sent[sent:] if c.startswith("play ")] == plays, \
+                p.dev.sent[sent:]
 
 
 def test_opened_nothing_by_list() -> None:
