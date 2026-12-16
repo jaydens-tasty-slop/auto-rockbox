@@ -284,7 +284,7 @@ class Yp3(Target):
                     with suppress(RecoveryRequestError):    # not up: its return time
                         request_recovery(SHELL_PID, port=self.usb_port)
                 returned = self.wait_return(t0 + seconds + self.return_margin, lambda: None)
-                self.after_run(req, returned)
+                self.run_done(req, returned)
 
 
 def _describe(b: Battery) -> str:

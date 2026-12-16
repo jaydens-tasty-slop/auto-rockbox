@@ -256,7 +256,7 @@ class Ts17(Target):
                                 port=self.usb_port)
             finally:
                 returned = self.wait_return(deadline, lambda: None)
-                self.after_run(req, returned)
+                self.run_done(req, returned)
             if not returned:
                 raise Ts17Error(f"no return to download mode within "
                                 f"{seconds + self.return_margin:.0f} s")

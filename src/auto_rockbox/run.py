@@ -46,7 +46,7 @@ def run(target: Target, req: RunRequest, shots: Path | None = None) -> RunResult
             except (Unsupported, OSError, ValueError) as e:
                 log += f"\n[arb] no framebuffer: {e}\n"
                 png = None
-        target.after_run(req, returned)
+        target.run_done(req, returned)
     if shots:
         sheet = shots / "sheet.png"
         camera.contact_sheet(target.ws, sorted(shots.glob("t*.png")), sheet, png)

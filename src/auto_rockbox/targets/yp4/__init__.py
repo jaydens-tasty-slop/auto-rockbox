@@ -120,7 +120,7 @@ class Yp4(Target):
                                 port=self.usb_port)
             finally:
                 returned = self.wait_return(t0 + seconds + self.return_margin, lambda: None)
-                self.after_run(req, returned)
+                self.run_done(req, returned)
 
     @property
     def battery_log(self) -> Path:

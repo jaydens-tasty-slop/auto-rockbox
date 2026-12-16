@@ -74,8 +74,10 @@ link until supervision times out: once that stalled the adapter (no scan
 enable) for 18 minutes. Unlink it first (`bluetoothctl disconnect ADDR`,
 or the player's `bt stack off`), then send it to the loader. arb does
 this itself for a target with `bt_address` set: `sh rom`, `sh !rom`,
-`recovery`, the YP3's way to its ROM, and a torture's returns (a step's
-planned one, `!rom`, and at once after a lost reply, a hang or crash).
+`recovery`, the YP3's way to its ROM, a torture's returns (a step's
+planned one, `!rom`, and at once after a lost reply, a hang or crash),
+and the end of every `run` and `card-run`, where a dev build that went
+back by its return time left its link dead (Target.run_done).
 
 ## Reading results
 

@@ -8,7 +8,6 @@ from argparse import Namespace
 from pathlib import Path
 
 from .. import fb, registry
-from ..bt import bluez
 from ..errors import UsageError
 from ..recovery_request import RecoveryRequestError, request_recovery
 from ..registry import Context, arg, command
@@ -87,8 +86,8 @@ def drop_bt(ctx: Context) -> None:
     """The player's Bluetooth link to this PC ([targets.NAME] bt_address)
     cut before it leaves for its loader: left to die, a link blocked this
     PC's adapter ~18 min for every player on it (2026-12-16)"""
-    if (addr := ctx.t.conf.get("bt_address")) and bluez.drop(addr):
-        print(f"disconnected {addr} from this PC's Bluetooth first")
+    if ctx.t.drop_bt():
+        print(f"disconnected {ctx.t.conf.get('bt_address')} from this PC's Bluetooth first")
 
 
 @command("sh", help="one dev shell command on the running player", needs={"shell"},

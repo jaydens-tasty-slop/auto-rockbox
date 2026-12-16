@@ -4,6 +4,7 @@ and the watch loop's paging."""
 
 from __future__ import annotations
 
+import functools
 import subprocess
 import unittest
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from unittest import mock
 
 from auto_rockbox.bt import bluez
 from auto_rockbox.commands import core
+from auto_rockbox.target import Target
 
 from . import pactl
 
@@ -202,10 +204,26 @@ class DropTest(unittest.TestCase):
                                  (["health"], ADDR, []), (["rom"], None, [])):
             ctx = mock.Mock()
             ctx.t.conf.get.return_value = addr
+            ctx.t.drop_bt = functools.partial(Target.drop_bt, ctx.t)
             ctx.t.shell.return_value.return_value = mock.Mock(timed_out=False, ok=True)
             with mock.patch.object(bluez, "drop", return_value=True) as drop:
                 core.sh(ctx, mock.Mock(line=line, timeout=1.0))
             assert [c.args[0] for c in drop.call_args_list] == want, (line, addr)
+
+    def test_run_done(self) -> None:
+        """Every run's end cuts a configured player's link before after_run,
+        returned or not: a build back by its return time left it to die"""
+        for addr, returned, want in ((ADDR, True, [ADDR]), (ADDR, False, [ADDR]),
+                                     (None, True, [])):
+            t = mock.Mock()
+            t.conf.get.return_value = addr
+            t.drop_bt = functools.partial(Target.drop_bt, t)
+            calls = mock.Mock()
+            t.after_run = calls.after_run
+            with mock.patch.object(bluez, "drop", calls.drop):
+                Target.run_done(t, req := mock.Mock(), returned)
+            assert calls.mock_calls == [*(mock.call.drop(a) for a in want),
+                                        mock.call.after_run(req, returned)], (addr, returned)
 
 if __name__ == "__main__":
     unittest.main()

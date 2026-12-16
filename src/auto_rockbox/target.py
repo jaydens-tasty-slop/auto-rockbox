@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from . import usbport
+from .bt import bluez
 from .errors import ArbError
 from .keys import SUFFIXES, KeyScriptError, check_script, duration_ms
 from .lock import DeviceLock
@@ -211,6 +212,21 @@ class Target(ABC):
 
     def after_run(self, req: RunRequest, returned: bool) -> None:
         return None
+
+    def run_done(self, req: RunRequest, returned: bool) -> None:
+        """After the wait for a run's return, every way of running: the
+        player's Bluetooth link to this PC cut, then after_run. A dev build
+        that goes back by itself (its return time, a hang's watchdog) leaves
+        the link to die on this side: one blocked this PC's shared adapter
+        ~18 min (2026-12-16)"""
+        self.drop_bt()
+        self.after_run(req, returned)
+
+    def drop_bt(self) -> bool:
+        """The player's link to this PC ([targets.NAME] bt_address) cut from
+        this PC, if BlueZ has one; whether it had"""
+        addr = self.conf.get("bt_address")
+        return bool(addr) and bluez.drop(addr)
 
     def read_framebuffer(self, elf: Path | None) -> Image:
         raise Unsupported(f"{self.name}: no framebuffer read")
