@@ -14,16 +14,18 @@ of it went (sendcancel=N). The computer answers each file (answer no:
 Forbidden to its first packet; refuse_at: Forbidden once N bytes of it
 came) and may lose the link once N bytes came (drop_at). The run ends
 when the simulator says its send ended, and judges: what the computer
-kept against what was sent (byte for byte), each file's
-result in the simulator's push lines, the requests (none over the largest
-packet the computer takes, each with its ConnectionID if it gave one) and
-the HCI/L2CAP checks.
+kept against what was sent (byte for byte), the folder headers it came
+with (sent_folders()), each file's result in the simulator's push lines,
+the requests (none over the largest packet the computer takes, each with
+its ConnectionID if it gave one) and the HCI/L2CAP checks.
 
 With receiver_sim, a second simulator receives instead of the computer,
 on controller B (receiver_address): discoverable, it answers each file
-(files=yes or no, Auto-Accept off) and with drop_at powers off once that
-many bytes of a file are in, its link lost with it. What it saved in its
-simdisk/Downloads is checked against what was sent, and its own lines for
+(files=yes or no, Auto-Accept off, Save Received Files To save_to) and
+with drop_at powers off once that many bytes of a file are in, its link
+lost with it. What it saved is checked against what was sent, where it
+belongs (Downloads, or the sender's folder, and below it the folders the
+file was sent in: sent_folders()), and its own lines for
 what it saw of each file; Abort, packet sizes and ConnectionID are the
 computer's checks only.
 
@@ -54,7 +56,7 @@ from bumble.transport.common import AsyncPipeSink
 from .controller import PeerController, StackHciServer
 from .hid import launch_sim, stop_sim
 from .logs import Tally, log, peer_logging, why
-from .obex import ObexServer, PushLog, Received, damage, make_file, parse_push
+from .obex import ObexServer, PushLog, Received, damage, make_file, parse_push, sent_folders
 from .options import OppReceiveOptions, StackSettings, split_hci
 from .profiles import classic_device, just_works
 
@@ -146,9 +148,10 @@ def result_faults(opts: OppReceiveOptions, files: int, push: PushLog) -> list[st
 
 
 def judge(opts: OppReceiveOptions, sources: list[Source], server: ObexServer,
-          push: PushLog) -> Verdict:
-    """The files the computer kept, the simulator's results for them and
-    the requests, against what the run asked for"""
+          push: PushLog, target: str) -> Verdict:
+    """The files the computer kept, the simulator's results for them, the
+    folder headers each came with (TARGET sent) and the requests, against
+    what the run asked for"""
     v = Verdict(reasons=result_faults(opts, len(sources), push))
     got = {f.name: f for f in server.files}
     if opts.cancel_at is not None and not server.aborts:
@@ -159,6 +162,10 @@ def judge(opts: OppReceiveOptions, sources: list[Source], server: ObexServer,
         v.lines.append(line)
         if fault:
             v.reasons.append(f"{s.name}: {fault}")
+        want = sent_folders(target, s.sim_path)
+        if f is not None and (f.folder, f.origin) != want:
+            v.reasons.append(f"{s.name}: folders {f.folder}, {f.origin}; not "
+                             f"{want[0]}, {want[1]}")
     strays = [f.name for f in server.files if f.name not in {s.name for s in sources}]
     if strays:
         v.reasons.append("files not sent: " + ", ".join(strays))
@@ -255,20 +262,30 @@ class SimReceiver:
         self.downloads = sim / "simdisk" / "Downloads"
         self.proc: subprocess.Popen[bytes] | None = None
 
-    def saved(self, name: str) -> list[Path]:
-        """NAME in Downloads, and the copies the apps saved as NAME (N).EXT"""
+    def place(self, target: str, path: str) -> Path:
+        """Where it saves the file at PATH (TARGET sent): Downloads, or with
+        save_to sender the sender's folder; below, the folders it came in"""
+        folder, origin = sent_folders(target, path)
+        base = (self.sim / "simdisk" / origin.lstrip("/") if self.opts.save_to == "sender"
+                else self.downloads)
+        return base / folder if folder else base
+
+    def saved(self, name: str, where: Path | None = None) -> list[Path]:
+        """NAME in WHERE (Downloads), and the copies the apps saved as
+        NAME (N).EXT"""
+        where = where or self.downloads
         stem, ext = Path(name).stem, Path(name).suffix
         copy = re.compile(re.escape(stem) + r"( \(\d+\))?" + re.escape(ext))
-        if not self.downloads.is_dir():
+        if not where.is_dir():
             return []
-        return [p for p in self.downloads.iterdir() if copy.fullmatch(p.name)]
+        return [p for p in where.iterdir() if copy.fullmatch(p.name)]
 
     async def start(self, host: str | None, port: int) -> None:
         """Its controller's server on PORT, then the simulator, up once it
         is discoverable"""
         await self.server.start(host, port)
         words = ["on=1", f"discoverable={int(self.opts.timeout)}",
-                 f"files={self.opts.answer}", "autoaccept=off"]
+                 f"files={self.opts.answer}", "autoaccept=off", f"saveto={self.opts.save_to}"]
         if self.opts.drop_at is not None:
             words.append(f"shutdown={self.opts.drop_at}")
         self.proc = launch_sim(self.sim, self.out, f"{host or '127.0.0.1'}:{port}",
@@ -300,15 +317,16 @@ class SimReceiver:
 
 
 def judge_sim(opts: OppReceiveOptions, sources: list[Source], rx: SimReceiver,
-              push: PushLog) -> Verdict:
-    """What the receiving simulator saved and saw of each file, and the
-    sender's results, against what the run asked for"""
+              push: PushLog, target: str) -> Verdict:
+    """What the receiving simulator saved (where TARGET's files belong)
+    and saw of each file, and the sender's results, against what the run
+    asked for"""
     v = Verdict(reasons=result_faults(opts, len(sources), push))
     offers = rx.offers()
     for s in sources:
         data = s.path.read_bytes()
         state, done = offers.get(s.name, ("never offered", 0))
-        saved = rx.saved(s.name)
+        saved = rx.saved(s.name, rx.place(target, s.sim_path))
         line = f"{s.name}: {len(data)} bytes, {state} ({done} in), saved {len(saved)}"
         fault = None
         if not whole_wanted(opts):
@@ -361,7 +379,7 @@ class Run:
     def clear_received(self) -> None:
         if self.rx is not None:
             for s in self.sources:
-                for p in self.rx.saved(s.name):
+                for p in self.rx.saved(s.name, self.rx.place(self.target, s.sim_path)):
                     p.unlink()
 
     def test_words(self) -> str:
@@ -395,10 +413,10 @@ class Run:
         if f"bt-test: send {self.target} started" not in text and failure is None:
             failure = "the simulator never started the send"
         if self.rx is not None:
-            v = judge_sim(self.opts, self.sources, self.rx, self.push)
+            v = judge_sim(self.opts, self.sources, self.rx, self.push, self.target)
         else:
             assert self.pc is not None
-            v = judge(self.opts, self.sources, self.pc.server, self.push)
+            v = judge(self.opts, self.sources, self.pc.server, self.push, self.target)
         reasons = ([failure] if failure else []) + v.reasons
         if self.tally.violations_line():
             reasons.append("HCI/L2CAP violations " + self.tally.violations_line())

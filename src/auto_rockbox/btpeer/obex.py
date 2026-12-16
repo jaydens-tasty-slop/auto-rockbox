@@ -15,7 +15,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .logs import log
 
@@ -25,6 +25,7 @@ CONTINUE, SUCCESS, BAD_REQUEST, FORBIDDEN = 0x90, 0xA0, 0xC0, 0xC3
 NOT_IMPLEMENTED = 0xD1
 HI_NAME, HI_LENGTH, HI_BODY, HI_END_OF_BODY = 0x01, 0xC3, 0x48, 0x49
 HI_CONNECTION_ID = 0xCB
+HI_FOLDER, HI_ORIGIN = 0x70, 0x71   # Rockbox's own (user-defined bytes): see sent_folders()
 RESPONSES = {CONTINUE: "Continue", SUCCESS: "Success", 0xC0: "Bad Request",
              FORBIDDEN: "Forbidden", 0xC6: "Not Acceptable", 0xD0: "Internal Server Error",
              0xD1: "Not Implemented", 0xD3: "Service Unavailable",
@@ -252,6 +253,27 @@ class ObexClient:
                 return
 
 
+def sent_folders(target: str, path: str) -> tuple[str | None, str]:
+    """The folder headers a Rockbox player sends with the file at PATH
+    when TARGET (that file, or a folder it is in) is what the user sent:
+    HI_FOLDER, the file's folder from TARGET's name on (None for a file
+    sent alone), and HI_ORIGIN, the folder that holds TARGET (/ at the
+    top). A Rockbox receiver keeps the first below Downloads, or both,
+    as the sender had them."""
+    t, p = PurePosixPath(target), PurePosixPath(path)
+    return (None if p == t else str(p.parent.relative_to(t.parent))), str(t.parent)
+
+
+def folder_headers(folders: tuple[str | None, str] | None) -> bytes:
+    """HI_ORIGIN and HI_FOLDER for FOLDERS (sent_folders()), as a Rockbox
+    player puts them after Length"""
+    if folders is None:
+        return b""
+    folder, origin = folders
+    return bytes_header(HI_ORIGIN, origin.encode()) + (
+        b"" if folder is None else bytes_header(HI_FOLDER, folder.encode()))
+
+
 def parse_headers(data: bytes) -> list[tuple[int, bytes | int]]:
     """A packet's headers (after its opcode, length and any fields): the
     identifier's top two bits say how the value is stored (text and bytes:
@@ -289,6 +311,8 @@ class Received:
 
     name: str = ""
     length: int | None = None       # its Length header
+    folder: str | None = None       # Rockbox's folder headers (sent_folders())
+    origin: str | None = None
     body: bytearray = field(default_factory=bytearray)
     packets: int = 0
     outcome: str = "open"
@@ -416,6 +440,10 @@ class ObexServer:
                 f.name = value.decode("utf-16-be", errors="replace").rstrip("\0")
             elif hi == HI_LENGTH and isinstance(value, int):
                 f.length = value
+            elif hi == HI_FOLDER and isinstance(value, bytes):
+                f.folder = value.decode("utf-8", errors="replace")
+            elif hi == HI_ORIGIN and isinstance(value, bytes):
+                f.origin = value.decode("utf-8", errors="replace")
             elif hi in (HI_BODY, HI_END_OF_BODY) and isinstance(value, bytes):
                 f.body += value
         if first:

@@ -40,7 +40,9 @@ from auto_rockbox.btpeer.obex import (
     SUCCESS,
     ObexServer,
     bytes_header,
+    folder_headers,
     obex_packet,
+    sent_folders,
     text_header,
 )
 from auto_rockbox.btpeer.options import OppReceiveAirOptions, PcReceiveOptions
@@ -158,7 +160,8 @@ class Push:
         assert rsp[0] == SUCCESS
         self.cid = rsp[7:12]            # its ConnectionID header
 
-    def put(self, name: str, data: bytes, corrupt: bool = False) -> str:
+    def put(self, name: str, data: bytes, corrupt: bool = False,
+            folders: tuple[str | None, str] | None = None) -> str:
         self.size, self.done = len(data), 0
         first = True
         while True:
@@ -170,7 +173,8 @@ class Push:
                 chunk = bytes([chunk[0] ^ 1]) + chunk[1:]
             last = self.done + len(chunk) >= len(data)
             head = self.cid + (text_header(HI_NAME, name) + bytes([HI_LENGTH])
-                               + len(data).to_bytes(4, "big") if first else b"")
+                               + len(data).to_bytes(4, "big") + folder_headers(folders)
+                               if first else b"")
             rsp = request(self.s, obex_packet(OP_PUT_FINAL if last else OP_PUT, head
                           + bytes_header(HI_END_OF_BODY if last else HI_BODY, chunk)))
             if rsp[0] == SUCCESS and last:
@@ -226,7 +230,8 @@ class FakePlayer:
             s.connect(str(self.bluez))
             self.push = Push(s, lambda: self.cancelled)
             for f in files:
-                self.result = self.push.put(f.name, f.read_bytes(), self.corrupt)
+                folders = sent_folders(path, "/" + str(f.relative_to(self.card)))
+                self.result = self.push.put(f.name, f.read_bytes(), self.corrupt, folders)
                 self.files += 1
                 if self.result != "ok":
                     break

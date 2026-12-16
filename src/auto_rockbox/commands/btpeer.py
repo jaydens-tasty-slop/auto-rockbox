@@ -287,7 +287,11 @@ def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
     the ConnectionID, and no HCI/L2CAP violations. With --receiver-sim DIR
     a second simulator receives instead (on controller B, port + 1):
     --answer is its files=, --drop-at N powers it off N bytes into a file,
-    and what it saved in its simdisk/Downloads must be byte-identical.
+    and what it saved must be byte-identical, in its simdisk's Downloads
+    below the folders it was sent in; with --save-to sender, in the
+    sender's own folders (that takes a sender paired before: a run
+    without --forget after one with it). The computer checks the folder
+    headers each file came with.
     Exit 0: PASS. Outputs in OUT: peer.log, sim.log, files.txt, received/,
     hci-stack.btsnoop, keys.json; receiver/ with --receiver-sim."""
     need_bumble()
@@ -303,6 +307,8 @@ def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
                               or args.refuse_at is not None):
         raise UsageError("--max-packet, --connection-id and --refuse-at are the computer's, "
                          "not --receiver-sim's")
+    if args.save_to != "downloads" and not args.receiver_sim:
+        raise UsageError("--save-to is the receiving simulator's: give --receiver-sim")
     if args.receiver_sim and args.receiver_sim.resolve() == args.sim.resolve():
         raise UsageError("--receiver-sim needs a build directory of its own (a copy of "
                          "--sim's)")
@@ -317,7 +323,7 @@ def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
         cancel_at=args.cancel_at, drop_at=args.drop_at, refuse_at=args.refuse_at,
         timeout=args.timeout,
         keep=args.keep, forget=args.forget, verbose=args.verbose, trace=args.trace,
-        receiver_sim=args.receiver_sim))
+        receiver_sim=args.receiver_sim, save_to=args.save_to))
 
 
 def hid_air_cmd(ctx: Context, args: Namespace) -> int:
@@ -747,6 +753,8 @@ command("bt-peer oppreceive", target=False, help="the simulator sends files to a
     arg("--receiver-sim", type=Path, metavar="DIR",
         help="a second simulator build directory (a copy of --sim's) receives, not the "
         "computer: simulator to simulator"),
+    arg("--save-to", choices=("downloads", "sender"), default="downloads",
+        help="the receiving simulator's Save Received Files To (default downloads)"),
     arg("--timeout", type=float, default=120.0, metavar="S",
         help="for the simulator's send to end (default 120)"),
     arg("--keep", action="store_true",

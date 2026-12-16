@@ -25,8 +25,8 @@ Each case is judged on the player's push result (`bt stack push` once its
 send is over: the result, and for a whole case the files sent), on what
 reached this PC against the files on the card (each once, its Length and
 SHA-256 the same; nothing else, nothing whole that should not be), on the
-device that connected (the player) and on the requests (each with the
-ConnectionID).
+device that connected (the player), on the folder headers each file came
+with (sent_folders()) and on the requests (each with the ConnectionID).
 
 Exit 0: PASS. Outputs in OUT: peer.log, bluez.log, files/ (what went on the
 card), received/, cases.txt.
@@ -46,7 +46,7 @@ from pathlib import Path
 
 from ..shell import Reply
 from .logs import log, peer_logging, why
-from .obex import damage, make_file
+from .obex import damage, make_file, sent_folders
 from .options import OPP_AIR_CASES, OppReceiveAirOptions
 from .pcreceive import Link, Policy, Receiver, file_line
 
@@ -225,6 +225,10 @@ def judge(opts: OppReceiveAirOptions, case: Case, status: PushStatus | None,
         out.reasons.append("files not sent: " + ", ".join(strays))
     for s in case.sources:
         mine = [f for f in got if f.name == s.name]
+        want = sent_folders(case.path, f"/{CARD_DIR}/{s.rel}")
+        if mine and (mine[0].folder, mine[0].origin) != want:
+            out.reasons.append(f"{s.name}: folders {mine[0].folder}, {mine[0].origin}; not "
+                               f"{want[0]}, {want[1]}")
         seen = ", ".join(f.outcome for f in mine) or "never offered"
         if case.want != "ok":
             if [f.outcome for f in mine] != [OUTCOME[case.want]]:

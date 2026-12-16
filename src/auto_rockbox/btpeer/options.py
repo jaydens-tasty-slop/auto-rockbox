@@ -274,6 +274,7 @@ class OppReceiveOptions:
     verbose: bool = False
     trace: bool = False
     receiver_sim: Path | None = None    # a second simulator receives, not the computer
+    save_to: str = "downloads"      # ...its Save Received Files To: downloads, sender
 
 
 @dataclass
