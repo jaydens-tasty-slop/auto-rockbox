@@ -15,7 +15,7 @@ import re
 import tempfile
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -262,6 +262,8 @@ def test_other_replies() -> None:
     assert rt.parse_sel(["sel 5/10 draw 166 | Rockbox | FM Radio"]) == \
         rt.Sel(5, 10, 166, "FM Radio", "Rockbox")
     assert rt.parse_sel(["sel 2/10 draw 9 | Rockbox |"]) == rt.Sel(2, 10, 9, "", "Rockbox")
+    assert rt.parse_sel(["sel 0/2 draw 1151 list 2001f3a0 | Car Adapter Mode | No"]) == \
+        rt.Sel(0, 2, 1151, "No", "Car Adapter Mode", 0x2001f3a0)
     assert rt.parse_sel(["err unknown command"]) is None
     assert rt.parse_bt_status(BT_STATUS) == rt.BtState(3, 1, 968, 2048, "AA:BB:CC:DD:EE:10")
     off = rt.parse_bt_status(["bt stack: status 1 sink 0, irq stack used 1208 of 2048"])
@@ -704,8 +706,10 @@ def test_homedeep() -> None:
 class Item:
     """A menu item in MenuUI: what its Select opens (a list of ITEMS, a
     screen of its own that draws no list, the keyboard or the recording
-    screen, also screens of their own, nothing, a plugin, or "toggle": its
-    value changed in place, an item shown after it). SETTING: the config
+    screen, also screens of their own, nothing, a plugin, "toggle": its
+    value changed in place, an item shown after it, or "reopen": its list
+    with its first item opened on it, as the playlist catalog reopens the
+    playlist viewed last). SETTING: the config
     name of the setting its choices set, or that its screen of its own sets
     as it is touched."""
     name: str
@@ -734,7 +738,8 @@ MENUS = Item("Rockbox", items=[
         Item("Debug (Keep Out!)", items=[
             Item("View OS stacks", "own"),
             Item("View battery", items=[Item("3.9 V", "nothing")])])]),
-    Item("Recording", "recording")])
+    Item("Recording", "recording"),
+    Item("Playlists", "reopen", items=[Item("Stress test", items=[Item("1. a", "nothing")])])])
 # MENUS as `menutree` names it (a setting's config name after its own; no
 # further into a function item's own list)
 MENUS_TREE = {"0": "V Files", "1": "V Settings", "1.0": "M Sound Settings",
@@ -744,7 +749,7 @@ MENUS_TREE = {"0": "V Files", "1": "V Settings", "1.0": "M Sound Settings",
               "1.3": "F Bluetooth: Off", "1.4": "F Time & Date", "1.5": "F Save .cfg File",
               "1.6": "F Calibrate",
               "2": "V System", "2.0": "F Rockbox Info", "2.1": "F Credits",
-              "2.2": "F Debug (Keep Out!)", "3": "V Recording"}
+              "2.2": "F Debug (Keep Out!)", "3": "V Recording", "4": "V Playlists"}
 # home, back and pull on the fake's 128x160 panel
 STROKES = ("@64:150>64:20", "@5:80>120:80", "@64:2>64:120")
 WPS_BACK = "B"      # Now Playing's Browse, a key
@@ -834,11 +839,13 @@ class MenuUI:
                 self.own = item
                 if item.opens == "recording":
                     self.dev.audio, self.dev.path = 0, "-"
+            elif item.opens == "reopen":
+                self.stack += [[item, 0], [item.items[0], 0]]
             elif item.opens == "toggle":
                 item.name = item.name.replace("Off", "On")
                 lst.items.insert(at + 1, Item("Bluetooth Devices", "nothing"))
             self.plugin = item.opens == "plugin"
-            self.draws += item.opens in ("list", "nothing", "toggle")
+            self.draws += item.opens in ("list", "nothing", "toggle", "reopen")
 
     def leave_wps(self) -> None:
         self.wps = False
@@ -928,7 +935,9 @@ def test_backonce() -> None:
              (menus_tree("3"), "up", True, "", "Back by Left held"),
              (menus_tree("1.2"), "up", False, "", "left out: it opened nothing"),
              (menus_tree("1.3"), "up", False, "", "left out: it opened nothing"),
-             (menus_tree("2.1"), "up", False, "", "left out: a plugin")]
+             (menus_tree("2.1"), "up", False, "", "left out: a plugin"),
+             (menus_tree("4"), "up", False, "",
+              "Back by Left, then Left (it had reopened a place inside it)")]
     for tree, back, own_tap, problem, note in cases:
         problems, text, cmds = menu_step("backonce", tree, back=back, own_tap=own_tap)
         assert any(problem in q for q in problems) if problem else problems == [], (back, problems)
@@ -2483,6 +2492,22 @@ def test_opened_nothing_renamed_in_place() -> None:
     submenu = rt.Sel(0, 4, 840, "Off", "Start Sleep Timer (0:30)")
     assert rt.Opened(6, parent, renamed).nothing
     assert not rt.Opened(6, parent, submenu).nothing
+
+
+def test_opened_nothing_by_list() -> None:
+    """With the lists' addresses: a setting's choices titled as their menu,
+    the same size, opened a list of their own (TS28 long1212 backdeep 80);
+    an item that hid itself, the selection moved, opened nothing (backonce
+    3365); without them, the first reads as nothing and the second as opened"""
+    menu = rt.Sel(0, 2, 1150, "Car Adapter Mode", "Car Adapter Mode", 0x2001f100)
+    choices = rt.Sel(0, 2, 1151, "No", "Car Adapter Mode", 0x2001ef00)
+    assert not rt.Opened(12, menu, choices).nothing
+    assert rt.Opened(12, replace(menu, list=None), replace(choices, list=None)).nothing
+    bt = rt.Sel(5, 7, 590, "Disconnect", "Bluetooth", 0x2001f100)
+    hid = rt.Sel(4, 5, 593, "Auto-connect: On", "Bluetooth", 0x2001f100)
+    assert rt.Opened(6, bt, hid).nothing
+    assert not rt.Opened(6, replace(bt, list=None), replace(hid, list=None)).nothing
+    assert not rt.Opened(6, bt, replace(hid, title="Paired Devices")).nothing
 
 
 def test_heap_refused_again_without_a_splash() -> None:

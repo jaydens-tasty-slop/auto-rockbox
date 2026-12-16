@@ -231,6 +231,7 @@ SEL_SETTLE_S = 0.4              # `sel` unchanged this long: the UI took its key
 SEL_READS = 10                  # and how many reads wait for that
 PLUGIN_OPEN_S = 8               # a plugin opened by a key loads from the card within this
 SEL_ITEM_MAX = 47               # `sel` item text kept (dev_shell.c drawn_list.item)
+SEL_TITLE_MAX = 31              # `sel` title text kept (drawn_list.title)
 DB_COMMIT_DELAYED = "Please reboot to enable"   # LANG_PLEASE_REBOOT, root_menu.c
 DB_NOCOMMIT = "database_commit.ignore"  # in /.rockbox: tagcache cancels every commit
 
@@ -479,13 +480,16 @@ class Sel:
     draws: int      # lists drawn so far
     item: str       # the selected item's text (SEL_ITEM_MAX characters)
     title: str = ""     # the list's title (31 characters)
+    list: int | None = None     # the list's address (None: a build without it)
 
 
 def parse_sel(lines: Iterable[str]) -> Sel | None:
-    """`sel` "sel N/COUNT draw D | TITLE | ITEM" (None: a build without it)"""
+    """`sel` "sel N/COUNT draw D [list ADDRESS] | TITLE | ITEM" (None: a
+    build without it)"""
     for ln in lines:
-        if m := re.match(r"sel (-?\d+)/(\d+) draw (\d+) \|(.*)\|(.*)$", ln):
-            return Sel(int(m[1]), int(m[2]), int(m[3]), m[5].strip(), m[4].strip())
+        if m := re.match(r"sel (-?\d+)/(\d+) draw (\d+)(?: list ([0-9a-f]+))? \|(.*)\|(.*)$", ln):
+            return Sel(int(m[1]), int(m[2]), int(m[3]), m[6].strip(), m[5].strip(),
+                       int(m[4], 16) if m[4] else None)
     return None
 
 
@@ -3726,15 +3730,22 @@ class Opened:
 
     @property
     def nothing(self) -> bool:
-        """Its list drawn again, the item still selected: it opened nothing
-        to go back from (a splash, a value changed in place: "Bluetooth:
-        On" for Off, items shown or hidden by it, or an action that renames
-        its item in a list of the same size: "Start Sleep Timer" became
-        "Cancel Sleep Timer", t28m-d-night1 backswipe 204)"""
+        """Its list drawn again: it opened nothing to go back from (a
+        splash, a value changed in place: "Bluetooth: On" for Off, items
+        shown or hidden by it, or an action that renames its item: "Start
+        Sleep Timer" became "Cancel Sleep Timer", t28m-d-night1 backswipe
+        204). With the lists' addresses, the same list under the same
+        title: a setting's choices titled as their menu are a list of their
+        own (TS28 long1212 backdeep 80, Car Adapter Mode's in its menu),
+        and an item that hid itself moved the selection in the same one
+        (backonce 3365, Bluetooth's Disconnect). Without, the item still
+        selected, or renamed in a list of the same size."""
         p, s = self.parent, self.shown
-        return (p is not None and s is not None and s.draws != p.draws
-                and (s.title, s.index) == (p.title, p.index)
-                and (same_item(s.item, p.item) or s.count == p.count))
+        if p is None or s is None or s.draws == p.draws or s.title != p.title:
+            return False
+        if p.list is not None and s.list is not None:
+            return s.list == p.list
+        return s.index == p.index and (same_item(s.item, p.item) or s.count == p.count)
 
 
 def open_selected(t: RockboxTorture) -> Opened:
@@ -3814,6 +3825,23 @@ def back_landed(t: RockboxTorture, name: str, kind: str, since: Sel | None,
     return s
 
 
+def back_from_inside(t: RockboxTorture, o: Opened, name: str, kind: str) -> str:
+    """After the first Back from O's screen, opened from the item NAME (of
+    KIND): an item that reopens a place inside its own list, as the
+    playlist catalog reopens the playlist viewed last (TS28 long1212
+    backonce 6191: Playlists gave "Stress test.m3u8", whose Back gave the
+    catalog, "Playlists"), has that list on screen, titled with its name:
+    one more Back leaves it. The extra press for the step's text ("": none)"""
+    s = t.selection()
+    if (s is None or o.shown is None or s.draws == o.shown.draws
+            or not same_item(s.title, name[:SEL_TITLE_MAX], kind)
+            or same_item(o.shown.title, name[:SEL_TITLE_MAX], kind)
+            or same_item(s.item, name[:SEL_ITEM_MAX], kind)):
+        return ""
+    t.keys("L 1500")
+    return ", then Left (it had reopened a place inside it)"
+
+
 @rockbox_scenario("backonce", area="ui", weight=6)
 def backonce(t: RockboxTorture) -> str | None:
     """A random menu tree item opened as homeonce opens it, then one Back
@@ -3833,6 +3861,7 @@ def backonce(t: RockboxTorture) -> str | None:
         what += f", left out: {why}"
     else:
         what += f", Back by {press_back(t, o)}"
+        what += back_from_inside(t, o, n.name, n.kind)
         back_landed(t, n.name, n.kind, o.shown, what)
     restore(t)
     return what
@@ -3884,7 +3913,7 @@ def backdeep(t: RockboxTorture) -> str | None:
     since = o.shown
     for i, (name, kind) in enumerate(chain, 1):
         if i == 1 and not o.nothing:
-            keys = press_back(t, o)
+            keys = press_back(t, o) + back_from_inside(t, o, name, kind)
         else:
             t.keys("L 1500")
             keys = "Left"
