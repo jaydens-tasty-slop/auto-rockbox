@@ -283,8 +283,9 @@ def parse_headers(data: bytes) -> list[tuple[int, bytes | int]]:
 @dataclass
 class Received:
     """One file put to the server, and what came of it: complete (Success
-    to its last packet), refused (Forbidden to its first), aborted, cut (the
-    connection or link went first) or open (still coming)"""
+    to its last packet), refused (Forbidden to its first, or to the one that
+    brought refuse_at bytes), aborted, cut (the connection or link went
+    first) or open (still coming)"""
 
     name: str = ""
     length: int | None = None       # its Length header
@@ -304,17 +305,20 @@ class ObexServer:
     taking files): SEND writes a response, on_data() takes the bytes that
     come. Connect gets Success with packets up to MAX_PACKET (and
     CONNECTION_ID, which each request must then carry); each Put's first
-    packet Continue, or Forbidden with ANSWER no; its last Success; Abort
-    and Disconnect Success. ON_BYTES sees the count of bytes in so far,
-    after each piece: true from it stops the server (the link is being
-    dropped; nothing is answered from then on). What the client got wrong
-    is in faults."""
+    packet Continue, or Forbidden with ANSWER no; its last Success, unless
+    REFUSE_AT bytes of it came before: Forbidden to the packet that brought
+    them; Abort and Disconnect Success. ON_BYTES sees the count of bytes in
+    so far, after each piece: true from it stops the server (the link is
+    being dropped; nothing is answered from then on). What the client got
+    wrong is in faults."""
 
     def __init__(self, send: Callable[[bytes], None], *, answer: str = "yes",
                  max_packet: int = 0xFFFF, connection_id: int | None = None,
-                 on_bytes: Callable[[int], bool] | None = None) -> None:
+                 on_bytes: Callable[[int], bool] | None = None,
+                 refuse_at: int | None = None) -> None:
         self.send = send
         self.answer = answer
+        self.refuse_at = refuse_at
         self.max_packet = max_packet
         self.connection_id = connection_id
         self.on_bytes = on_bytes
@@ -427,6 +431,12 @@ class ObexServer:
             f.t1 = time.monotonic()
             self.current = None
             self.respond(SUCCESS)
+        elif self.refuse_at is not None and len(f.body) >= self.refuse_at:
+            log.info("OBEX: %r refused after %d bytes", f.name, len(f.body))
+            f.outcome = "refused"
+            f.t1 = time.monotonic()
+            self.current = None
+            self.respond(FORBIDDEN)
         else:
             self.respond(CONTINUE)
 

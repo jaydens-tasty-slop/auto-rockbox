@@ -1,8 +1,9 @@
 """`arb bt-peer`: test peers for Rockbox's own Bluetooth stack
 (auto_rockbox.btpeer): a virtual A2DP sink or HID device, or both at once,
 or a phone sending files, against the simulator, and this PC's adapter as a
-sink or a headset for a player; `arb yp3 bt-peer hid`: the adapter as an
-input device for a player on its dev shell.
+sink, a headset or a file receiver (BlueZ) for a player; `arb yp3 bt-peer
+hid`, `oppsend` and `oppreceive`: the adapter as an input device, a file
+sender or a file receiver for a player on its dev shell.
 
     [targets.yp3]
     bt_address = "AA:BB:CC:DD:EE:FF"    # the player's BD_ADDR (yp3 bt-peer hid)
@@ -44,6 +45,7 @@ from ..btpeer.options import (
     HCI,
     HID_ADDRESS,
     OPP_ADDRESS,
+    OPP_AIR_CASES,
     RECEIVER_ADDRESS,
     SINK_ADDRESS,
     STACK_ADDRESS,
@@ -51,7 +53,9 @@ from ..btpeer.options import (
     HidOptions,
     OppAirOptions,
     OppOptions,
+    OppReceiveAirOptions,
     OppReceiveOptions,
+    PcReceiveOptions,
     PcSinkOptions,
     SinkHidOptions,
     SinkOptions,
@@ -274,11 +278,12 @@ def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
     simdisk; the simulator sends the one file, or with --folder the folder.
     The computer answers --answer (no: Forbidden to each file's first
     packet), takes packets up to --max-packet, may give a --connection-id,
-    and with --drop-at N loses the link once N bytes came; --cancel-at N:
-    the simulator cancels a file once N bytes of it went. Checks: what the
+    and with --drop-at N loses the link once N bytes came (--refuse-at N:
+    refuses a file once N bytes of it came); --cancel-at N: the simulator
+    cancels a file once N bytes of it went. Checks: what the
     computer kept is byte-identical (a damaged copy's runs named), each
     file's result in the simulator's lines (ok; declined; cancelled, with an
-    Abort; lost or failed), no request over the largest packet, each with
+    Abort; failed; lost or failed), no request over the largest packet, each with
     the ConnectionID, and no HCI/L2CAP violations. With --receiver-sim DIR
     a second simulator receives instead (on controller B, port + 1):
     --answer is its files=, --drop-at N powers it off N bytes into a file,
@@ -291,11 +296,13 @@ def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
         raise UsageError("nothing to send: give --make SIZE")
     if len(args.make) > 1 and not args.folder:
         raise UsageError("several files go as their folder: give --folder")
-    if sum(x is not None for x in (args.cancel_at, args.drop_at)) + (args.answer == "no") > 1:
-        raise UsageError("one of --answer no, --cancel-at and --drop-at")
-    if args.receiver_sim and (args.max_packet != 0xFFFF or args.connection_id is not None):
-        raise UsageError("--max-packet and --connection-id are the computer's, not "
-                         "--receiver-sim's")
+    if sum(x is not None for x in (args.cancel_at, args.drop_at, args.refuse_at)) + (
+            args.answer == "no") > 1:
+        raise UsageError("one of --answer no, --cancel-at, --drop-at and --refuse-at")
+    if args.receiver_sim and (args.max_packet != 0xFFFF or args.connection_id is not None
+                              or args.refuse_at is not None):
+        raise UsageError("--max-packet, --connection-id and --refuse-at are the computer's, "
+                         "not --receiver-sim's")
     if args.receiver_sim and args.receiver_sim.resolve() == args.sim.resolve():
         raise UsageError("--receiver-sim needs a build directory of its own (a copy of "
                          "--sim's)")
@@ -307,7 +314,8 @@ def oppreceive_cmd(ctx: Context, args: Namespace) -> int:
                             rx_frag=args.rx_frag),
         receiver_address=args.receiver_address, answer=args.answer,
         max_packet=args.max_packet, connection_id=args.connection_id,
-        cancel_at=args.cancel_at, drop_at=args.drop_at, timeout=args.timeout,
+        cancel_at=args.cancel_at, drop_at=args.drop_at, refuse_at=args.refuse_at,
+        timeout=args.timeout,
         keep=args.keep, forget=args.forget, verbose=args.verbose, trace=args.trace,
         receiver_sim=args.receiver_sim))
 
@@ -368,6 +376,63 @@ def oppsend_air_cmd(ctx: Context, args: Namespace) -> int:
         with ctx.t.mass_storage(args.seconds, args.image) as dev, card.mounted(dev) as mp:
             yield mp
     return oppair.main(opts, ctx.t.shell(), mounted if args.read_back else None)
+
+
+def pcreceive_cmd(ctx: Context, args: Namespace) -> int:
+    """This PC's adapter takes files sent to it by object push, as a
+    computer's "receive files" does, through BlueZ with no obexd: the
+    system's Python (dbus-python) registers an Object Push profile on RFCOMM
+    channel --channel (BlueZ adds its SDP record; no pairing or
+    authorization asked) and unregisters it when the run ends, Ctrl-C and
+    errors too. Each file is taken (--answer yes), refused at its offer
+    (no) or refused once --refuse-at bytes of it came. Send from the player
+    (Send via Bluetooth, this PC). Prints each file's size, ms, KiB/s and
+    SHA-256; complete files go into OUT/received. Runs --seconds (0: until
+    Ctrl-C). Exit 0: PASS (every request well formed). Outputs in OUT:
+    peer.log, bluez.log, received/, files.txt."""
+    from ..btpeer import pcreceive  # noqa: PLC0415
+    return pcreceive.main(PcReceiveOptions(
+        out=_out(ctx, args.out, "bt-pcreceive"), channel=args.channel, answer=args.answer,
+        refuse_at=args.refuse_at, seconds=args.seconds, verbose=args.verbose))
+
+
+def oppreceive_air_cmd(ctx: Context, args: Namespace) -> int:
+    """The player (a dev build, paired with this PC) sends files to this
+    PC's adapter as Send via Bluetooth does, started on its dev shell (`bt
+    stack send`), and this PC takes them as bt-peer pcreceive does. The
+    files go on the card first (its /arb-oppreceive, over USB mass
+    storage); then --elf boots with its shell and Bluetooth on, and the
+    cases run on that boot: one (--size), big (--big) and folder (three
+    files) must arrive whole, hashed against the card's files; decline:
+    refused at the offer; refuse: refused --at bytes into the big file;
+    cancel: Cancel on the player (Left) once --at bytes of it came, an
+    Abort. Each case also checks the player's push result. The player then
+    goes back to ROM USB. Exit 0: PASS. Outputs in OUT: peer.log, bluez.log,
+    files/, received/, cases.txt."""
+    from ..btpeer import oppreceiveair  # noqa: PLC0415
+    from ..targets.yp3 import Yp3  # noqa: PLC0415
+    from ..targets.yp3.checks import Checks, shell_boot  # noqa: PLC0415
+    t = ctx.t
+    assert isinstance(t, Yp3)
+    player = args.addr or t.conf.get("bt_address")
+    if not isinstance(player, str):
+        raise ConfigError(f"no --addr given and no [targets.{t.name}] bt_address (its BD_ADDR)")
+    if args.at >= args.big:
+        raise UsageError(f"--at {args.at} is not inside the big file ({args.big} bytes)")
+    elf = args.elf or t.default_elf
+    sh = t.shell(elf)
+
+    @contextmanager
+    def mounted() -> Generator[Path]:
+        with t.mass_storage(300, args.elf) as dev, card.mounted(dev) as mp:
+            yield mp
+    return oppreceiveair.main(
+        OppReceiveAirOptions(out=_out(ctx, args.out, "bt-oppreceive-air"), player=player,
+                             cases=args.case, size=args.size, big=args.big, at=args.at,
+                             pattern=args.pattern, to=args.to, channel=args.channel,
+                             verbose=args.verbose),
+        sh, mounted,
+        lambda: shell_boot(t, Checks(sh, usb_port=lambda: t.usb_port), elf, args.seconds))
 
 
 def pcsink_cmd(ctx: Context, args: Namespace) -> int:
@@ -667,6 +732,9 @@ command("bt-peer oppreceive", target=False, help="the simulator sends files to a
         help="the simulator cancels a file once N bytes of it went (an Abort must come)"),
     arg("--drop-at", type=_size, metavar="N",
         help="the computer loses the link once N bytes came (as out of range)"),
+    arg("--refuse-at", type=_size, metavar="N",
+        help="the computer refuses a file once N bytes of it came (Forbidden: the "
+        "simulator says failed)"),
     _HCI, _STACK,
     arg("--acl-rate", type=int, default=1000, metavar="KBIT", help="air rate that paces "
         "the computer's and controller A's ACL packets (0: at once; default 1000)"),
@@ -720,6 +788,48 @@ command("bt-peer oppsend", target={"yp3"}, needs={"shell"},
     arg("-v", "--verbose", action="store_true", help="debug log too"),
     _out_arg("bt-oppsend"),
 ])(oppsend_air_cmd)
+
+_CHANNEL = arg("--channel", type=_bounded(1, 30), default=9, metavar="N",
+               help="this PC's Object Push RFCOMM channel (1..30; default 9)")
+
+command("bt-peer pcreceive", target=False, help="this PC's adapter takes files by object "
+        "push (BlueZ, no obexd)", args=[
+    arg("--answer", choices=("yes", "no"), default="yes",
+        help="to each file (no: Forbidden at its offer; default yes)"),
+    arg("--refuse-at", type=_size, metavar="N",
+        help="refuse each file once N bytes of it came (Forbidden)"),
+    _CHANNEL,
+    arg("--seconds", type=float, default=0.0, metavar="S",
+        help="then stop (default 0: at Ctrl-C)"),
+    arg("-v", "--verbose", action="store_true", help="debug log too"),
+    _out_arg("bt-pcreceive"),
+])(pcreceive_cmd)
+
+command("bt-peer oppreceive", target={"yp3"}, needs={"shell", "storage"},
+        help="the player sends files to this PC's adapter (BlueZ); each case checked",
+        args=[
+    arg("case", nargs="*", choices=OPP_AIR_CASES, metavar="CASE",
+        help=f"{' '.join(OPP_AIR_CASES)} (default: all, in this order)"),
+    arg("--size", type=_size, default=300 << 10, metavar="SIZE",
+        help="the one file's bytes (default 300K)"),
+    arg("--big", type=_size, default=5 << 20, metavar="SIZE",
+        help="the big file's (default 5M)"),
+    arg("--at", type=_size, default=1 << 20, metavar="N",
+        help="refuse and cancel: N bytes into the big file (default 1M)"),
+    arg("--pattern", action="store_true",
+        help="the files hold a counter (each 32-bit little-endian word is its offset), not "
+        "random bytes: a damaged run tells where it came from"),
+    arg("--to", metavar="ADDR",
+        help="this PC's adapter (default: BlueZ's one powered adapter)"),
+    _CHANNEL, _TARGET_ADDR,
+    arg("--elf", type=Path,
+        help="the dev build to boot, as USB storage and with its shell (default "
+        "[targets.yp3] elf)"),
+    arg("--seconds", type=int, default=900,
+        help="its return time, should this run end without sending it back (default 900)"),
+    arg("-v", "--verbose", action="store_true", help="debug log too"),
+    _out_arg("bt-oppreceive-air"),
+])(oppreceive_air_cmd)
 
 command("bt-peer pcsink", target=False, help="this PC as the player's A2DP sink (BlueZ); "
         "analyse the stream", args=[

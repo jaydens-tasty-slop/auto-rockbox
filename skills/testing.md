@@ -356,12 +356,13 @@ with its area), gated by a feature when a player may lack what they need.
   (as "Send via Bluetooth" does once a device is picked, `send=ADDR>PATH`)
   to a virtual computer with an Object Push record and OBEX server. The
   `--make` files go into `simdisk/arb-oppreceive` (`--folder`: the folder
-  is sent, its files flat). The computer answers `--answer yes|no`, takes
-  packets up to `--max-packet`, may give a `--connection-id`, and loses
-  the link with `--drop-at N`; `--cancel-at N` cancels on the player's
-  progress screen. What the computer kept must be byte-identical, and each
-  file's result in the simulator's `bt-test: push` lines must match
-  (ok; declined; cancelled, with an Abort; lost or failed). No request
+  is sent, its files flat). The computer answers `--answer yes|no`,
+  refuses a file part way with `--refuse-at N`, takes packets up to
+  `--max-packet`, may give a `--connection-id`, and loses the link with
+  `--drop-at N`; `--cancel-at N` cancels on the player's progress screen.
+  What the computer kept must be byte-identical, and each file's result in
+  the simulator's `bt-test: push` lines must match (ok; declined;
+  cancelled, with an Abort; failed; lost or failed). No request
   may exceed the computer's largest packet. The computer keeps its files
   in OUT/received. With `--receiver-sim DIR` a second simulator receives
   instead, player to player: DIR is a build directory of its own
@@ -370,6 +371,20 @@ with its area), gated by a feature when a player may lack what they need.
   own `files=`, `--drop-at N` powers it off N bytes into a file, and what
   it saved in its `simdisk/Downloads` must be byte-identical. Give
   `--forget` so the two pair afresh.
+- **`pcreceive`** is this PC taking files through BlueZ with no obexd:
+  the system's Python (dbus-python) registers an Object Push profile on
+  `--channel` (BlueZ adds the SDP record; no pairing or authorization
+  asked) and hands each connection's socket to arb's OBEX server, which
+  takes, refuses (`--answer no`) or refuses part way (`--refuse-at`).
+  Files go to OUT/received with a line each (size, ms, KiB/s, SHA-256).
+  The profile goes when the run ends, Ctrl-C and errors too. `arb yp3
+  bt-peer oppreceive` is its scenario: the files go on the card over USB
+  mass storage, the dev build boots with its shell, and the player sends
+  each case with `bt stack send ADDR PATH` (the apps' own send minus the
+  device picker; `bt stack push` says how it went): one file, 5 MB, a
+  folder (each must hash as on the card), a decline, a refusal part way
+  (the player says failed) and a cancel (Left on the player once `--at`
+  bytes came: an Abort). The player must be paired with this PC.
 - **`pcsink`** and **`pcheadset`** use this PC's adapter against the
   player: the PC as an A2DP sink, or as a headset paging the player cycle
   after cycle. `arb yp3 bt-peer hid` is the HID device over the air.

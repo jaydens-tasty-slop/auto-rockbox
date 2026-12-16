@@ -16,7 +16,8 @@ import re
 import sys
 import time
 from argparse import Namespace
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -158,10 +159,11 @@ class Checks:
         return off
 
 
-def booted(t: Yp3, checks: Checks, steps: Iterable[str], elf: Path,
-           seconds: int) -> dict[str, bool]:
-    """CHECKS on ELF, booted from ROM USB with its modules and usb=1 to
-    return after SECONDS; the player goes back to ROM USB at the end"""
+@contextmanager
+def shell_boot(t: Yp3, checks: Checks, elf: Path, seconds: int) -> Generator[None]:
+    """ELF booted from ROM USB with its modules and usb=1 to return after
+    SECONDS, until its shell answers CHECKS; the player goes back to ROM USB
+    at the end"""
     req = Yp3Run(elf, seconds, usb=True, pushes=t.modules(elf))
     print("booting the dev build (the player must be in ROM USB)")
     t.to_rom()
@@ -173,7 +175,7 @@ def booted(t: Yp3, checks: Checks, steps: Iterable[str], elf: Path,
                 raise NoShell(f"no serial shell after the boot; `arb yp3 log` once the "
                               f"player is back in ROM USB ({seconds} s after it)")
             print("serial shell up")
-            return checks.run(steps)
+            yield
         finally:
             try:
                 t.to_rom(timeout=60)
@@ -182,6 +184,13 @@ def booted(t: Yp3, checks: Checks, steps: Iterable[str], elf: Path,
                       "unguarded", file=sys.stderr)
             else:
                 t.after_run(req, True)
+
+
+def booted(t: Yp3, checks: Checks, steps: Iterable[str], elf: Path,
+           seconds: int) -> dict[str, bool]:
+    """CHECKS on ELF, booted as shell_boot() does"""
+    with shell_boot(t, checks, elf, seconds):
+        return checks.run(steps)
 
 
 @command("checks", target={"yp3"}, needs={"shell"},

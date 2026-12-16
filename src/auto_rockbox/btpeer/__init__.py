@@ -9,12 +9,16 @@ the peer, run by Bumble's own host: an A2DP sink with an AVRCP controller
 both at once on controllers B and C (sinkhid.py, multipoint). The
 virtual controller is patched to behave like a real one and reports what a
 real controller would refuse. Over the air, this PC's adapter is the peer:
-an A2DP sink through BlueZ and the audio server (pcsink.py), or, driven by
-Bumble over raw USB, a headset that pages the player cycle after cycle
-(pcheadset.py) or an input device (hid.py).
+an A2DP sink through BlueZ and the audio server (pcsink.py), a file sender
+or receiver through BlueZ (oppair.py; pcreceive.py with bluez_opp.py, and
+the player's scenario oppreceiveair.py), or, driven by Bumble over raw USB,
+a headset that pages the player cycle after cycle (pcheadset.py) or an
+input device (hid.py).
 
 The Bumble modules need the optional dependency (`uv sync --extra bt`);
-options.py, hidkeys.py, sbc.py, media.py, analysis.py and pcsink.py do not.
+options.py, hidkeys.py, sbc.py, media.py, analysis.py, pcsink.py, oppair.py,
+pcreceive.py and oppreceiveair.py do not (bluez_opp.py runs on the system's
+Python, for its dbus-python).
 
 One PC has one adapter, and lending it to Bumble cuts every link BlueZ has
 on it, other runs' too. Two locks share it: RADIO, a lease, the right to

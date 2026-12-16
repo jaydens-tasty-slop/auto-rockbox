@@ -9,9 +9,10 @@ The files (--make, random or a counter pattern) go into a folder of their
 own in the simulator's simdisk; the simulator sends the one file there, or
 with folder the folder (send=ADDR>PATH), and may cancel a file once N bytes
 of it went (sendcancel=N). The computer answers each file (answer no:
-Forbidden to its first packet) and may lose the link once N bytes came
-(drop_at). The run ends when the simulator says its send ended, and judges:
-what the computer kept against what was sent (byte for byte), each file's
+Forbidden to its first packet; refuse_at: Forbidden once N bytes of it
+came) and may lose the link once N bytes came (drop_at). The run ends
+when the simulator says its send ended, and judges: what the computer
+kept against what was sent (byte for byte), each file's
 result in the simulator's push lines, the requests (none over the largest
 packet the computer takes, each with its ConnectionID if it gave one) and
 the HCI/L2CAP checks.
@@ -115,7 +116,8 @@ class Verdict:
 
 def whole_wanted(opts: OppReceiveOptions) -> bool:
     """Each file should arrive whole: taken, and nothing breaks it off"""
-    return opts.answer == "yes" and opts.cancel_at is None and opts.drop_at is None
+    return (opts.answer == "yes" and opts.cancel_at is None and opts.drop_at is None
+            and opts.refuse_at is None)
 
 
 def result_faults(opts: OppReceiveOptions, files: int, push: PushLog) -> list[str]:
@@ -127,6 +129,9 @@ def result_faults(opts: OppReceiveOptions, files: int, push: PushLog) -> list[st
     elif opts.cancel_at is not None:
         if "cancelled" not in results:
             return [f"results {results or 'none'}: none cancelled"]
+    elif opts.refuse_at is not None:
+        if "failed" not in results:
+            return [f"results {results or 'none'}: none failed"]
     elif opts.drop_at is not None:
         if not any(r in LOST for r in [*results, push.result]):
             return [f"results {results or 'none'} ({push.state} {push.result}): "
@@ -193,7 +198,8 @@ class Pc:
                                              address=opts.receiver_address)
         self.device.sdp_service_records = {OPP_RECORD: opp_record(OPP_RECORD, OPP_CHANNEL)}
         self.server = ObexServer(self.write, answer=opts.answer, max_packet=opts.max_packet,
-                                 connection_id=opts.connection_id, on_bytes=self.maybe_drop)
+                                 connection_id=opts.connection_id, on_bytes=self.maybe_drop,
+                                 refuse_at=opts.refuse_at)
         self.dlc: rfcomm.DLC | None = None
         self.dropped = False
         rfcomm.Server(self.device).listen(self.on_dlc, OPP_CHANNEL)

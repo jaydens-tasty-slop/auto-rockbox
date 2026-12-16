@@ -267,12 +267,47 @@ class OppReceiveOptions:
                                         # must carry it
     cancel_at: int | None = None    # the simulator cancels a file this far in
     drop_at: int | None = None      # the link is lost once this many body bytes are in
+    refuse_at: int | None = None    # the computer refuses a file once this many bytes came
     timeout: float = 120.0          # s: for the simulator's send to end
     keep: bool = False              # leave the files in simdisk
     forget: bool = False
     verbose: bool = False
     trace: bool = False
     receiver_sim: Path | None = None    # a second simulator receives, not the computer
+
+
+@dataclass
+class PcReceiveOptions:
+    """bt-peer pcreceive: this PC's adapter takes files by object push,
+    through BlueZ (no obexd)"""
+
+    out: Path
+    channel: int = 9                # its Object Push RFCOMM channel
+    answer: str = "yes"             # to each file: yes, no
+    refuse_at: int | None = None    # Forbidden once this many bytes of a file came
+    seconds: float = 0.0            # then it ends (0: at Ctrl-C)
+    verbose: bool = False
+
+
+# bt-peer oppreceive on a player: its cases, in the order they run
+OPP_AIR_CASES = ("one", "big", "folder", "decline", "refuse", "cancel")
+
+
+@dataclass
+class OppReceiveAirOptions:
+    """bt-peer oppreceive on a player: it sends files to this PC's adapter
+    (pcreceive's receiver), started on its dev shell"""
+
+    out: Path
+    player: str                     # its BD_ADDR: the connections must come from it
+    cases: list[str] = field(default_factory=list)
+    size: int = 300 << 10           # the one file's bytes
+    big: int = 5 << 20              # the big file's
+    at: int = 1 << 20               # refuse and cancel: this far into the big file
+    pattern: bool = False           # counter-pattern files (pattern_bytes()), not random
+    to: str | None = None           # this PC's adapter (default: BlueZ's one powered)
+    channel: int = 9
+    verbose: bool = False
 
 
 @dataclass
