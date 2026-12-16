@@ -15,6 +15,7 @@ HCI = "127.0.0.1:6402"                  # where the simulator looks for its cont
 STACK_ADDRESS = "F0:F0:F0:F0:F0:01"     # virtual controller A (the stack under test)
 SINK_ADDRESS = "F0:F0:F0:F0:F0:02"
 HID_ADDRESS = "F0:F0:F0:F0:F0:03"
+OPP_ADDRESS = "F0:F0:F0:F0:F0:04"
 
 # AVRCP passthrough keys of a sink run's --keys
 AVRCP_KEYS = ("play", "pause", "stop", "next", "previous", "volup", "voldown", "ffwd",
@@ -184,6 +185,33 @@ class SinkHidOptions:
     verbose: bool = False
     trace: bool = False
     buttons: SimButtons = field(default_factory=SimButtons)
+
+
+@dataclass
+class OppOptions:
+    """bt-peer oppsend: a virtual phone sending files to the stack's object
+    push server, the simulator started here; with sink beside a stream"""
+
+    out: Path
+    sim: Path                       # the simulator build directory
+    files: list[Path] = field(default_factory=list)
+    make: list[int] = field(default_factory=list)   # sizes of random files to send too
+    hci: str = HCI
+    stack: StackSettings = field(default_factory=StackSettings)
+    sender_address: str = OPP_ADDRESS
+    answer: str = "yes"             # the simulator's answer to each offer: yes, no, none
+    cancel_at: int | None = None    # the simulator cancels each file this far in
+    abort_at: int | None = None     # the phone aborts each file this far in
+    frame_size: int = 1000          # the RFCOMM N1 the phone asks for
+    discoverable: float = 120.0     # s: how long the simulator makes the stack so
+    sink: bool = False              # files beside the virtual sink's stream
+    sink_address: str = SINK_ADDRESS
+    expect_freq: float = 1000.0
+    timeout: float = 60.0           # to find the stack, for the stream to start
+    keep: bool = False              # leave the files received in simdisk/Downloads
+    forget: bool = False
+    verbose: bool = False
+    trace: bool = False
 
 
 @dataclass

@@ -1,8 +1,8 @@
 """`arb bt-peer`: test peers for Rockbox's own Bluetooth stack
 (auto_rockbox.btpeer): a virtual A2DP sink or HID device, or both at once,
-against the simulator, and this PC's adapter as a sink or a headset for a player; `arb
-yp3 bt-peer hid`: the adapter as an input device for a player on its dev
-shell.
+or a phone sending files, against the simulator, and this PC's adapter as a
+sink or a headset for a player; `arb yp3 bt-peer hid`: the adapter as an
+input device for a player on its dev shell.
 
     [targets.yp3]
     bt_address = "AA:BB:CC:DD:EE:FF"    # the player's BD_ADDR (yp3 bt-peer hid)
@@ -30,6 +30,7 @@ either.
 from __future__ import annotations
 
 import argparse
+import re
 from argparse import Namespace
 from collections.abc import Callable
 from contextlib import suppress
@@ -41,10 +42,12 @@ from ..btpeer.hidkeys import KINDS, SimButtons, keys_for
 from ..btpeer.options import (
     HCI,
     HID_ADDRESS,
+    OPP_ADDRESS,
     SINK_ADDRESS,
     STACK_ADDRESS,
     HeadsetOptions,
     HidOptions,
+    OppOptions,
     PcSinkOptions,
     SinkHidOptions,
     SinkOptions,
@@ -188,6 +191,49 @@ def sinkhid_cmd(ctx: Context, args: Namespace) -> int:
         pad_pages=args.pad_pages,
         timeout=args.timeout, forget=args.forget, verbose=args.verbose, trace=args.trace,
         buttons=_sim_buttons(ctx)))
+
+
+def _size(text: str) -> int:
+    """123, 300K, 5M (binary units)"""
+    m = re.fullmatch(r"(\d+)([KM]?)", text.strip().upper())
+    if not m:
+        raise argparse.ArgumentTypeError(f"{text!r}: bytes, or with K or M")
+    return int(m.group(1)) << {"": 0, "K": 10, "M": 20}[m.group(2)]
+
+
+def oppsend_cmd(ctx: Context, args: Namespace) -> int:
+    """A virtual phone (its own controller; controller A served as H4 over
+    TCP) sends files to the stack's object push server in the simulator,
+    which it starts in --sim: Bluetooth on and discoverable, each offer
+    answered --answer (none: its screen times out to No). The phone finds
+    the stack by inquiry, pages and pairs, looks up the Object Push channel
+    over SDP, opens it, connects OBEX and puts each file (FILE..., and
+    --make SIZE random ones), then disconnects. --cancel-at N: the
+    simulator cancels each file N bytes in; --abort-at N: the phone aborts
+    it. The files that should arrive must be whole in simdisk/Downloads
+    under the name the apps give them (" (1)" when taken); nothing may be
+    left of the others; the run deletes what it put there (--keep: not).
+    --sink: the virtual sink streams a 1 kHz tone first and the files go
+    beside it; the stream is judged as a sink run's. Prints the
+    throughput. Exit 0: PASS. Outputs in OUT: peer.log, sim.log,
+    files.txt, hci-stack.btsnoop, keys.json; with --sink stream.sbc,
+    stream.wav, sink/keys.json."""
+    need_bumble()
+    from ..btpeer import opp  # noqa: PLC0415
+    if not args.file and not args.make:
+        raise UsageError("nothing to send: give FILE... or --make SIZE")
+    if args.cancel_at is not None and args.answer != "yes":
+        raise UsageError("--cancel-at needs --answer yes")
+    for f in args.file:
+        if not f.is_file():
+            raise UsageError(f"{f}: no such file")
+    return opp.main(OppOptions(
+        out=_out(ctx, args.out, "bt-oppsend"), sim=args.sim, files=list(args.file),
+        make=args.make or [], hci=_hci(ctx, args.hci), stack=StackSettings(args.stack_address),
+        sender_address=args.sender_address, answer=args.answer, cancel_at=args.cancel_at,
+        abort_at=args.abort_at, frame_size=args.frame_size, discoverable=args.discoverable,
+        sink=args.sink, sink_address=args.sink_address, timeout=args.timeout, keep=args.keep,
+        forget=args.forget, verbose=args.verbose, trace=args.trace))
 
 
 def hid_air_cmd(ctx: Context, args: Namespace) -> int:
@@ -416,6 +462,37 @@ command("bt-peer sinkhid", target=False, help="virtual sink and HID device at on
     arg("--timeout", type=float, default=30.0, metavar="S", help="for each phase (default 30)"),
     _FORGET, _out_arg("bt-sinkhid"), *_LOGGING,
 ])(sinkhid_cmd)
+
+command("bt-peer oppsend", target=False, help="virtual phone sending files to the "
+        "simulator's object push server (OBEX)", args=[
+    arg("file", nargs="*", type=Path, metavar="FILE", help="files to send, in order"),
+    arg("--sim", type=Path, required=True, metavar="DIR",
+        help="the simulator build directory to start (its simdisk/.rockbox/bluetooth.dat "
+        "keeps pairings between runs; files arrive in simdisk/Downloads)"),
+    arg("--make", type=_size, action="append", metavar="SIZE",
+        help="also send a file of SIZE random bytes (123, 300K, 5M; the same bytes each "
+        "run, kept in OUT); may repeat"),
+    arg("--answer", choices=("yes", "no", "none"), default="yes",
+        help="the simulator's answer to each offer (none: its screen times out to No "
+        "after 30 s; default yes)"),
+    arg("--cancel-at", type=_size, metavar="N",
+        help="the simulator cancels each file once N bytes are in"),
+    arg("--abort-at", type=_size, metavar="N",
+        help="the phone aborts each file once it sent N bytes"),
+    arg("--frame-size", type=int, default=1000, metavar="N1",
+        help="the RFCOMM frame size the phone asks for (default 1000)"),
+    arg("--discoverable", type=float, default=120.0, metavar="S",
+        help="the simulator makes the stack discoverable for S s (default 120)"),
+    arg("--sink", action="store_true",
+        help="the virtual sink streams a tone from the simulator, the files go beside it"),
+    _HCI, _STACK,
+    arg("--sender-address", default=OPP_ADDRESS, help=f"the phone's (default {OPP_ADDRESS})"),
+    arg("--sink-address", default=SINK_ADDRESS, help=f"the sink's (default {SINK_ADDRESS})"),
+    arg("--timeout", type=float, default=60.0, metavar="S",
+        help="to find the stack, and for the stream to start (default 60)"),
+    arg("--keep", action="store_true", help="leave the files received in simdisk/Downloads"),
+    _FORGET, _out_arg("bt-oppsend"), *_LOGGING,
+])(oppsend_cmd)
 
 command("bt-peer hid", target={"yp3"}, needs={"shell"},
         help="this PC's adapter as a DualShock 4 or keyboard for the player", args=[

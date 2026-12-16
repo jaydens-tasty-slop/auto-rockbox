@@ -34,6 +34,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from bumble.host import Host
 from bumble.link import LocalLink
@@ -187,13 +188,14 @@ class Run:
             await asyncio.sleep(0.05)
 
 
-def ensure_tone(opts: SinkHidOptions) -> str:
-    """The tone's path in simdisk (made with ffmpeg if missing)"""
-    name = f"sinkhid-{opts.expect_freq:g}hz.mp3"
-    path = opts.sim / "simdisk" / name
+def ensure_tone(sim: Path, freq: float) -> str:
+    """The FREQ Hz tone's path in SIM's simdisk (made with ffmpeg if
+    missing)"""
+    name = f"sinkhid-{freq:g}hz.mp3"
+    path = sim / "simdisk" / name
     if not path.exists():
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
-                        "-i", f"sine=frequency={opts.expect_freq:g}:duration={TONE_S}:"
+                        "-i", f"sine=frequency={freq:g}:duration={TONE_S}:"
                         "sample_rate=44100", "-ac", "2", "-b:a", "128k", str(path)],
                        check=True, timeout=120)
     return "/" + name
@@ -272,7 +274,7 @@ async def run(opts: SinkHidOptions) -> int:
     sink.stack_server = server
     host, port = split_hci(opts.hci)
     await server.start(host, port)
-    tone = ensure_tone(opts)
+    tone = ensure_tone(opts.sim, opts.expect_freq)
     test = (f"on=2 scan connect={opts.sink_address} connect={opts.device_address}@"
             f"{opts.pad_at:g} disconnect={opts.device_address}@{opts.drop_at:g} "
             + ("" if opts.pad_pages else f"connect={opts.device_address}@{opts.back_at:g} "

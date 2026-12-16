@@ -317,6 +317,15 @@ with its area), gated by a feature when a player may lack what they need.
   page scan on while linked). A lost pad is not paged beside the sink
   (paging costs the stream gaps) but is when alone; a lost sink is paged
   again while the pad stays up.
+- **`oppsend`** is a phone sending files (OBEX object push) to the
+  simulator, which it starts discoverable; its test hook answers each
+  offer (`--answer`) or cancels a file half way (`--cancel-at`), the phone
+  may abort one (`--abort-at`). What reaches `simdisk/Downloads` must hash
+  the same under the name the apps give it, nothing may be left of the
+  rest; the run deletes what it put there. `--sink` sends beside a stream
+  and judges it as a sink run. The phone's controller is paced at the
+  stack's air rate, but the round trips are the host's: the throughput is
+  the stack's ceiling, not the radio's.
 - **`pcsink`** and **`pcheadset`** use this PC's adapter against the
   player: the PC as an A2DP sink, or as a headset paging the player cycle
   after cycle. `arb yp3 bt-peer hid` is the HID device over the air.

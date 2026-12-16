@@ -271,12 +271,19 @@ def start_sim(opts: HidOptions, port: int, test: str | None = None
             f.unlink()
     if opts.forget:
         (opts.sim / "simdisk/.rockbox/bluetooth.dat").unlink(missing_ok=True)
-    host, _ = split_hci(opts.hci)
+    return launch_sim(opts.sim, opts.out, opts.hci, port, test)
+
+
+def launch_sim(sim: Path, out: Path, hci_spec: str, port: int, test: str
+               ) -> subprocess.Popen[bytes]:
+    """The simulator in SIM with its HCI on PORT (at HCI_SPEC's host) and
+    its test words TEST ($ROCKBOX_BT_TEST); its output in OUT/sim.log"""
+    host, _ = split_hci(hci_spec)
     env = dict(os.environ, SDL_VIDEODRIVER="offscreen", SDL_AUDIODRIVER="dummy",
                ROCKBOX_BT_TEST=test, ROCKBOX_BT_HCI=f"{host or '127.0.0.1'}:{port}")
-    log.info('sim: starting %s/rockboxui, ROCKBOX_BT_TEST="%s"', opts.sim, test)
-    with (opts.out / "sim.log").open("w") as out:
-        return subprocess.Popen(["./rockboxui"], cwd=opts.sim, env=env, stdout=out,
+    log.info('sim: starting %s/rockboxui, ROCKBOX_BT_TEST="%s"', sim, test)
+    with (out / "sim.log").open("w") as log_file:
+        return subprocess.Popen(["./rockboxui"], cwd=sim, env=env, stdout=log_file,
                                 stderr=subprocess.STDOUT, start_new_session=True)
 
 
