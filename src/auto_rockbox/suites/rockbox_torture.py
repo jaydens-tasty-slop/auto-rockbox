@@ -172,6 +172,8 @@ CFGS = {
                      "selector type: bar (gradient)\nstatusbar: top\nui viewport: -\n"
                      "lang: /.rockbox/langs/english.lng\nroot menu order: -\n"
                      "speaker mode: auto\n",   # amp's "on" must not outlive a lost run
+    # the same main menu again mid-run (main_menu_check)
+    "t_menu.cfg": "root menu order: -\n",
 }
 # homeswipe, backswipe, pullswipe (TOUCH_GESTURES): Screen Transitions on,
 # the swipes drawn (Home and Back along with the finger, Now Playing dropping
@@ -1793,6 +1795,32 @@ class RockboxTorture(TortureSuite):
             self.tree = parse_menutree(self.sh("menutree", timeout=60))
         return self.tree
 
+    def main_menu_check(self) -> None:
+        """After random keys: they reach Settings > Main Menu (and its plugin,
+        a plugins step's pick), which hide or move the main menu's items, and
+        the card keeps that until the next boot's t_default.cfg; the walks by
+        index failed after it (TS28 night1215 437, 438: a monkey step hid
+        Recording and FM Radio). Items other than the boot's get the default
+        order again (t_menu.cfg) and a note. The list on screen is built on
+        entering the main menu, so the load is from its first item (any
+        screen but the main menu), then Home."""
+        if self.tree is None:
+            self.menu_tree()            # no walk since the boot: the reference is now
+            return
+        now = [n.name for n in parse_menutree(self.sh("menutree", timeout=60))
+               if "." not in n.path]
+        booted = [n.name for n in self.tree if "." not in n.path]
+        if now == booted:
+            return
+        self.note(f"the main menu had {len(now)} items ({', '.join(now)}): "
+                  f"back to its default order")
+        if not self.home():
+            return                      # booted again: t_default.cfg did it
+        self.keys("S 2500")
+        self.sh(f"cfg {self.card_path('t_menu.cfg')}")
+        if self.home() and (s := self.selection()) and s.count != len(booted):
+            self.fail(f"the main menu has {s.count} items after t_menu.cfg, not {len(booted)}")
+
     def usbcycle(self) -> None:
         """A simulated unplug and replug: the shell must come back"""
         with suppress(Lost):
@@ -3090,6 +3118,7 @@ def monkey(t: RockboxTorture) -> str:
     t.keys(script)
     t.keys("L L L L L")
     t.check_health(h)
+    t.main_menu_check()
     return script
 
 
@@ -3165,6 +3194,8 @@ def try_plugin(t: RockboxTorture, p: str) -> str:
             t.fail(f"did not exit (no way out with the player's keys: a keymap bug; "
                    f"{t.screen('plugin')})")
         t.boot()
+    else:
+        t.main_menu_check()
     return p
 
 

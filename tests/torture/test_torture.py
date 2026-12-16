@@ -564,6 +564,56 @@ def test_homeonce() -> None:
         assert any(c.startswith("cfg ") and c.endswith("t_base.cfg") for c in cmds)
 
 
+MAIN_NAMES = ("Files", "Database", "", "Settings", "Recording", "FM Radio", "Playlists",
+              "Plugins", "System", "Shortcuts")
+
+
+def main_menu_case(hidden: tuple[str, ...], restores: bool = True
+                   ) -> tuple[engine.Outcome, list[str]]:
+    """A monkey step whose random keys hid HIDDEN in the main menu (as
+    Settings > Main Menu does); t_menu.cfg brings them back if RESTORES"""
+    def tree(names: tuple[str, ...]) -> list[str]:
+        return [f"mt {i} V {n}" for i, n in enumerate(names)]
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        s.tree = rt.parse_menutree(tree(MAIN_NAMES))
+        shown: dict[str, tuple[str, ...]] = {"names": MAIN_NAMES}
+        answer = p.dev.answer
+
+        def reply(line: str) -> list[str]:
+            if line.startswith("keys ") and "S+" in line.split():
+                shown["names"] = tuple(n for n in MAIN_NAMES if n not in hidden)
+            if line == "menutree":
+                return tree(shown["names"])
+            if line.startswith("cfg ") and line.endswith("/t_menu.cfg") and restores:
+                shown["names"] = MAIN_NAMES
+            if line == "sel" and p.dev.act == rt.ACT_MAINMENU:
+                return [f"sel 0/{len(shown['names'])} draw 9 list 0100d384 | Rockbox | Files"]
+            return answer(line)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply), \
+                mock.patch.object(rt, "MONKEY_KEYS", ["S+"]), \
+                mock.patch.object(rt, "MONKEY_WEIGHTS", [1]):
+            outcome = step_outcome(s, "monkey")
+        return outcome, p.dev.sent[sent:]
+
+
+def test_main_menu_check() -> None:
+    """after random keys (monkey, plugins): a main menu that lost items gets
+    its default order back (t_menu.cfg, loaded off the main menu so its list
+    is built again by Home) with a note; one as booted is left alone; one
+    that stays short fails"""
+    outcome, cmds = main_menu_case(())
+    assert outcome.problems == [] and "main menu" not in outcome.note, outcome
+    assert not any(c.endswith("/t_menu.cfg") for c in cmds), cmds
+    outcome, cmds = main_menu_case(("Recording", "FM Radio"))
+    assert outcome.problems == [], outcome
+    assert "the main menu had 8 items" in outcome.note, outcome
+    load = next(i for i, c in enumerate(cmds) if c.endswith("/t_menu.cfg"))
+    assert "keys S 2500" in cmds[:load] and "keys UL 500 UL 500" in cmds[load:], cmds
+    outcome, _ = main_menu_case(("Recording",), restores=False)
+    assert outcome.problems == ["the main menu has 9 items after t_menu.cfg, not 10"], outcome
+
+
 DEBUG_LIST = ("View OS stacks", "View battery", "Screendump", "View buffering thread")
 
 
