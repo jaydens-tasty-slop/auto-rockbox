@@ -8,7 +8,8 @@ The pad scenarios press the T28M's three keys (button-target.h: TS28_PAD, the
 TS28's keymap-ts28.c, so the TS28's key map): the volume keys move in lists,
 Power held goes Home (its tap locks the screen), Back is the stroke in from
 the left, Play selects, M opens the context menu; on Now Playing and the
-radio a volume press skips or tunes.
+radio a volume press skips or tunes. On the vanilla build (no swipes) Back
+is a tap on the list's title or Now Playing's top strip (keys()).
 Config: as Yp3Torture's ([targets.yp3t28m] menu_coverage, heap_floor for
 `heapfloor`, bt_address).
 
@@ -68,6 +69,13 @@ class Yp3T28mTorture(Yp3Torture):
     # the stroke in from the left (keys()), in Now Playing too
     wps_back_key: ClassVar[str] = ""
     power_key: ClassVar[str] = "B"
+    # The vanilla build's Back, without the stroke: a tap on the list's
+    # title, under the status bar (apps/gui/bitmap/list.c: ACTION_STD_CANCEL),
+    # which on Now Playing is in its skin's top strip, Browse
+    # (cabbiev2.240x320x16.yp3t28m.wps: %T(0,0,240,45,browse); the failsafe
+    # and default skins have no regions: Home alone leaves them). Board,
+    # 12/16: System -> the main menu; cabbiev2's Now Playing left
+    title_tap: ClassVar[str] = "@120:20"
     lcd_dpi: ClassVar[int | None] = 143     # config/yp3t28m.h
     key_map: ClassVar[Mapping[str, str]] = Ts28Torture.key_map
     # No database (config/yp3.h leaves HAVE_TAGCACHE out of the T28M for
@@ -82,14 +90,22 @@ class Yp3T28mTorture(Yp3Torture):
         super().__init__(target, image, **kw)
 
     def keys(self, script: str, playing: bool = False) -> None:
-        """As the base's, but Back (L, L+, L*) outside a plugin is the stroke
-        in from the left where Power's tap locks the screen (health's
-        `locked`, HAVE_KEYLOCK_SCREEN_OFF); a plugin keeps Power as Back. A
-        plugin opened or left within SCRIPT keeps the first state's Back."""
+        """As the base's, but Back (L, L+, L*; not on a PLAYING screen, where
+        Left skips or tunes) outside a plugin, where Power's tap locks the
+        screen (health's `locked`, HAVE_KEYLOCK_SCREEN_OFF), is the stroke in
+        from the left, on the vanilla build the title's tap; with a yes/no up
+        (one shown this step), which takes neither, Down: any key but Play is
+        its No (yesno.c). A plugin keeps Power as Back. A plugin opened or
+        left within SCRIPT keeps the first state's Back."""
         tokens = script.split()
-        if TOUCH_GESTURES in self.features and any(t.rstrip(SUFFIXES) == "L" for t in tokens):
+        if not playing and any(t.rstrip(SUFFIXES) == "L" for t in tokens):
             h = self.health()
             if "locked" in h.fields and h.fields.get("plugin", "-") == "-":
-                script = " ".join(self.back_swipe if t.rstrip(SUFFIXES) == "L" else t
-                                  for t in tokens)
+                if any(kind == "yesno" for kind, _ in self.msgs()):
+                    back = "D"
+                elif TOUCH_GESTURES in self.features:
+                    back = self.back_swipe
+                else:
+                    back = self.title_tap
+                script = " ".join(back if t.rstrip(SUFFIXES) == "L" else t for t in tokens)
         super().keys(script, playing)

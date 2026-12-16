@@ -124,18 +124,29 @@ def test_swipes() -> None:
 
 def test_back_outside_a_plugin() -> None:
     """Back (L) is the stroke in from the left in the core's screens of a
-    build whose Power tap locks; in a plugin, or in a build without the
-    lock, it stays Power (B)"""
-    def sent(health: str, script: str) -> list[str]:
+    build whose Power tap locks, on the vanilla build the title's tap, and
+    with a yes/no shown Down (its No); in a plugin, or in a build without
+    the lock, it stays Power (B); on a playing screen Left skips (Vol-)"""
+    def sent(health: str, script: str, vanilla: bool = False, playing: bool = False,
+             msgs: list[tuple[str, str]] | None = None) -> list[str]:
         s = _suite()
+        if vanilla:
+            s.features = s.features - {rt.TOUCH_GESTURES, rt.HOME_ANYWHERE}
         lines: list[str] = []
         h = gen.parse_health([health], ("plugin",))
         with mock.patch.object(s, "health", return_value=h), \
+                mock.patch.object(s, "msgs", return_value=msgs or []), \
                 mock.patch.object(s, "sh", side_effect=lambda line, timeout=0: lines.append(line)):
-            s.keys(script)
+            s.keys(script, playing)
         return lines
     core = "health up 5 s act 1 plugin - locked 0 lit 1"
     back = Yp3T28mTorture.back_swipe
+    tap = Yp3T28mTorture.title_tap
     assert sent(core, "D L 500 L+") == [f"keys v {back} 500 {back}"]
     assert sent("health up 5 s act 8 plugin snake.rock locked 0 lit 1", "L") == ["keys B"]
     assert sent("health up 5 s act 1 plugin -", "L") == ["keys B"]
+    assert sent(core, "D L 500 L+", vanilla=True) == [f"keys v {tap} 500 {tap}"]
+    for vanilla in (False, True):
+        assert sent(core, "L 800", vanilla=vanilla, msgs=[("yesno", "Save Changes?")]) == \
+            ["keys v 800"]
+    assert sent("health up 5 s act 2 plugin - locked 0 lit 1", "L", playing=True) == ["keys v"]
