@@ -229,6 +229,7 @@ def test_judge_what_a_receiving_simulator_saved() -> None:
                                answer="no")
         v = judge_sim(no, src, rx, parse_push("bt-test: push none declined 1 0/0"), alone)
         assert v.reasons == ["f.bin: saved, though not sent whole"]
+        rx.stop()
 
 
 def test_where_a_receiving_simulator_saves() -> None:
@@ -249,6 +250,7 @@ def test_where_a_receiving_simulator_saves() -> None:
             opts = OppReceiveOptions(out=root / "out", sim=root, receiver_sim=root / "rx",
                                      save_to=save_to)
             rx = SimReceiver(opts, root / "rx", LocalLink(), Tally())
+            rx.stop()                   # its btsnoop file closed
             assert rx.place(sent, deep) == root / where, (save_to, sent)
 
 
