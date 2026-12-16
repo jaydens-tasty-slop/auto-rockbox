@@ -210,6 +210,21 @@ class TestPage(AimTest):
         with self.assertRaises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(url + "frame.png")
         assert e.exception.code == 404, "no frame published yet"
+        port = httpd.server_address[1]
+        for refused in (urllib.request.Request(url + "state.json",
+                                               headers={"Host": f"rebound.example:{port}"}),
+                        urllib.request.Request(url + "set", method="POST",
+                                               headers={"Origin": "http://other.example"},
+                                               data=b'{"name": "brightness", "value": 1}')):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(refused)
+            assert e.exception.code == 403, refused.full_url
+        assert self.cam.v["brightness"] == 99, "another site's POST set nothing"
+        same = urllib.request.Request(f"http://localhost:{port}/set", method="POST",
+                                      headers={"Origin": f"http://localhost:{port}"},
+                                      data=b'{"name": "brightness", "value": 98}')
+        with urllib.request.urlopen(same) as r:
+            assert "brightness 98" in json.load(r)["message"]
 
 
 class TestPublisher(unittest.TestCase):

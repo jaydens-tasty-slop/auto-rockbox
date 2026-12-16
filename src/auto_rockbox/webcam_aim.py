@@ -241,9 +241,21 @@ class Aim:
 # ---------------------------------------------------------------- the page
 
 def make_server(aim: Aim, port: int) -> http.server.ThreadingHTTPServer:
-    """The page on 127.0.0.1:PORT (0: any free port)"""
+    """The page on 127.0.0.1:PORT (0: any free port), for this PC's browser
+    on the page alone: another Host is a DNS rebinding, a POST from another
+    Origin another site's form or script (either could set the camera or
+    rewrite the workspace's [webcam])"""
+    ours: set[str] = set()                  # Host values: 127.0.0.1:PORT, localhost:PORT
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        def _ours(self, post: bool) -> bool:
+            origin = self.headers.get("Origin")
+            if self.headers.get("Host") in ours and not (
+                    post and origin is not None and origin.removeprefix("http://") not in ours):
+                return True
+            self._json(403, {"message": "only this PC's browser on this page"})
+            return False
+
         def _send(self, code: int, body: bytes, kind: str) -> None:
             self.send_response(code)
             self.send_header("Content-Type", kind)
@@ -256,6 +268,8 @@ def make_server(aim: Aim, port: int) -> http.server.ThreadingHTTPServer:
             self._send(code, json.dumps(data).encode(), "application/json")
 
         def do_GET(self) -> None:
+            if not self._ours(post=False):
+                return
             path = self.path.split("?")[0]
             if path == "/":
                 self._send(200, PAGE.encode(), "text/html; charset=utf-8")
@@ -270,6 +284,8 @@ def make_server(aim: Aim, port: int) -> http.server.ThreadingHTTPServer:
                 self._json(404, {"message": "no such page"})
 
         def do_POST(self) -> None:
+            if not self._ours(post=True):
+                return
             try:
                 req = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))
                                  or b"{}")
@@ -292,7 +308,9 @@ def make_server(aim: Aim, port: int) -> http.server.ThreadingHTTPServer:
         def log_message(self, format: str, *args: Any) -> None:
             pass
 
-    return http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    ours.update(f"{host}:{httpd.server_address[1]}" for host in ("127.0.0.1", "localhost"))
+    return httpd
 
 
 def serve(aim: Aim, port: int, minutes: float, echo: Callable[[str], object] = print,
