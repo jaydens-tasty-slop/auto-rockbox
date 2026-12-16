@@ -118,7 +118,7 @@ How to fill it in:
 
 - [ ] product.ui Menus, file browser, settings, playback, games and a writable card work by hand
   evidence:
-- [ ] product.resets On the release build (no dev return), the reset pin and a watchdog reset after a hang each end in a normal boot or a power-off, on battery and on USB: never recovery mode, never a player that won't start without the host (dev builds hide this: their returns go to recovery anyway)
+- [ ] product.resets On the release build (no dev return), the reset pin ends in a normal boot or a power-off and a watchdog reset after a hang in a power-off (release.failsafe), on battery and on USB: never recovery mode, never a player that won't start without the host (dev builds hide this: their returns go to recovery anyway)
   evidence:
 - [ ] product.no-card A boot with no card, or one it can't read, says so on the screen and waits for a card or powers off: never a panic, a hang or recovery mode; tried on battery and on USB, then a normal boot with the card back (n/a when the player's files are in internal storage)
   evidence:
@@ -142,6 +142,8 @@ How to fill it in:
 - [ ] release.torture At least 50 h of torture over three seeds or more, one run of 12 h or more, and 8 h of soak on the candidate
   evidence:
 - [ ] release.recovery Recovery by hand from the release build, the rescue stub's rules, the way back to stock, the boot chain byte-identical to the backup
+  evidence:
+- [ ] release.failsafe In the release build a hang, panic or watchdog bite ends in a real power-off, on battery and on USB: never recovery (download) mode, never a reboot loop; recovery mode only on purpose, by a menu entry or a key chord. Tried with a hang and a panic built into an otherwise release build, on battery and with USB in, then a normal power-on
   evidence:
 - [ ] release.audit The code quality audit by a reviewer who did not write the code; every finding fixed or in the backlog
   evidence:

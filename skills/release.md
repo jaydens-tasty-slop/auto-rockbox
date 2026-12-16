@@ -101,13 +101,15 @@ Each Rockbox run must show all of these:
       card that has never seen Rockbox.
 - [ ] An upgrade over the previous release keeps settings, playlists and the
       database. A settings reset works.
-- [ ] A hang or crash in the release build ends in a reboot or power-off,
-      not a dead player that needs the battery to run flat (recovery
-      watchdog policy for release builds, tested with `hang`/`crash` from
-      the dev build of the same commit). Recovery mode only with USB power
-      in (bring-up.md): on battery, a crash must reboot, never leave the
-      player dark in a recovery mode with no timeout. Test it with the
-      crash armed and USB pulled before it fires.
+- [ ] **A hang, panic or watchdog bite in the release build ends in a
+      real power-off**, on battery and with USB in: never recovery
+      (download) mode, which looks dead and drains the cell, and never a
+      reboot loop. Recovery mode stays reachable only on purpose: the debug
+      menu entry and the key rule. Test it with a hang and a panic built
+      into an otherwise release build (a dev build's returns go to recovery
+      and hide this path), on battery and with USB in, then a normal
+      power-on. An installer that judges a new build by where the player
+      lands must still tell a build that powers off from a good one.
 
 ### Power and charging
 

@@ -158,7 +158,10 @@ and a fix on one player reads as done for the other.
   reboots the firmware instead, which the user can see, and the firmware's
   low-battery power-off stays in charge. A dev build's timed return waits
   for USB power too. Test it with a crash armed and USB pulled before it
-  fires: the firmware must come back by itself.
+  fires: the firmware must come back by itself. A release build goes
+  further: a hang, panic or watchdog bite powers the player off, with USB
+  in too, so it never drains the cell or loops through reboots; recovery
+  mode only on purpose, by the menu entry or the key rule (release.md).
 - **Know your charger.** Boot ROM USB modes often leave the charger on with
   nobody supervising it. A player left in that mode for hours goes far past
   a normal full charge. Find the charge enable bit early, and make the host
