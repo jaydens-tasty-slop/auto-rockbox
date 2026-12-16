@@ -16,7 +16,10 @@ from contextlib import contextmanager
 from functools import cached_property
 from pathlib import Path
 
-from ...elf import Symbolizer
+from PIL.Image import Image
+
+from ... import fb
+from ...elf import Elf, Symbolizer
 from ...registry import register_target
 from ...target import Battery, Lcd, RunRequest, Target
 from ...usbport import Port
@@ -25,6 +28,8 @@ from ..yp3.retained import Names, decode_log
 from .image import DEV_CONFIG, FIRM, dev_image
 from .power import CHARGE_LIMIT_MV, guard
 from .rom import ROM_SERIAL, Op, Rom, build_payload, guard_code, wait_rom
+
+FB_SYMBOL = "lcd_static_framebuffer"    # Rockbox's framebuffer
 
 
 @register_target
@@ -48,8 +53,8 @@ class Yp4(Target):
 
     name = "yp4"
     summary = "SL6806, 4 MiB NOR, 2\" panel; boot ROM download mode 301a:2800 (bring-up)"
-    capabilities = frozenset({"battery"})
-    lcd = Lcd(240, 296)             # the manual's figure; to be read from the panel
+    capabilities = frozenset({"battery", "framebuffer"})
+    lcd = Lcd(240, 296)             # the panel's 240x296 (Y4-F-0025, on camera 2026-12-15)
     key_letters = "UDLRS"
     rom_serial = ROM_SERIAL
 
@@ -132,6 +137,13 @@ class Yp4(Target):
     def _guard(self, stop: bool) -> Battery:
         return guard(self._transport, self.conf.integer("charge_limit_mv", CHARGE_LIMIT_MV),
                      self.battery_log, stop)
+
+    def read_framebuffer(self, elf: Path | None) -> Image:
+        """Rockbox's framebuffer from SRAM, which the watchdog's reset keeps"""
+        elf = elf or self._elf or self.default_elf
+        raw = self._transport.read_ram(Elf(elf).address(FB_SYMBOL),
+                                       2 * self.lcd.width * self.lcd.height)
+        return fb.decode(raw, self.lcd)
 
     def read_log(self, elf: Path | None = None) -> str:
         retained = self._retained
