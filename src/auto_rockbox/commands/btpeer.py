@@ -719,7 +719,8 @@ command("bt-peer oppreceive", target=False, help="the simulator sends files to a
         "kept in OUT); may repeat, with --folder"),
     _PATTERN,
     arg("--folder", action="store_true",
-        help="send the files' folder (its files, flat), not the one file"),
+        help="send the files' folder (the second file a folder down, the third two), "
+        "not the one file"),
     arg("--squeeze", type=_size, default=0, metavar="N",
         help="the simulator holds N bytes of buflib from boot (less memory to send with)"),
     arg("--answer", choices=("yes", "no"), default="yes",

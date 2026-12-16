@@ -220,7 +220,7 @@ class FakePlayer:
 
     def send(self, path: str) -> None:
         local = self.card / path.lstrip("/")
-        files = sorted(p for p in local.iterdir() if p.is_file()) if local.is_dir() else [local]
+        files = sorted(p for p in local.rglob("*") if p.is_file()) if local.is_dir() else [local]
         self.result, self.files = "ok", 0
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.connect(str(self.bluez))
@@ -592,7 +592,8 @@ def test_the_files_go_on_the_card_alone() -> None:
         oppreceiveair.stage(tmp / "card", sources)
         root = tmp / "card" / oppreceiveair.CARD_DIR
         assert sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()) == [
-            "big.bin", "folder/a.bin", "folder/b.bin", "folder/c.bin", "one.bin"]
+            "big.bin", "folder/a.bin", "folder/sub/b.bin", "folder/sub/deeper/c.bin", "one.bin"]
+        assert (root / "folder" / oppreceiveair.FOLDER_EMPTY).is_dir()
         assert [(c.name, c.path, c.want) for c in cases] == [
             ("folder", "/arb-oppreceive/folder", "ok"),
             ("cancel", "/arb-oppreceive/big.bin", "cancelled")]

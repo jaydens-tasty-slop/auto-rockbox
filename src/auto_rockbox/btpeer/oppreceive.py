@@ -7,7 +7,9 @@ the stack's own) and an OBEX server on that channel (ObexServer).
 
 The files (--make, random or a counter pattern) go into a folder of their
 own in the simulator's simdisk; the simulator sends the one file there, or
-with folder the folder (send=ADDR>PATH), and may cancel a file once N bytes
+with folder the folder (send=ADDR>PATH): its files and its folders', the
+second file a folder down, the third two (SUBDIRS, in turn), beside an
+empty folder; they arrive side by side. It may cancel a file once N bytes
 of it went (sendcancel=N). The computer answers each file (answer no:
 Forbidden to its first packet; refuse_at: Forbidden once N bytes of it
 came) and may lose the link once N bytes came (drop_at). The run ends
@@ -64,6 +66,8 @@ OPP_VERSION = 0x0102            # Object Push profile 1.2
 SUPPORTED_FORMATS = 0x0303      # attribute: the formats it takes
 ANY_FORMAT = 0xFF               # ...any type of object
 SIM_DIR = "arb-oppreceive"      # the files to send, in simdisk
+SUBDIRS = ("", "sub/", "sub/deeper/")   # with folder: file i's, in SIM_DIR (i mod 3)
+EMPTY_DIR = "empty"             # ...and a folder with no files, passed over
 POLL_S = 0.25                   # for the simulator's lines
 LOST = ("lost", "failed")       # a link lost mid-file, as the simulator may say it
 FILE_LINE = re.compile(r"^bt-test: file (\d+) (\w+) (\d+)/\d+ ?(.*)$", re.MULTILINE)
@@ -335,19 +339,23 @@ class Run:
         self.server = StackHciServer(link, opts.stack, tally, opts.out / "hci-stack.btsnoop")
         self.dir = opts.sim / "simdisk" / SIM_DIR
         made = [make_file(opts.out, size, opts.pattern) for size in opts.make]
-        self.sources = [Source(p, f"/{SIM_DIR}/{p.name}") for p in made]
+        self.sources = [Source(p, f"/{SIM_DIR}/{SUBDIRS[i % len(SUBDIRS)] if opts.folder else ''}"
+                                  f"{p.name}") for i, p in enumerate(made)]
         self.target = f"/{SIM_DIR}" if opts.folder else self.sources[0].sim_path
         self.push = PushLog()
 
     def stage(self) -> None:
         """The files into a folder of their own in simdisk, nothing else
-        there; none of them in the receiving simulator's Downloads"""
-        self.dir.mkdir(parents=True, exist_ok=True)
-        for p in self.dir.iterdir():
-            if p.is_file():
-                p.unlink()
+        there (with folder, an empty folder too); none of them in the
+        receiving simulator's Downloads"""
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.dir.mkdir(parents=True)
+        if self.opts.folder:
+            (self.dir / EMPTY_DIR).mkdir()
         for s in self.sources:
-            shutil.copyfile(s.path, self.dir / s.name)
+            dest = self.dir / s.sim_path.removeprefix(f"/{SIM_DIR}/")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(s.path, dest)
         self.clear_received()
 
     def clear_received(self) -> None:

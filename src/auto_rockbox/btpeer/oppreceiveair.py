@@ -12,7 +12,9 @@ one boot:
 
     one      a file (size), taken: it must arrive whole
     big      a 5 MiB file (big), taken: whole; its KiB/s is the throughput
-    folder   a folder of three files, sent flat: each whole
+    folder   a folder of three files, two of them in its folders (one and
+             two levels down) beside an empty one: each whole (they come
+             side by side: object push carries names, not folders)
     decline  the one file, refused at its offer: the player says declined
     refuse   the big file, refused once `at` bytes of it came: failed
     cancel   the big file, cancelled on the player (Left, its Cancel key,
@@ -50,7 +52,8 @@ from .pcreceive import Link, Policy, Receiver, file_line
 
 CARD_DIR = "arb-oppreceive"     # the files' folder on the card
 FOLDER = "folder"               # ...and the folder case's, in it
-FOLDER_SIZES = (100, 64 << 10, 200 << 10)
+FOLDER_FILES = (("a.bin", 100), ("sub/b.bin", 64 << 10), ("sub/deeper/c.bin", 200 << 10))
+FOLDER_EMPTY = "empty"          # a folder in it with no files, passed over
 CANCEL_KEY = "L"                # dev shell key script: Left, Cancel on the progress screen
 POLL_S = 0.5                    # the player's push status, while it sends
 WATCH_S = 0.05                  # the bytes in here, for a cancel
@@ -127,7 +130,7 @@ def plan(opts: OppReceiveAirOptions) -> tuple[list[Source], list[Case]]:
         path = make_file(files, size, opts.pattern)
         return Source(path, rel, size, hashlib.sha256(path.read_bytes()).hexdigest())
     one, big = source("one.bin", opts.size), source("big.bin", opts.big)
-    folder = [source(f"{FOLDER}/{c}.bin", n) for c, n in zip("abc", FOLDER_SIZES, strict=True)]
+    folder = [source(f"{FOLDER}/{rel}", n) for rel, n in FOLDER_FILES]
 
     def card(rel: str) -> str:
         return f"/{CARD_DIR}/{rel}"
@@ -143,10 +146,12 @@ def plan(opts: OppReceiveAirOptions) -> tuple[list[Source], list[Case]]:
 
 
 def stage(mp: Path, sources: list[Source]) -> None:
-    """SOURCES into the card (mounted at MP) in CARD_DIR, nothing else there"""
+    """SOURCES into the card (mounted at MP) in CARD_DIR, nothing else there
+    but the folder case's empty folder"""
     root = mp / CARD_DIR
     if root.is_dir():
         shutil.rmtree(root)
+    (root / FOLDER / FOLDER_EMPTY).mkdir(parents=True)
     for s in sources:
         dest = root / s.rel
         dest.parent.mkdir(parents=True, exist_ok=True)
