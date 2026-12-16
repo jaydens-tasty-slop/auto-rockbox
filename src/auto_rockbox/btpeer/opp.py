@@ -404,8 +404,8 @@ class Run:
             words.append(f"shutdown={o.shutdown_at}")
         if o.squeeze:
             words.append(f"squeeze={o.squeeze}")
-        if o.auto_accept:
-            words.append("autoaccept=on")
+        # either way: the simulator saves the setting with the others
+        words.append("autoaccept=on" if o.auto_accept else "autoaccept=off")
         if self.stream:
             words = ["scan", f"connect={o.sink_address}",
                      f"play={ensure_tone(o.sim, o.expect_freq)}", *words]
