@@ -53,6 +53,16 @@ def connected(addr: str) -> bool | None:
     return None if r is None else "\tConnected: yes" in r.stdout
 
 
+def drop(addr: str) -> bool:
+    """ADDR's link cut from this PC, if BlueZ has one; whether it had. A
+    player that goes to its ROM, or hangs, linked leaves the link to die
+    on this side, which blocked a shared adapter ~18 min (2026-12-16)."""
+    if not connected(addr):
+        return False
+    _run(["bluetoothctl", "disconnect", addr], 30)
+    return True
+
+
 def known(addr: str) -> bool:
     """Whether BlueZ has seen ADDR (a scan found it, or it is paired)"""
     r = _run(["bluetoothctl", "info", addr], 20)

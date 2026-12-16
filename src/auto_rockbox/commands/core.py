@@ -8,6 +8,7 @@ from argparse import Namespace
 from pathlib import Path
 
 from .. import fb, registry
+from ..bt import bluez
 from ..errors import UsageError
 from ..recovery_request import RecoveryRequestError, request_recovery
 from ..registry import Context, arg, command
@@ -79,9 +80,22 @@ def keys_cmd(ctx: Context, args: Namespace) -> int:
     return 0
 
 
+ROM_LINES = ("rom", "!rom")      # the dev shell's ways back to the loader
+
+
+def drop_bt(ctx: Context) -> None:
+    """The player's Bluetooth link to this PC ([targets.NAME] bt_address)
+    cut before it leaves for its loader: left to die, a link blocked this
+    PC's adapter ~18 min for every player on it (2026-12-16)"""
+    if (addr := ctx.t.conf.get("bt_address")) and bluez.drop(addr):
+        print(f"disconnected {addr} from this PC's Bluetooth first")
+
+
 @command("sh", help="one dev shell command on the running player", needs={"shell"},
          args=[arg("line", nargs="+"), arg("--timeout", type=float, default=120.0)])
 def sh(ctx: Context, args: Namespace) -> int:
+    if args.line[0] in ROM_LINES:
+        drop_bt(ctx)
     reply = ctx.t.shell()(" ".join(args.line), args.timeout, echo=print)
     if reply.timed_out:
         print("timeout", file=sys.stderr)
@@ -96,6 +110,7 @@ def recovery(ctx: Context, args: Namespace) -> int:
     if t.usb_product is None:
         print(f"{t.name}: no USB product ID for the dev build", file=sys.stderr)
         return 1
+    drop_bt(ctx)
     try:
         request_recovery(t.usb_product, port=t.usb_port)
     except RecoveryRequestError as e:

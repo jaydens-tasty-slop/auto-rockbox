@@ -1142,6 +1142,12 @@ class RockboxTorture(TortureSuite):
             self.radio.__exit__(None, None, None)
             self.radio = None
 
+    def drop_links(self) -> None:
+        """The player's BlueZ link, disconnected from this PC: the player can
+        no longer answer for it (a hang, a power-off) or is about to go"""
+        if self.pc and self.pc.connected():
+            self.pc.disconnect()
+
     def use_adapter(self) -> None:
         """The adapter's use lock shared, for the run: a lend in another run
         holds it exclusive for a Bumble step's length"""

@@ -20,6 +20,7 @@ from functools import cached_property
 from pathlib import Path
 
 from ... import card
+from ...bt import bluez
 from ...elf import Elf, Symbolizer
 from ...recovery_request import RecoveryRequestError, answers_request, request_recovery
 from ...registry import register_target
@@ -165,7 +166,9 @@ class Yp3(Target):
     def to_rom(self, timeout: float = 120) -> Port:
         """Into ROM USB: a running dev build is asked through its shell (`rom`,
         `!rom` while a command blocks the shell); else waits for a run's return
-        or Down+RESET"""
+        or Down+RESET. Its Bluetooth link to this PC goes first (bluez.drop)."""
+        if addr := self.conf.get("bt_address"):
+            bluez.drop(addr)
         sh = self.shell()
         if sh.tty() and "busy" in sh("rom", timeout=30).text:
             sh("!rom", timeout=30)

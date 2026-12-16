@@ -433,8 +433,10 @@ class TortureSuite(Suite):
 
     def expect_return(self, line: str, why: str) -> None:
         """The step sends the player back to the host on purpose: a return
-        whose records hold LINE is no failure, and WHY names it"""
+        whose records hold LINE is no failure, and WHY names it. Its links
+        to this PC go first (drop_links)."""
         self.expecting = (line, why)
+        self.drop_links()
 
     def skip(self, why: str) -> str:
         """The step's note when it had nothing to test: `return t.skip(why)`"""
@@ -597,7 +599,9 @@ class TortureSuite(Suite):
     def collect(self, e: Lost) -> tuple[str, bool]:
         """After a lost reply: the player back on the host and what it left
         in crash-N.txt; the step's problem (or note), and whether the target
-        expected that return"""
+        expected that return. Its links to this PC are cut at once: a player
+        that hung or went by itself left them dead (drop_links)."""
+        self.drop_links()
         home = self.wait_host(RETURN_WAIT_S) or self.back_to_host(ASK_WAIT_S)
         if home:
             try:
@@ -667,10 +671,18 @@ class TortureSuite(Suite):
         return self.target.wait_return(time.monotonic() + timeout, lambda: None)
 
     def back_to_host(self, timeout: float) -> bool:
-        """Asks a running player back to the host"""
+        """Asks a running player back to the host, its links to this PC cut
+        first (drop_links)"""
+        self.drop_links()
         with suppress(Lost):
             self.reply("!rom", 10)
         return self.wait_host(timeout)
+
+    def drop_links(self) -> None:
+        """Before the player goes back to the host, on purpose or not: its
+        radio links to this PC, cut from this PC. A link left to die with
+        the player blocked a shared adapter for ~18 min (a T28M sent to its
+        ROM linked, 2026-12-16)."""
 
     def records(self) -> Records:
         """What a player back on the host left (the caller holds the lock)"""

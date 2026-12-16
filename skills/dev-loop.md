@@ -72,7 +72,10 @@ A player linked to the host's Bluetooth adapter drops its radio without
 a disconnect when it resets into its loader, and the host holds the dead
 link until supervision times out: once that stalled the adapter (no scan
 enable) for 18 minutes. Unlink it first (`bluetoothctl disconnect ADDR`,
-or the player's `bt stack off`), then send it to the loader.
+or the player's `bt stack off`), then send it to the loader. arb does
+this itself for a target with `bt_address` set: `sh rom`, `sh !rom`,
+`recovery`, the YP3's way to its ROM, and a torture's returns (a step's
+planned one, `!rom`, and at once after a lost reply, a hang or crash).
 
 ## Reading results
 

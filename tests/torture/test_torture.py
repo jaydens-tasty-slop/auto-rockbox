@@ -2423,6 +2423,36 @@ def test_wake() -> None:
             assert step(s, "wake") == [f"still on {rt.WAKE_OFF_S} s after `poweroff`"]
 
 
+def test_links_dropped_before_returns() -> None:
+    """A player linked to this PC is disconnected from it before a step
+    sends it back to the host (wake's power-off), before `!rom`, and after
+    a lost reply: a link left to die blocked a shared adapter ~18 min"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp), "") as (p, s, _):
+        s.features |= {rt.ALARM_WAKE}
+
+        def disconnect(_self: object) -> None:
+            p.dev.sent.append("<bluetoothctl disconnect>")
+        with mock.patch.object(FakeTorture, "cold_return_s", return_value=90), \
+                mock.patch.object(FakePcLink, "connected", return_value=True), \
+                mock.patch.object(FakePcLink, "disconnect", disconnect):
+            sent = len(p.dev.sent)
+            out = step_outcome(s, "wake")
+            assert "woken by the alarm (expected)" in out.note, out
+            cmds = p.dev.sent[sent:]
+            off = cmds.index("poweroff")
+            assert "<bluetoothctl disconnect>" in cmds[:off], cmds
+            assert "<bluetoothctl disconnect>" in cmds[off:], cmds    # the lost reply's
+            sent = len(p.dev.sent)
+            s.back_to_host(10)
+            cmds = p.dev.sent[sent:]
+            assert cmds.index("<bluetoothctl disconnect>") < cmds.index("!rom"), cmds
+        with mock.patch.object(FakePcLink, "connected", return_value=False), \
+                mock.patch.object(FakePcLink, "disconnect", disconnect):
+            sent = len(p.dev.sent)
+            s.drop_links()
+            assert "<bluetoothctl disconnect>" not in p.dev.sent[sent:]     # none to drop
+
+
 def test_rgb565() -> None:
     assert rt.rgb565(255, 255, 255) == (255, 255, 255)
     assert rt.rgb565(0, 0, 0) == (0, 0, 0)

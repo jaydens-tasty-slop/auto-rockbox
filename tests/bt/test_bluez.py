@@ -10,6 +10,7 @@ from collections.abc import Callable
 from unittest import mock
 
 from auto_rockbox.bt import bluez
+from auto_rockbox.commands import core
 
 from . import pactl
 
@@ -171,6 +172,40 @@ class WatchTest(unittest.TestCase):
                                       "back"]
         assert self.pages == []
 
+
+
+class DropTest(unittest.TestCase):
+    """A player's link cut from this PC before it goes to its loader (arb
+    sh rom, recovery, to_rom), and only if BlueZ has one"""
+
+    def drop(self, linked: bool) -> tuple[bool, list[list[str]]]:
+        calls: list[list[str]] = []
+
+        def run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            calls.append(argv)
+            return done(f"Device {ADDR}\n\tConnected: {'yes' if linked else 'no'}\n")
+        with mock.patch.object(bluez, "_run", run):
+            return bluez.drop(ADDR), calls
+
+    def test_linked(self) -> None:
+        had, calls = self.drop(True)
+        assert had and calls[-1] == ["bluetoothctl", "disconnect", ADDR], calls
+
+    def test_not_linked(self) -> None:
+        had, calls = self.drop(False)
+        assert not had and all("disconnect" not in c for c in calls), calls
+
+    def test_sh_rom(self) -> None:
+        """`arb NAME sh rom` drops a configured player's link first; other
+        lines, or no bt_address, leave BlueZ alone"""
+        for line, addr, want in ((["rom"], ADDR, [ADDR]), (["!rom"], ADDR, [ADDR]),
+                                 (["health"], ADDR, []), (["rom"], None, [])):
+            ctx = mock.Mock()
+            ctx.t.conf.get.return_value = addr
+            ctx.t.shell.return_value.return_value = mock.Mock(timed_out=False, ok=True)
+            with mock.patch.object(bluez, "drop", return_value=True) as drop:
+                core.sh(ctx, mock.Mock(line=line, timeout=1.0))
+            assert [c.args[0] for c in drop.call_args_list] == want, (line, addr)
 
 if __name__ == "__main__":
     unittest.main()
