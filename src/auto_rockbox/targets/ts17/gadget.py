@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Self
 
 from ...lock import DeviceLock
+from ...signalhold import hold_signals
 from ...usbport import Port
 from ...workspace import Workspace
 from .adfu import Adfu, Ts17Error, pinned, present
@@ -273,9 +274,10 @@ DOWNLOAD_LOCK = "lark-download"
 @contextmanager
 def link(wait_s: float = 5.0) -> Generator[Adfu]:
     """The boot ROM's link, one process at a time (per port when pinned);
-    never nested"""
+    never nested. Signals wait from its connection to its end (hold_signals)."""
     port = pinned()
-    with DeviceLock(f"{DOWNLOAD_LOCK}-{port}" if port else DOWNLOAD_LOCK), Adfu(wait_s) as rom:
+    with (DeviceLock(f"{DOWNLOAD_LOCK}-{port}" if port else DOWNLOAD_LOCK), Adfu(wait_s) as rom,
+          hold_signals()):
         yield rom
 
 

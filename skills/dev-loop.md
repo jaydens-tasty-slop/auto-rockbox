@@ -138,7 +138,10 @@ the reset clears the dev log.
   mid-call kept enumerating as 301a:2800 but timed out on every call
   (`usb_send failed : LIBUSB_ERROR_TIMEOUT`). A USB reset and `arb yp3
   rom` did not bring it back; it needed the player's manual recovery
-  (2026-12-16).
+  (2026-12-16). Since then arb holds SIGINT, SIGTERM and SIGHUP over each
+  call to a boot ROM and each whole flash write, smtlink_dump included,
+  and acts on them after (stderr says one waits). SIGKILL cannot wait,
+  nor a stop that ends in one, so the stop file is still the way out.
 - Never leave a player charging unattended in its flashing mode. The guard
   stops the charger after each run, but a player left in the boot ROM for
   hours is not guarded.

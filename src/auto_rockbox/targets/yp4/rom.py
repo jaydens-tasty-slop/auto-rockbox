@@ -32,6 +32,7 @@ import usb.util
 
 from ... import usbport
 from ...errors import ArbError
+from ...signalhold import hold_signals
 from ...usbport import Port
 from ...workspace import ConfigError
 
@@ -346,6 +347,7 @@ class Rom:
             time.sleep(0.1)
         return dev
 
+    @hold_signals()
     def smtlink(self, *cmds: str | int | Path, timeout: float = 20.0,
                 usb_timeout_ms: int | None = None) -> str:
         argv = [str(self.tool), "--id", ROM_ID, "--wait", "1", "--port", self.device().name,
@@ -381,6 +383,7 @@ class Rom:
         self._note_resident("on", dev)
         return self._reply(op, out.read_bytes() if out.exists() else b"")
 
+    @hold_signals()
     def _bot(self, what: str, cdb: bytes, reply: int, timeout_ms: int) -> bytes:
         """One mass-storage command to the ROM (CBW, REPLY bytes in, CSW),
         checked; returns the data"""
@@ -610,6 +613,7 @@ class Rom:
             raise DeviceError(f"boot header: table offset {off:#x}")
         return parse_layout(header, self.read_flash(off, SECTOR))
 
+    @hold_signals()
     def write_flash(self, addr: int, data: bytes, *, init: bool = False) -> None:
         """DATA at ADDR, inside this board's writable NOR only"""
         lo, hi = self.layout(init=init).writable

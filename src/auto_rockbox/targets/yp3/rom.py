@@ -28,6 +28,7 @@ from pathlib import Path
 
 from ... import usbport
 from ...errors import ArbError
+from ...signalhold import hold_signals
 from ...usbport import Port
 from ...workspace import ConfigError
 
@@ -212,6 +213,7 @@ class Rom:
                               + ": run a dev build that returns, or hold Down and press RESET")
         return port
 
+    @hold_signals()
     def smtlink(self, *cmds: str | int | Path, timeout: float = 10.0,
                 usb_timeout_ms: int | None = None) -> str:
         port = self.check()
@@ -317,6 +319,7 @@ class Rom:
         return self.call(Op.FLASH_SECTOR, addr, sector_crc(data), stage=data,
                          usb_timeout_ms=5000).status
 
+    @hold_signals()
     def flash(self, image: bytes, echo: Callable[[str], None] = print) -> None:
         """Writes the sectors of IMAGE that differ from the flash, inside
         WRITABLE only, then checks them all again"""
