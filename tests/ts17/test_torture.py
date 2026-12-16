@@ -117,7 +117,8 @@ def test_ts17_start() -> None:
             s.start(root)
             try:
                 assert p.storage_boots == 1
-                assert sorted(f.name for f in (p.card / "ts17test").iterdir()) == sorted(rt.CFGS)
+                assert sorted(f.name for f in (p.card / "ts17test").iterdir()) == \
+                    sorted([*rt.CFGS, "tone.mp3"])
                 (req,) = p.requests
                 assert req.settings == {"bluetooth": "off"} and req.usb
                 assert "dryoff" in p.dev.sent and f"play {rt.PROBE}" in p.dev.sent

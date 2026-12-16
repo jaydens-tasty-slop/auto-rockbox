@@ -1978,7 +1978,8 @@ def test_boot_and_steps() -> None:
     steps, and what every step is checked for"""
     with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
         assert p.storage_boots == [Path(tmp) / "rockbox.elf"]
-        assert sorted(f.name for f in (p.card / "rbtest").iterdir()) == sorted(rt.CFGS)
+        assert sorted(f.name for f in (p.card / "rbtest").iterdir()) == \
+            sorted([*rt.CFGS, "tone.mp3"])
         assert (p.card / "rbtest" / "t_wake.cfg").read_text() == rt.CFGS["t_wake.cfg"]
         (req,) = p.requests
         assert (req.seconds, req.usb, req.settings) == (0, True, {})

@@ -1188,8 +1188,10 @@ class RockboxTorture(TortureSuite):
     def put_card_files(self, tone: bool = False) -> None:
         """The settings files into card_dir before the run's first boot, with
         the player booted from the run's image as USB mass storage; a player
-        that puts them there at every boot overrides this. TONE: the tone
-        too, made again (media.tone) if it is missing."""
+        that puts them there at every boot overrides this. The tone too,
+        made again (media.tone) if it is missing, TONE or not: a card
+        without it skipped every pull that needs music (TS28 mpeg1216's
+        pullclutch)."""
         if not self.target.has("storage"):
             raise TortureError(f"{self.target.name}: no USB mass storage to put the settings "
                                f"files into {self.card_dir} on its card")
@@ -1200,7 +1202,7 @@ class RockboxTorture(TortureSuite):
             for name, text in self.cfgs().items():
                 (folder / name).write_text(text)
             mp3 = folder / PurePosixPath(self.tone).name
-            if tone and not mp3.exists():
+            if not mp3.exists():
                 with tempfile.TemporaryDirectory() as tmp:
                     shutil.copyfile(next(f for f in media.tone(Path(tmp))
                                          if f.name == mp3.name), mp3)
@@ -4416,6 +4418,10 @@ def pullclutch(t: RockboxTorture) -> str | None:
     if started:
         t.sh(f"play {t.tone}")
         time.sleep(1.5)
+        if (audio := t.health().num("audio")) != AUDIO_PLAYING:
+            t.sh("stop")
+            t.fail(f"the tone did not start (audio {audio}): a pull taken needs music")
+            return None
     try:
         return pull_clutched(t, folder, files[0], int(m[1]), int(m[2]))
     finally:
