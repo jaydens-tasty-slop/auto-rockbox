@@ -636,6 +636,41 @@ def test_main_menu_check() -> None:
     assert outcome.problems == ["the main menu has 9 items after t_menu.cfg, not 10"], outcome
 
 
+def monkey_case(home_works: bool) -> tuple[engine.Outcome, list[str]]:
+    """A monkey step whose random keys left a menu's keyboard open, which
+    Back does not leave (it deletes a letter); Home closes it if HOME_WORKS"""
+    menu = rt.ACT_NAMES.index("context menu")  # the keyboard has no activity of its own
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _):
+        answer = p.dev.answer
+
+        def reply(line: str) -> list[str]:
+            if line.startswith("keys S+"):    # the random keys
+                p.dev.act = menu
+                return []
+            if p.dev.act == menu and line.startswith("keys ") and \
+                    ("UL" not in line.split() or not home_works):
+                return []                       # Back deleted letters; no Home
+            return answer(line)
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", reply), \
+                mock.patch.object(rt, "MONKEY_KEYS", ["S+"]), \
+                mock.patch.object(rt, "MONKEY_WEIGHTS", [1]), \
+                mock.patch.object(s, "boot"):
+            outcome = step_outcome(s, "monkey")
+        return outcome, p.dev.sent[sent:]
+
+
+def test_monkey_ends_home() -> None:
+    """the monkey backs out, then goes Home: the next step's shell screens
+    open over what Back left (night1215 631: a keyboard; homedeep 635's
+    Home stopped at it); no way Home fails"""
+    outcome, cmds = monkey_case(True)
+    assert outcome.problems == [], outcome
+    assert cmds.index("keys L L L L L") < cmds.index("keys UL 500 UL 500"), cmds
+    outcome, _ = monkey_case(False)
+    assert outcome.problems == ["no Home after the random keys: booted again"], outcome
+
+
 DEBUG_LIST = ("View OS stacks", "View battery", "Screendump", "View buffering thread")
 
 

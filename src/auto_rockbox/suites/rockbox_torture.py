@@ -3117,13 +3117,19 @@ def theme(t: RockboxTorture) -> str:
 @rockbox_scenario("monkey", area="ui", weight=8)
 def monkey(t: RockboxTorture) -> str:
     """60 random keys anywhere over music, then back out (they may reach a
-    menu's power-off: `dryoff` makes it an expected return)"""
+    menu's power-off: `dryoff` makes it an expected return) and Home. Back
+    alone may not leave where the keys went (in the keyboard it deletes a
+    letter), and the next steps' shell screens (`wps`, `run`) open over
+    what is left, where a Home stops at it (TS28 night1215 631: a keyboard
+    left open under 4 steps, homedeep 635 failed on it)."""
     t.music()
     h = t.health()
     script = " ".join(no_folder_skip(t.rng.choices(MONKEY_KEYS, MONKEY_WEIGHTS, k=60)))
     t.keys(script)
     t.keys("L L L L L")
     t.check_health(h)
+    if not t.home():
+        t.fail("no Home after the random keys: booted again")
     t.main_menu_check()
     return script
 
@@ -3690,6 +3696,9 @@ def homedeep(t: RockboxTorture) -> str | None:
         if where == "fm" and any(kind == "yesno" for kind, _ in t.msgs()):
             t.keys("L 800", playing=True)       # no presets: decline the first autoscan
     else:
+        if not t.home():                        # the shell's Now Playing opens over what is up
+            t.fail("Home did not reach the main menu first")
+            return None
         t.music()
         t.sh("wps")
         time.sleep(1)
