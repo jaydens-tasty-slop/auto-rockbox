@@ -480,6 +480,7 @@ class FakePcLink(rt.PcLink):
         super().__init__(PLAYER, "arb_null", transport)
         self.knows, self.agent_on, self.agents, self.reclaimed = True, False, 0, 0
         self.dead, self.usb_resets = False, 0      # links with no data, until a USB reset
+        self.unanswered = 0                         # reclaims that fail, from the next
 
     def answers(self, player_paired: bool) -> bool:
         if self.dead:
@@ -522,6 +523,9 @@ class FakePcLink(rt.PcLink):
 
     def reclaim(self, secs: float = 30) -> bool:
         self.reclaimed += 1
+        if self.unanswered:
+            self.unanswered -= 1
+            return False
         return True
 
     def usb_reset(self) -> bool:

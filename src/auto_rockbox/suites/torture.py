@@ -272,7 +272,7 @@ class TortureSuite(Suite):
         self.shell = target.shell()
         self.out = Path()
         self.history: deque[str] = deque(maxlen=HISTORY)
-        self.tally: dict[str, list[int]] = {}   # scenario: [steps, failed]
+        self.tally: dict[str, list[int]] = {}   # scenario: [steps, failed, skipped]
         self.crashes = 0
         self.returns = 0                        # expected returns (crash files too)
         self.drift = FreeDrift()
@@ -324,7 +324,8 @@ class TortureSuite(Suite):
         if self.running and self.ledger:
             ledger_append(self.ledger, LedgerRow(
                 self.started, (time.time() - self.t0) / 3600,
-                sum(n for n, _ in self.tally.values()), sum(f for _, f in self.tally.values()),
+                sum(n for n, _, _ in self.tally.values()),
+                sum(f for _, f, _ in self.tally.values()),
                 self.crashes, self.seed, " ".join(sorted(self.tally))))
             print(f"ledger: {self.ledger}")
         self.release()
@@ -383,7 +384,8 @@ class TortureSuite(Suite):
                 self.boot()
             except (ArbError, Lost) as b:
                 problems.append(f"no boot after it: {b}")
-        self.count(step.name, failed=bool(outcome.problems or problems))
+        self.count(step.name, failed=bool(outcome.problems or problems),
+                   skipped=outcome.skipped)
         # the checks' commands and replies into the step file: the messages
         # judged come from the player's list, not the step's own replies
         if after := self.transcript[mark:]:
@@ -403,10 +405,11 @@ class TortureSuite(Suite):
             return False
         return True
 
-    def count(self, scenario: str, failed: bool) -> None:
-        st = self.tally.setdefault(scenario, [0, 0])
+    def count(self, scenario: str, failed: bool, skipped: bool = False) -> None:
+        st = self.tally.setdefault(scenario, [0, 0, 0])
         st[0] += 1
         st[1] += failed
+        st[2] += skipped and not failed
         self.write_report()
 
     @property
@@ -696,8 +699,8 @@ class TortureSuite(Suite):
                  f"{self.target.name}: {self.image}, seed {self.seed}", "",
                  f"Duration: {hours:.2f} h, crashes/hangs: {self.crashes}, "
                  f"expected returns: {self.returns}", "",
-                 "| scenario | steps | failed |", "|---|---|---|"]
-        lines += [f"| {k} | {n} | {f} |" for k, (n, f) in sorted(self.tally.items())]
+                 "| scenario | steps | failed | skipped |", "|---|---|---|---|"]
+        lines += [f"| {k} | {n} | {f} | {s} |" for k, (n, f, s) in sorted(self.tally.items())]
         lines += self.report_lines()
         lines += [""] + ([self.card_verdict, ""] if self.card_verdict else [])
         lines += ["Failures: steps.jsonl and NNN-name.txt; crashes: crash-N.txt"]

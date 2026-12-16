@@ -398,6 +398,7 @@ BT_CONNECT_S = 25               # connect and reconnect deadline
 BT_SCAN_S = 30                  # the player's inquiry and name requests end within
 BT_GONE_S = 30                  # link loss seen (supervision timeout 20 s)
 BT_SETTLE_S = 4                 # audio routing follows a status change
+BT_RETRY_S = 900                # an adapter that did not answer at setup is tried again after
 BT_OFF, BT_ON, BT_CONNECTED, BT_STREAMING = range(4)    # enum bt_status
 SINK_BUILTIN, SINK_BT = 0, 1    # enum pcm_sink_ids
 BT_BITPOOL_OK = 47              # the stream to this PC climbs back to this...
@@ -1067,7 +1068,8 @@ class RockboxTorture(TortureSuite):
             # boot chain, with no run settings, so nothing would hold it
             self.features = self.features - {AMP, ALARM_WAKE}
         self.bt_known = False
-        self.bt_off = ""                # why the bt-* scenarios do nothing this run
+        self.bt_off = ""                # why the bt-* scenarios do nothing this run...
+        self.bt_retry = 0.0             # ...or until this (time.monotonic()), when set
         self.bt_recovering = False
         self.bt_lost = 0                # links a bt-* case let vanish on purpose
         self.bt_ignore: set[str] = set()    # health counters a bt-* case raises on purpose
@@ -1920,14 +1922,24 @@ class RockboxTorture(TortureSuite):
     def bt_ready(self) -> bool:
         """This PC paired in BlueZ, the player's radio on and connected to it"""
         pc = self.link()
+        if self.bt_retry and time.monotonic() >= self.bt_retry:
+            self.bt_off, self.bt_retry = "", 0.0
         if self.bt_off:
             return False
         if not self.bt_known:
             # a run cut short in a Bumble step leaves the adapter detached
             # from btusb and the player unknown to BlueZ: reclaim() takes
-            # care of the first, the pairing below of the second
+            # care of the first, the pairing below of the second. An
+            # adapter that has links to other players can refuse scan
+            # enable a while (Busy; the ATS2851 with three, 2026-12-15):
+            # that once kept every bt-* step of an 11 h run skipped
             if not pc.reclaim():
-                self.bt_off = "BlueZ has no adapter (bluetoothctl show)"
+                self.bt_off = (f"this PC's adapter did not answer (bluetoothctl discoverable "
+                               f"on): tried again in {BT_RETRY_S // 60} min"
+                               if "Controller" in pc.ctl("show") else
+                               f"BlueZ has no adapter (bluetoothctl show): tried again in "
+                               f"{BT_RETRY_S // 60} min")
+                self.bt_retry = time.monotonic() + BT_RETRY_S
                 return False
             pc.find()
             if not any("bt stack: status" in ln for ln in self.sh("bt stack status")):

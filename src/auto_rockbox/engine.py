@@ -298,8 +298,9 @@ def _steps(suite: Suite, out: Path, table: dict[str, Scenario], names: Iterator[
                 break
     suite.finish(out, steps)
     lost = bool(steps) and steps[-1].problems[:1] == ["LOST"]
+    skipped = sum(x.ok and x.skipped for x in steps)
     echo(f"done: {len(steps)} steps, {sum(not x.ok for x in steps)} failed"
-         + (", player lost" if lost else ""))
+         + (f", {skipped} skipped" if skipped else "") + (", player lost" if lost else ""))
     return steps
 
 

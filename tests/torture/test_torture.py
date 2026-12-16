@@ -1918,8 +1918,8 @@ def test_boot_and_steps() -> None:
         (problem,) = step(s, "missing")
         assert problem.startswith("still playing (/rbtest/missing-") and "a missing file" in problem
         p.dev.stuck_on_missing = False
-        assert s.tally == {"codecs": [1, 0], "decode": [1, 0], "meta": [5, 2], "fs": [2, 1],
-                           "missing": [2, 1]}
+        assert s.tally == {"codecs": [1, 0, 0], "decode": [1, 0, 0], "meta": [5, 2, 0],
+                           "fs": [2, 1, 0], "missing": [2, 1, 0]}
         # the recording screen left up by the last step's keys (it holds the
         # audio, and Left there is the gain): Home leaves it before a play
         p.dev.act = 3
@@ -1973,6 +1973,25 @@ def test_bt_setup_after_a_run_cut_short() -> None:
         on, off = new.index("repeat 1"), len(new) - 1 - new[::-1].index("repeat 0")
         at = [i for i, x in enumerate(new) if x.startswith("bt stack connect")]
         assert on < at[-1] < off, new
+
+
+def test_bt_setup_adapter_not_answering() -> None:
+    """An adapter that does not answer at setup (busy with other players'
+    links) skips the bt steps for BT_RETRY_S, not for the rest of the run;
+    the report counts them as skipped"""
+    with tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp), "") as (p, s, pc):
+        assert pc is not None
+        s.bt_known, pc.reclaimed, pc.unanswered = False, 0, 1
+        for _ in range(2):
+            out = step_outcome(s, "bt-churn")
+            assert out.problems == [] and out.skipped
+            assert out.note.startswith("skipped: BlueZ has no adapter") and "15 min" in out.note
+        assert pc.reclaimed == 1                    # not tried again within the wait
+        p.dev.clock.now += rt.BT_RETRY_S
+        assert step(s, "bt-churn") == []
+        assert pc.reclaimed == 2 and s.bt_off == ""
+        assert s.tally["bt-churn"] == [3, 0, 2]
+        assert "| bt-churn | 3 | 0 | 2 |" in (s.out / "report.md").read_text()
 
 
 def test_bt_churn_keys_only_while_playing() -> None:
