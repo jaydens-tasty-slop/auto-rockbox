@@ -190,6 +190,8 @@ CFGS = {
 GESTURE_CFGS = {"t_anim.cfg": "screen transitions: slide\n",
                 "t_noanim.cfg": "screen transitions: off\n"}
 THEMES = ("/.rockbox/themes/cabbiev2.cfg", "/.rockbox/themes/rockbox_failsafe.cfg")
+THEME_DIR = "/.rockbox/themes"
+THEME_PLAY_S = 8                # themesweep: Now Playing this long before its screenshot
 CODECTEST = f"/{media.CODECTEST_DIR}"            # `arb media-codectest`
 CODEC_EXT = re.compile(r"\.(mp3|flac|m4a|tta|aiff|au|wav|wv|ac3|spx|ape|ogg|opus)$")
 PROBE = f"{CODECTEST}/flac_16_44.flac"          # an SD codec: are the modules this build's?
@@ -1060,6 +1062,7 @@ class RockboxTorture(TortureSuite):
         self.battery: list[tuple[float, int, int, bool]] = []
         self.tree: list[MenuNode] | None = None
         self.sweep: list[str] | None = None     # pluginsweep's plugins still to run
+        self.theme_sweep: list[str] | None = None   # themesweep's themes still to load
         self.cfg_saved = False
         self.coverage = Coverage(coverage_file(target))
         conf, bt = target.conf, target.ws.section("bluetooth")
@@ -3222,6 +3225,36 @@ def theme(t: RockboxTorture) -> str:
         t.check_health(h)
     t.sh(f"cfg {t.card_path('t_default.cfg')}")    # left on, cabbiev2 refuses Vorbis and Opus later
     return cfg
+
+
+@rockbox_scenario("themesweep", area="ui", weight=0)
+def themesweep(t: RockboxTorture) -> str | None:
+    """Every theme on the card once, in order, one a step, then random ones
+    as in `theme` (off by default: --only themesweep): loaded over the main
+    menu, then Now Playing with a track. A skin that fails to load is a log
+    failure (skin_engine.c's "(failed)"); the free heap is the note's, and
+    both screens are kept beside the step to be looked at."""
+    if t.theme_sweep is None:
+        t.theme_sweep = sorted(f"{THEME_DIR}/{e}" for e in ls_entries(t.sh(f"ls {THEME_DIR}"))
+                               if e.endswith(".cfg"))
+        t.note(f"{len(t.theme_sweep)} themes to sweep")
+    if not t.theme_sweep:
+        return theme(t)
+    cfg = t.theme_sweep.pop(0)
+    name = PurePosixPath(cfg).stem
+    t.sh(f"cfg {cfg}")
+    time.sleep(4)
+    h = t.health()
+    shots = [t.screen(f"{name}-menu")]
+    if track := t.library_track(album=True):
+        t.sh(f"play {track}")
+        t.sh("wps")
+        time.sleep(THEME_PLAY_S)
+        shots.append(t.screen(f"{name}-wps"))
+        t.keys("UL 500")
+        t.check_health(h)
+    t.sh(f"cfg {t.card_path('t_default.cfg')}")
+    return f"{name}: free {h.num('free')}; {', '.join(shots)}"
 
 
 # ---------------------------------------------------------------- UI scenarios

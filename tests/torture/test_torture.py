@@ -55,7 +55,7 @@ LEDGER = PORT / "docs/torture-runs.csv"
 # Every player's scenarios, and those that need a feature of the player's build
 SHARED_WEIGHTS = {"codecs": 12, "skips": 6, "plugins": 6, "fs": 4, "db": 4, "usb": 2,
                   "usbconfig": 1,
-                  "pluginsweep": 0, "linein-hour": 0, "endseek": 4,
+                  "pluginsweep": 0, "themesweep": 0, "linein-hour": 0, "endseek": 4,
                   "monkey": 8, "menus": 6, "dbdeep": 4, "crawl": 16, "recui": 4,
                   "fmui": 4, "rockgpt": 2, "backonce": 6, "backdeep": 4,
                   "longplay": 4, "record": 8, "sdodd": 4, "meta": 4, "theme": 4, "codecmix": 8,
