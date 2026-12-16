@@ -4441,10 +4441,14 @@ def pullclutch(t: RockboxTorture) -> str | None:
     folder, files = found
     started = t.health().num("audio") not in (AUDIO_PLAYING, AUDIO_PAUSED)
     if started:
+        # repeated: the step outlasts the 20 s tone (check1216: it ended
+        # before every pull taken)
+        t.sh("repeat 1")
         t.sh(f"play {t.tone}")
         time.sleep(1.5)
         if (audio := t.health().num("audio")) != AUDIO_PLAYING:
             t.sh("stop")
+            t.sh("repeat 0")
             t.fail(f"the tone did not start (audio {audio}): a pull taken needs music")
             return None
     try:
@@ -4452,6 +4456,7 @@ def pullclutch(t: RockboxTorture) -> str | None:
     finally:
         if started:
             t.sh("stop")
+            t.sh("repeat 0")
 
 
 def pull_clutched(t: RockboxTorture, folder: str, first: str, x: int, y: int) -> str | None:
