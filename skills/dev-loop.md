@@ -64,7 +64,15 @@ whose tty the host can't open yet (no udev rule) gets a long finite return
 instead, or it waits for someone to reset it. A build with
 `HAVE_REBOOT_RECOVERY` also comes back on `arb TARGET recovery`, a USB
 request it answers in disk mode too (unmount the card first); on the YP3
-the reset clears the dev log.
+the reset clears the dev log. A build that parks on a watchdog reset
+instead of returning (a release-path test build) treats the shell's `rom`
+as a hang and parks dark: use `recovery` for it.
+
+A player linked to the host's Bluetooth adapter drops its radio without
+a disconnect when it resets into its loader, and the host holds the dead
+link until supervision times out: once that stalled the adapter (no scan
+enable) for 18 minutes. Unlink it first (`bluetoothctl disconnect ADDR`,
+or the player's `bt stack off`), then send it to the loader.
 
 ## Reading results
 
