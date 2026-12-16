@@ -272,6 +272,8 @@ KNOWN_PLUGIN_SPLASHES: dict[str, str] = {
 RANDOM_KEY_MSGS = re.compile("|".join(
     [RANDOM_KEY_MSG.pattern] + [f"(?:{p})" for p in (*KNOWN_PLUGIN_ERRORS.values(),
                                                     *KNOWN_PLUGIN_SPLASHES.values()) if p]))
+# the debug menu's question before its reboot to the download mode
+DOWNLOAD_MODE_ASK = "yesno: Reboot to USB download mode?"
 SHARED_EXPECTED_MSGS = {"monkey": RANDOM_KEY_MSGS, "crawl": RANDOM_KEY_MSGS}
 CODEC_ERRORS = re.compile(r"codec load \d+ failed|ov_open failed|codec header error|"
                           r"no matching image|EOM|not enough memory")
@@ -1194,8 +1196,14 @@ class RockboxTorture(TortureSuite):
                 self.warming = False
 
     def expected_return(self, records: Records) -> str | None:
-        if "power_off() (dry run" in dict(records).get("dev log (tail)", ""):
+        log = dict(records).get("dev log (tail)", "")
+        if "power_off() (dry run" in log:
             return "SHUTDOWN (menu power-off, expected)"
+        # random keys in the debug menu: its reboot to the download mode,
+        # confirmed (the TS28's monkey, long1212 crash-10)
+        _, asked, after = log.rpartition(DOWNLOAD_MODE_ASK)
+        if asked and "Shutting down" in after:
+            return "download mode (the debug menu's reboot, expected)"
         return None
 
     def preflight(self) -> None:

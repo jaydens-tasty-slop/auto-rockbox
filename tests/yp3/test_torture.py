@@ -142,6 +142,10 @@ def test_yp3_expected_return() -> None:
     assert s.expected_return([("dev log (tail)", "x\npower_off() (dry run: parking)\n")]) == \
         "SHUTDOWN (menu power-off, expected)"
     assert s.expected_return([("dev log (tail)", "HANG: main 12 s\n")]) is None
+    ask = "yesno: Reboot to USB download mode?\n"
+    assert s.expected_return([("dev log (tail)", ask + "splash: Shutting down...\n")]) == \
+        "download mode (the debug menu's reboot, expected)"
+    assert s.expected_return([("dev log (tail)", ask + "key: Back\nHANG: main 12 s\n")]) is None
     assert s.crash_re.search("HANG: main thread stuck") and s.crash_re.search("*PANIC* stkov")
 
 
