@@ -25,7 +25,7 @@ from ...target import Battery, Lcd, RunRequest, Target
 from ...usbport import Port
 from ...workspace import ConfigError, Workspace
 from ..yp3.retained import Names, decode_log
-from .image import DEV_CONFIG, FIRM, dev_image
+from .image import DEV_CONFIG, ImageError, dev_image
 from .power import CHARGE_LIMIT_MV, guard
 from .rom import ROM_SERIAL, Op, Rom, build_payload, guard_code, wait_rom
 
@@ -105,9 +105,15 @@ class Yp4(Target):
         img = dev_image(req.image, self.run_config(req))
         rom = self._transport
         rom.device()
+        # each board's FIRM where its own table puts it (Y4-F-0078): a
+        # build for another board would not start
+        firm = rom.layout(init=True).firm
+        if firm != img.firm_at:
+            raise ImageError(f"{req.image}: built for FIRM at {img.firm_at:#x}, but this "
+                             f"board's is at {firm:#x}: another board's build?")
         # A write that wedges the ROM's USB comes back by itself
         rom.arm_watchdog(guard_code(len(img.firm)))
-        rom.write_flash(FIRM, img.firm, init=True)
+        rom.write_flash(firm, img.firm, init=True)
         rom.write_flash(DEV_CONFIG, img.config, init=True)
         rom.disarm_watchdog()
         self._previous = rom.reset(Op.BOOT)
