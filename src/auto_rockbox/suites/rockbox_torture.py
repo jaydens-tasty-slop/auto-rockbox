@@ -3253,8 +3253,10 @@ def themesweep(t: RockboxTorture) -> str | None:
     """Every theme on the card once, in order, one a step, then random ones
     as in `theme` (off by default: --only themesweep): loaded over the main
     menu, then Now Playing with a track. A skin that fails to load is a log
-    failure (skin_engine.c's "(failed)"); the free heap is the note's, and
-    both screens are kept beside the step to be looked at."""
+    failure (skin_engine.c's "(failed)"); the free heap, and the playback
+    buffer the theme leaves (where playback keeps its buffer after a stop,
+    free alone reads 0), are the note's, and both screens are kept beside
+    the step to be looked at."""
     if t.theme_sweep is None:
         t.theme_sweep = sorted(f"{THEME_DIR}/{e}" for e in ls_entries(t.sh(f"ls {THEME_DIR}"))
                                if e.endswith(".cfg"))
@@ -3267,15 +3269,17 @@ def themesweep(t: RockboxTorture) -> str | None:
     time.sleep(4)
     h = t.health()
     shots = [t.screen(f"{name}-menu")]
+    heap = f"free {h.num('free')}"
     if track := t.library_track(album=True):
         t.sh(f"play {track}")
         t.sh("wps")
         time.sleep(THEME_PLAY_S)
         shots.append(t.screen(f"{name}-wps"))
+        heap += f", playback buffer {t.health().num('abuf')}"
         t.keys("UL 500")
         t.check_health(h)
     t.sh(f"cfg {t.card_path('t_default.cfg')}")
-    return f"{name}: free {h.num('free')}; {', '.join(shots)}"
+    return f"{name}: {heap}; {', '.join(shots)}"
 
 
 # ---------------------------------------------------------------- UI scenarios
