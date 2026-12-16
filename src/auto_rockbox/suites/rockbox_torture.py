@@ -354,13 +354,16 @@ MONKEY_WEIGHTS = [5, 5, 5, 5, 4, 1, 1, 1, 1, 1, 2, 2]
 # on Up held, Now Playing's Stop; TS17 sweep 28 step 15); Select+Down, then
 # the pause gesture and Quit (Terrario: a Down tap in play opens its
 # inventory, which only Select+Down leaves, and the chords before reopen
-# it; TS17 sweep 28 step 475)
+# it; TS17 sweep 28 step 475); last, Up+Left twice then Quit (a yes/no
+# that a plugin's Select opened: Up+Left says no, then opens the menu;
+# every exit before ends in a Select that asks again: PictureFlow's "Erase
+# dynamic playlist?", TS17 torture 2026-12-12 step 1177)
 PLUGIN_EXITS = ["SU* 800 U S", "U S", "4000 SU* 800 U S", "U S", "U S L S+ U S L L",
                 "L+ S+", "U+ S", "SD 800 U S", "D S U S", "L 300 L 300 D+ S",
                 "L+ 300 L 300 U S",
                 "S+ 300 D 300 D 300 S", "S+ 300 S+ 300 L 300 D++ S",
                 "SL 300 SL 300 SL", "UL 500 U S", "UL 300 UL", "L 300 U S 300 U+",
-                "SD 800 SU* 800 U S"]
+                "SD 800 SU* 800 U S", "UL 500 UL 500 U S"]
 # The Video Player's way out of any of its screens. First the menu's Quit
 # from a playing video (Select held opens the menu on its first item, Up
 # wraps to Quit), with Up as each of the turns of a landscape picture sees
