@@ -233,6 +233,8 @@ class OppOptions:
     reconnect_at: int | None = None  # the phone connects again this far into the first
     sniff: int = 0                  # slots: the phone asks for sniff mode with this
                                     # interval around and within each file (0: not)
+    auto_accept: bool = False       # the simulator takes paired senders' files unasked
+    relink: bool = False            # each file on a link of its own (paged anew)
     frame_size: int = 1000          # the RFCOMM N1 the phone asks for
     discoverable: float = 120.0     # s: how long the simulator makes the stack so
     sink: bool = False              # files beside the virtual sink's stream

@@ -225,7 +225,11 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
     into a file. --sniff SLOTS: the phone asks for sniff mode around each
     file and between an accepted file's packets: the stack must take the
     link out of sniff for the file and refuse sniff until it ends.
-    --sink: the virtual sink streams a 1 kHz tone first; taking a file
+    --auto-accept: the simulator takes the files of a sender paired before
+    their link without asking: no key may be pressed for those, one must be
+    for a file on a link paired on it; --relink: each file on a link of
+    its own, paged anew (with --forget, the first pairs, the rest come
+    paired). --sink: the virtual sink streams a 1 kHz tone first; taking a file
     stops playback, so the stream must stop at the first
     answer, and is judged as a sink run's up to there. Prints the
     throughput. Exit 0: PASS. Outputs in OUT: peer.log, sim.log,
@@ -239,6 +243,8 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
         raise UsageError("--cancel-at and --shutdown-at need --answer yes")
     if args.answer == "none" and args.press_once is not None:
         raise UsageError("--press-once needs --answer yes or no")
+    if args.auto_accept and args.answer != "yes":
+        raise UsageError("--auto-accept needs --answer yes")
     for f in args.file:
         if not f.is_file():
             raise UsageError(f"{f}: no such file")
@@ -251,7 +257,8 @@ def oppsend_cmd(ctx: Context, args: Namespace) -> int:
         sender_address=args.sender_address, answer=args.answer,
         press_once=args.press_once, backlight=args.backlight, cancel_at=args.cancel_at,
         abort_at=args.abort_at, shutdown_at=args.shutdown_at,
-        reconnect_at=args.reconnect_at, sniff=args.sniff, frame_size=args.frame_size,
+        reconnect_at=args.reconnect_at, sniff=args.sniff, auto_accept=args.auto_accept,
+        relink=args.relink, frame_size=args.frame_size,
         discoverable=args.discoverable, sink=args.sink, sink_address=args.sink_address,
         timeout=args.timeout, keep=args.keep, forget=args.forget, verbose=args.verbose,
         trace=args.trace))
@@ -598,6 +605,12 @@ command("bt-peer oppsend", target=False, help="virtual phone sending files to th
         help="the phone asks for sniff mode (this interval) before each file, between "
         "an accepted file's packets and after the last: the stack must take the link out "
         "of sniff when it takes a file, refuse sniff until the file ends, then allow it"),
+    arg("--auto-accept", action="store_true",
+        help="the simulator takes files from paired senders without asking (the setting); "
+        "a file on a link paired on it still needs its key"),
+    arg("--relink", action="store_true",
+        help="the phone puts each file on a link of its own, disconnecting and paging "
+        "again between files"),
     arg("--frame-size", type=int, default=1000, metavar="N1",
         help="the RFCOMM frame size the phone asks for (default 1000)"),
     arg("--discoverable", type=float, default=120.0, metavar="S",

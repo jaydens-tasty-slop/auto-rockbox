@@ -9,7 +9,10 @@ takes and disconnects.
 
 The simulator answers each offer's screen (files=yes or no, a press a
 second until it is answered, or one press only: press_once; none leaves it
-to time out: no key may be pressed then), the screen dark when the offer
+to time out: no key may be pressed then); with auto_accept it takes the
+files of a sender paired before their link without asking (no key may be
+pressed for those, and one must for a file on a link paired on it), and
+relink puts each file on a link of its own, paged anew; the screen dark when the offer
 comes if its backlight goes off soon (backlight), and may cancel a file
 once N bytes are in (cancel=N) or shut
 down (shutdown=N: the transfer breaks off with the link); the phone may
@@ -42,6 +45,7 @@ import hashlib
 import re
 import signal
 import time
+from collections import Counter
 from pathlib import Path
 
 from bumble import core, hci, rfcomm
@@ -82,9 +86,10 @@ LEAD_S = 3.0                    # the stream's start that is not judged
 FLOWING_S = 1.0                 # media arrived this recently: the stream flows
 STOP_S = 2.0                    # the stream ends this soon after the first answer
 MODE_S = 2.0                    # a sniff request's Mode Change
+RELINK_S = 1.0                  # relink: the stack sees the link go before the next page
 MODE_SNIFF = hci.HCI_Mode_Change_Event.Mode.SNIFF
 DONE_LINE = re.compile(r"^bt-test: file \d+ done ", re.MULTILINE)
-KEY_LINE = re.compile(r"^bt-test: file \d+ key$", re.MULTILINE)
+KEY_LINE = re.compile(r"^bt-test: file (\d+) key$", re.MULTILINE)
 
 
 class Phone:
@@ -101,6 +106,11 @@ class Phone:
                                              address=opts.sender_address)
         self.mtu = 0
         self.sniff_faults: list[str] = []
+        self.keyed: list[Connection] = []   # links a link key came on: paired on them
+        self.device.on("connection", self.on_connection)
+
+    def on_connection(self, conn: Connection) -> None:
+        conn.on(conn.EVENT_LINK_KEY, lambda: self.keyed.append(conn))
 
     async def ask_sniff(self, conn: Connection) -> bool | None:
         """Asks for sniff mode on CONN (--sniff): whether the link went to
@@ -184,10 +194,27 @@ class Phone:
         return conn
 
     async def send(self, files: list[Sent]) -> str | None:
-        """Connects and puts FILES; a failure on the way, or None"""
+        """Finds the stack and puts FILES: on one link, or with relink each
+        on its own; a failure on the way, or None"""
         if not await self.find_stack():
             return "the stack was not discoverable"
+        if not self.opts.relink:
+            return await self.session(files)
+        for i, f in enumerate(files):
+            if i:
+                await asyncio.sleep(RELINK_S)
+            if failure := await self.session([f]):
+                return failure
+        return None
+
+    async def session(self, files: list[Sent]) -> str | None:
+        """Connects, puts FILES and disconnects; a failure on the way, or
+        None"""
         conn = await self.connect()
+        fresh = any(c is conn for c in self.keyed)
+        log.info("ACL: %s", "paired on this link" if fresh else "paired before this link")
+        for f in files:
+            f.fresh = fresh
         channel = await rfcomm.find_rfcomm_channel_with_uuid(
             conn, core.BT_OBEX_OBJECT_PUSH_SERVICE)
         if channel is None:
@@ -264,6 +291,24 @@ def check(opts: OppOptions, files: list[Sent], before: set[str], downloads: Path
     if extra:
         reasons.append("left in Downloads: " + ", ".join(sorted(extra)))
     return reasons
+
+
+def auto_accept_faults(opts: OppOptions, files: list[Sent], keys: list[str]) -> list[str]:
+    """With auto_accept, the keys pressed at each offer (KEYS: the offer id
+    of each "file ID key" line; the stack numbers offers from 1, one a
+    file): none for a file from a sender paired before its link, at least
+    one for one paired on it (the prompt shows)"""
+    if not opts.auto_accept:
+        return []
+    pressed = Counter(int(k) for k in keys)
+    faults = []
+    for i, f in enumerate(files):
+        n = pressed.get(i + 1, 0)
+        if f.fresh and not n:
+            faults.append(f"{f.name}: paired on its link, yet taken with no key")
+        elif not f.fresh and n:
+            faults.append(f"{f.name}: from a paired sender, yet {n} key(s) pressed")
+    return faults
 
 
 class Stream:
@@ -359,6 +404,8 @@ class Run:
             words.append(f"shutdown={o.shutdown_at}")
         if o.squeeze:
             words.append(f"squeeze={o.squeeze}")
+        if o.auto_accept:
+            words.append("autoaccept=on")
         if self.stream:
             words = ["scan", f"connect={o.sink_address}",
                      f"play={ensure_tone(o.sim, o.expect_freq)}", *words]
@@ -395,11 +442,12 @@ class Run:
         if (done := len(DONE_LINE.findall(text))) != (
                 want := sum(f.saved_as is not None for f in self.files)):
             reasons.append(f"the apps saw {done} file(s) done, not {want}")
-        keys = len(KEY_LINE.findall(text))
+        keys = KEY_LINE.findall(text)
+        reasons += auto_accept_faults(self.opts, self.files, keys)
         if self.opts.answer == "none" and keys:
-            reasons.append(f"{keys} key(s) pressed with --answer none")
-        elif self.opts.press_once is not None and keys != len(self.files):
-            reasons.append(f"{keys} key(s) pressed for {len(self.files)} offer(s)")
+            reasons.append(f"{len(keys)} key(s) pressed with --answer none")
+        elif self.opts.press_once is not None and len(keys) != len(self.files):
+            reasons.append(f"{len(keys)} key(s) pressed for {len(self.files)} offer(s)")
         lines = [f"{f.name}: {f.size} bytes, {response_name(f.code)}, {f.bytes_sent} sent, "
                  f"{f.seconds:.2f} s after the answer ({f.kbps:.1f} KiB/s): {f.result}"
                  for f in self.files]

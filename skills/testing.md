@@ -340,7 +340,11 @@ with its area), gated by a feature when a player may lack what they need.
   each file, between an accepted file's packets and after the last; the
   stack must take the link out of sniff when it takes a file and refuse
   sniff until the file ends (the model has the modes, not sniff's timing).
-  `arb yp3 bt-peer oppsend` sends to a real player through BlueZ's RFCOMM
+  `--auto-accept` turns on the receiver setting (files from paired
+  senders taken unasked) and `--relink` puts each file on a link of its
+  own: with `--forget` the first pairs on its link and must still be
+  answered with a key, the rest come from a paired sender and must take
+  none. `arb yp3 bt-peer oppsend` sends to a real player through BlueZ's RFCOMM
   socket instead (from libc: uv's Python has no AF_BLUETOOTH; paired,
   Bluetooth on), each offer answered with a key on its shell (a press
   under way ends before the next offer; `--answer none`: none); KiB/s

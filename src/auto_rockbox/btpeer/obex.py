@@ -158,6 +158,7 @@ class Sent:
     first: int = 0              # ...of them in the offer's packet
     seconds: float = 0.0        # from the offer's answer to the end
     answered: float = 0.0       # the offer's answer (time.monotonic())
+    fresh: bool = False         # put on a link paired on it, not before
     saved_as: str | None = None     # its name in Downloads, if it should be there
     result: str = ""
 

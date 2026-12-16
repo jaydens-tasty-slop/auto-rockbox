@@ -1,7 +1,8 @@
 """bt-peer oppreceive without the simulator: the virtual computer's OBEX
 server (requests in any pieces, answers, what it keeps and the client's
 faults), the phone's OBEX client against it, the simulator's push lines,
-the run's judgement and the Object Push SDP record."""
+the run's judgement and the Object Push SDP record; and oppsend's
+auto-accept key check."""
 
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ from auto_rockbox.btpeer.obex import (
     pattern_bytes,
     text_header,
 )
-from auto_rockbox.btpeer.options import OppReceiveOptions
+from auto_rockbox.btpeer.options import OppOptions, OppReceiveOptions
 from tests import Skip
 
 CONNECT = obex_packet(0x80, bytes([0x10, 0, 0xFF, 0xFF]))
@@ -193,6 +194,19 @@ def test_the_object_push_record() -> None:
     assert bytes([0x19, 0x00, 0x08]) in protocols              # OBEX
     assert bytes([0x19, 0x11, 0x05, 0x09, 0x01, 0x02]) in attrs[0x0009]    # OPP 1.2
     assert attrs[0x0303] == bytes([0x35, 0x02, 0x08, 0xFF])    # any format
+
+
+def test_auto_accept_keys() -> None:
+    need_bumble()
+    from auto_rockbox.btpeer.opp import auto_accept_faults  # noqa: PLC0415
+    files = [Sent(Path(n), n, 1, "", fresh=i == 0) for i, n in enumerate("abc")]
+    opts = OppOptions(out=Path(), sim=Path(), auto_accept=True)
+    assert auto_accept_faults(opts, files, ["1", "1"]) == []
+    assert auto_accept_faults(opts, files, ["2"]) == [
+        "a: paired on its link, yet taken with no key",
+        "b: from a paired sender, yet 1 key(s) pressed"]
+    opts.auto_accept = False
+    assert auto_accept_faults(opts, files, []) == []
 
 
 def test_the_computer_over_bumble() -> None:
