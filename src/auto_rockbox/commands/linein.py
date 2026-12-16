@@ -54,13 +54,15 @@ def serve(ctx: Context, args: Namespace) -> int:
 def analyse(ctx: Context, args: Namespace) -> int:
     """Each loud second's level, dominant frequency and purity per channel
     (L | R), then the median tone frequency per channel. Seconds are named
-    by sequence number and a stamp to the ms."""
+    by sequence number and a stamp to the ms. With --thd, each channel's
+    harmonic distortion too: harmonics 2..10 over the tone (RMS), hum and
+    noise left out."""
     peaks: list[list[float]] = [[], []]
     for s in selected(ctx, args):
         h = linein.hear(s)
         if not h.loud:
             continue
-        print(h.levels_line())
+        print(h.levels_line(thd=args.thd))
         for c, ch in enumerate(h.channels[:2]):
             if ch.purity > linein.CLEAN:
                 peaks[c].append(ch.hz)
@@ -90,7 +92,10 @@ command("linein serve", target=False, help="record and publish each second (a da
         help="also append a level line per second (battery runs: arb bench end)"),
 ])(serve)
 
-command("linein analyse", target=False, help="level and tone per second", args=WINDOW_ARGS)(analyse)
+command("linein analyse", target=False, help="level and tone per second", args=[
+    *WINDOW_ARGS,
+    arg("--thd", action="store_true", help="each channel's harmonic distortion too"),
+])(analyse)
 
 command("linein gaps", target=False, help="dropouts per second", args=WINDOW_ARGS)(gaps)
 

@@ -108,6 +108,19 @@ class TestAnalysis(unittest.TestCase):
         assert linein.tone_kind(1500.0, 1000.0) == "tone"
         assert linein.tone_kind(1000.0, 440.0) == "music"
 
+    def test_thd(self) -> None:
+        """1% of second harmonic and 0.5% of third read 1.118%; mains hum
+        and a pure tone read (near) none"""
+        t = np.arange(linein.RATE) / linein.RATE
+        tone = 0.25 * np.sin(2 * np.pi * 1000 * t)
+        hum = 0.01 * np.sin(2 * np.pi * 50 * t)
+        bent = tone + 0.0025 * np.sin(2 * np.pi * 2000 * t) + 0.00125 * np.sin(2 * np.pi * 3000 * t)
+        thd = linein.analyse(bent + hum, linein.RATE).thd
+        assert thd is not None and abs(thd - 0.01118) < 0.0002, thd
+        clean = linein.analyse(tone + hum, linein.RATE).thd
+        assert clean is not None and clean < 1e-4, clean
+        assert "thd  1.118%" in linein.Channel(-15.0, 1000.0, 0.99, thd).thd_text()
+
     def test_tone_check(self) -> None:
         """Tone #4..#16; #4 and #16 partial (with a gap in #16 that must not
         count); a dropout in #9, published in the same wall second as #10"""

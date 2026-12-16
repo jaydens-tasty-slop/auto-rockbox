@@ -470,9 +470,13 @@ class Channel:
     db: float           # RMS, dBFS (a full-scale square wave is 0)
     hz: float           # the dominant frequency
     purity: float       # share of the power within 10 Hz of it
+    thd: float | None = None    # harmonics 2..10 over the tone, RMS ratio
 
     def __str__(self) -> str:
         return f"{self.db:6.1f} dB {self.hz:8.1f} Hz {self.purity * 100:3.0f}%"
+
+    def thd_text(self) -> str:
+        return "thd      -" if self.thd is None else f"thd {self.thd * 100:6.3f}%"
 
 
 def analyse(x: np.ndarray, rate: int) -> Channel:
@@ -483,8 +487,17 @@ def analyse(x: np.ndarray, rate: int) -> Channel:
     k = lo + int(np.argmax(mag[lo:]))
     w = round(10 / f[1])
     p = mag ** 2
-    purity = p[max(0, k - w):k + w + 1].sum() / (p.sum() + 1e-30)
-    return Channel(float(20 * np.log10(x.std() + 1e-12)), float(f[k]), float(purity))
+
+    def near(i: int) -> float:
+        return float(p[max(0, i - w):i + w + 1].sum())
+    tone = near(k)
+    purity = tone / (p.sum() + 1e-30)
+    # harmonics 2..10 below Nyquist, each within 10 Hz as the tone: hum and
+    # broadband noise stay out, so a clean tone reads its distortion alone
+    harmonics = [round(n * f[k] / f[1]) for n in range(2, 11)]
+    thd = np.sqrt(sum(near(i) for i in harmonics if i + w < len(p)) / (tone + 1e-30))
+    return Channel(float(20 * np.log10(x.std() + 1e-12)), float(f[k]), float(purity),
+                   float(thd))
 
 
 def low_runs(x: np.ndarray, rate: int) -> list[tuple[int, int]]:
@@ -523,8 +536,9 @@ class Heard:
         kind = tone_kind(self.channels[0].hz, self.channels[-1].hz)
         return kind == "stereo" if stereo else kind != "music"
 
-    def levels_line(self) -> str:
-        return f"{self.second}  " + " | ".join(map(str, self.channels))
+    def levels_line(self, thd: bool = False) -> str:
+        return f"{self.second}  " + " | ".join(
+            f"{c} {c.thd_text()}" if thd else str(c) for c in self.channels)
 
     def low_line(self) -> str:
         return f"{self.second}  {self.low_ms:4d} ms low {list(self.low[:12])}"
