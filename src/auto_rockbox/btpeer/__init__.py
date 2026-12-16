@@ -5,7 +5,8 @@ Against the simulator, two Bumble virtual controllers share one LocalLink
 (controller.py): controller A is served as H4 over TCP to the simulator,
 which uses it as its HCI transport ($ROCKBOX_BT_HCI), and controller B is
 the peer, run by Bumble's own host: an A2DP sink with an AVRCP controller
-(sink.py) or a DualShock 4 or keyboard in the HID device role (hid.py). The
+(sink.py) or a DualShock 4 or keyboard in the HID device role (hid.py), or
+both at once on controllers B and C (sinkhid.py, multipoint). The
 virtual controller is patched to behave like a real one and reports what a
 real controller would refuse. Over the air, this PC's adapter is the peer:
 an A2DP sink through BlueZ and the audio server (pcsink.py), or, driven by

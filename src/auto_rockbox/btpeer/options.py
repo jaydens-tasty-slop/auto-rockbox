@@ -159,6 +159,33 @@ class HidOptions:
 
 
 @dataclass
+class SinkHidOptions:
+    """bt-peer sinkhid: the virtual sink and a virtual input device connected
+    to the stack at once (multipoint), the simulator started here"""
+
+    out: Path
+    sim: Path                       # the simulator build directory
+    hci: str = HCI
+    stack: StackSettings = field(default_factory=StackSettings)
+    sink_address: str = SINK_ADDRESS
+    device_address: str = HID_ADDRESS
+    kind: str = "ds4"
+    press: list[str] = field(default_factory=lambda: ["up", "down", "up", "down"])
+    step: float = 1.0
+    hold: float = 0.15
+    pad_at: float = 8.0             # s after the simulator's scan: it connects the device
+    drop_at: float = 20.0           # ...disconnects it
+    back_at: float = 24.0           # ...connects it again (not with pad_pages)
+    pad_pages: bool = False         # the device pages the stack to come back
+    timeout: float = 30.0           # for each phase
+    expect_freq: float = 1000.0
+    forget: bool = False
+    verbose: bool = False
+    trace: bool = False
+    buttons: SimButtons = field(default_factory=SimButtons)
+
+
+@dataclass
 class HeadsetOptions:
     """bt-peer pcheadset: this PC's adapter as a headset paging the player"""
 

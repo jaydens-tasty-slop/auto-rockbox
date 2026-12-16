@@ -256,12 +256,15 @@ class InputDevice:
 # ----------------------------------------------------------------------------
 # Against the simulator
 # ----------------------------------------------------------------------------
-def start_sim(opts: HidOptions, port: int) -> subprocess.Popen[bytes]:
-    """The simulator in opts.sim, its HCI on PORT, its output in OUT/sim.log"""
+def start_sim(opts: HidOptions, port: int, test: str | None = None
+              ) -> subprocess.Popen[bytes]:
+    """The simulator in opts.sim, its HCI on PORT, its output in OUT/sim.log;
+    TEST: its test words instead of those for the device alone"""
     assert opts.sim is not None
-    test = "on=2"
-    if not opts.connect:            # as from the menu: the scan gives the class
-        test += f" scan connect={opts.device_address}"
+    if test is None:
+        test = "on=2"
+        if not opts.connect:        # as from the menu: the scan gives the class
+            test += f" scan connect={opts.device_address}"
     if opts.shots:
         test += " shots"
         for f in (opts.sim / "simdisk").glob("dump*.bmp"):

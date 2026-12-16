@@ -31,7 +31,7 @@ def _workspace(toml: str = "") -> tuple[tempfile.TemporaryDirectory[str], Path]:
 def test_registered() -> None:
     registry.load_plugins(Workspace(Path.cwd()))
     host = registry.host_commands()
-    for action in ("sink", "hid", "pcsink", "pcheadset"):
+    for action in ("sink", "hid", "sinkhid", "pcsink", "pcheadset"):
         assert f"bt-peer {action}" in host
     yp3 = registry.targets()["yp3"]
     air = registry.commands_for(yp3)["bt-peer hid"]

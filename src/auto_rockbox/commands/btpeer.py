@@ -1,6 +1,6 @@
 """`arb bt-peer`: test peers for Rockbox's own Bluetooth stack
-(auto_rockbox.btpeer): a virtual A2DP sink or HID device against the
-simulator, and this PC's adapter as a sink or a headset for a player; `arb
+(auto_rockbox.btpeer): a virtual A2DP sink or HID device, or both at once,
+against the simulator, and this PC's adapter as a sink or a headset for a player; `arb
 yp3 bt-peer hid`: the adapter as an input device for a player on its dev
 shell.
 
@@ -46,6 +46,7 @@ from ..btpeer.options import (
     HeadsetOptions,
     HidOptions,
     PcSinkOptions,
+    SinkHidOptions,
     SinkOptions,
     StackSettings,
     parse_steps,
@@ -159,6 +160,31 @@ def hid_cmd(ctx: Context, args: Namespace) -> int:
     opts.buttons = _sim_buttons(ctx)
     opts.trace = args.trace
     return hid.main(opts)
+
+
+def sinkhid_cmd(ctx: Context, args: Namespace) -> int:
+    """Multipoint: the virtual sink (controller B) and a virtual DualShock 4
+    or keyboard (controller C) connected to the stack at once (controller A
+    served as H4 over TCP). The simulator, started in --sim, scans, connects
+    the sink and plays a 1 kHz tone (made in its simdisk if missing), then
+    connects the device; the device presses --press beside the stream, is
+    disconnected and comes back (the simulator pages it, or with --pad-pages
+    the device pages the stack: a BT_SCAN_WHILE_LINKED build), its link is
+    lost and the stack pages it again; then the sink's link is lost, the
+    device stays up and the stack pages the sink again. The stream until
+    then is judged as a sink run's, the keys as hid --sim's. Exit 0: PASS.
+    Outputs in OUT: peer.log, sim.log, stream.sbc, stream.wav,
+    hci-stack.btsnoop, keys.json (the device's), sink/keys.json."""
+    need_bumble()
+    from ..btpeer import sinkhid  # noqa: PLC0415
+    return sinkhid.main(SinkHidOptions(
+        out=_out(ctx, args.out, "bt-sinkhid"), sim=args.sim, hci=_hci(ctx, args.hci),
+        stack=StackSettings(args.stack_address), sink_address=args.sink_address,
+        device_address=args.device_address, kind=args.kind,
+        press=_presses(args.kind, args.press), step=args.step, pad_at=args.pad_at,
+        drop_at=args.drop_at, back_at=args.back_at, pad_pages=args.pad_pages,
+        timeout=args.timeout, forget=args.forget, verbose=args.verbose, trace=args.trace,
+        buttons=_sim_buttons(ctx)))
 
 
 def hid_air_cmd(ctx: Context, args: Namespace) -> int:
@@ -290,8 +316,8 @@ _HID_COMMON = [
     _FORGET, _out_arg("bt-hidpeer"),
 ]
 
-group("bt-peer", help="Bluetooth test peers: virtual sink or HID device against the "
-      "simulator, this PC's adapter as a sink or headset for a player")
+group("bt-peer", help="Bluetooth test peers: virtual sink or HID device (or both) against "
+      "the simulator, this PC's adapter as a sink or headset for a player")
 
 command("bt-peer sink", target=False, help="virtual A2DP sink + AVRCP controller against "
         "the simulator", args=[
@@ -359,6 +385,31 @@ command("bt-peer hid", target=False, help="virtual DualShock 4 or keyboard again
         help="with --sim: a screenshot after each release (OUT/shotNN.png)"),
     *_LOGGING,
 ])(hid_cmd)
+
+command("bt-peer sinkhid", target=False, help="virtual sink and HID device at once "
+        "against the simulator (multipoint)", args=[
+    arg("--sim", type=Path, required=True, metavar="DIR",
+        help="the simulator build directory to start (its simdisk/.rockbox/bluetooth.dat "
+        "keeps pairings between runs)"),
+    _HCI, _STACK,
+    arg("--sink-address", default=SINK_ADDRESS, help=f"the sink's (default {SINK_ADDRESS})"),
+    arg("--device-address", default=HID_ADDRESS, help=f"the device's (default {HID_ADDRESS})"),
+    arg("--kind", choices=sorted(KINDS), default="ds4", help="the device (default ds4)"),
+    arg("--press", default="up down up down", metavar='"KEY ..."',
+        help="keys pressed in each round (default up down up down: they only move the "
+        "simulator's menu cursor)"),
+    arg("--step", type=float, default=1.0, metavar="S", help="between presses (default 1)"),
+    arg("--pad-at", type=float, default=8.0, metavar="S",
+        help="the simulator connects the device S s after its scan (default 8)"),
+    arg("--drop-at", type=float, default=20.0, metavar="S",
+        help="...disconnects it (default 20)"),
+    arg("--back-at", type=float, default=24.0, metavar="S",
+        help="...connects it again (default 24)"),
+    arg("--pad-pages", action="store_true", help="the device pages the stack to come back, "
+        "not the simulator it (a build with BT_SCAN_WHILE_LINKED)"),
+    arg("--timeout", type=float, default=30.0, metavar="S", help="for each phase (default 30)"),
+    _FORGET, _out_arg("bt-sinkhid"), *_LOGGING,
+])(sinkhid_cmd)
 
 command("bt-peer hid", target={"yp3"}, needs={"shell"},
         help="this PC's adapter as a DualShock 4 or keyboard for the player", args=[
