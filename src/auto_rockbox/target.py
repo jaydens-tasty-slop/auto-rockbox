@@ -231,7 +231,8 @@ class Target(ABC):
         if len(script.encode()) > self.keys_max:
             raise KeyScriptError(f"key script over {self.keys_max} bytes")
         panel = (self.lcd.width, self.lcd.height) if self.has("touch") else None
-        check_script(script, self.key_letters, self.key_suffixes, panel)
+        check_script(script, self.key_letters, self.key_suffixes, panel,
+                     fingers=2 if self.has("touch2") else 1)
 
     def key_duration_ms(self, script: str) -> int:
         """How long the firmware takes over SCRIPT"""

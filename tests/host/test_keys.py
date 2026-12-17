@@ -23,6 +23,17 @@ class TouchTokens(unittest.TestCase):
             with self.subTest(script=script), self.assertRaises(KeyScriptError):
                 check_script(script, LETTERS, panel=PANEL)
 
+    def test_second_finger(self) -> None:
+        for script in ("@40:260&200:240++", "@1:1>2:2&3:3~", "@0:0&239:319"):
+            check_script(script, LETTERS, panel=PANEL, fingers=2)
+        for script in ("@1:1&2:2", "@1:1>2:2&3:3"):
+            with self.subTest(script=script, fingers=1), self.assertRaises(KeyScriptError):
+                check_script(script, LETTERS, panel=PANEL)
+        for script in ("@1:1&240:2", "@1:1&2:2&3:3", "@1:1&2:2>3:3", "@1:1&", "@1:1&2"):
+            with self.subTest(script=script), self.assertRaises(KeyScriptError):
+                check_script(script, LETTERS, panel=PANEL, fingers=2)
+        self.assertEqual(duration_ms("@1:1&2:2++"), duration_ms("S++"))
+
     def test_need_a_touchscreen(self) -> None:
         with self.assertRaisesRegex(KeyScriptError, "without a touchscreen"):
             check_script("@1:2", LETTERS)

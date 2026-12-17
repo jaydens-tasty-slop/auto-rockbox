@@ -15,7 +15,10 @@ the panel's coordinates: "@120:300>120:40" flicks up in 150 ms,
 "@120:300>120:40+" drags for a second; the suffixes are the keys'. A drag
 goes through up to TOUCH_POINTS points, each leg an equal share of the
 press: "@120:2>120:160>120:2+" pulls down and gives it up (builds since
-2026-12-16; older ones refuse it as a bad token).
+2026-12-16; older ones refuse it as a bad token). Where the panel takes two
+fingers (the target's "touch2"), &X3:Y3 after either holds a second finger
+still there all along: "@40:260&200:240++" holds both for 2 s (the TS28
+since ts28-next 7cdaaa17).
 200 ms released follow every press. Every press goes through the player's
 button driver, as a user's would.
 
@@ -46,12 +49,14 @@ def tokens(script: str) -> list[str]:
 
 
 def check_script(script: str, letters: str, suffixes: str = SUFFIXES,
-                 panel: tuple[int, int] | None = None) -> None:
+                 panel: tuple[int, int] | None = None, fingers: int = 1) -> None:
     """Raise KeyScriptError on a token the firmware would refuse. PANEL: the
-    touch panel's (width, height), when touch tokens are allowed"""
+    touch panel's (width, height), when touch tokens are allowed; FINGERS:
+    how many it takes at once (2: a second finger's &X:Y)"""
     suffix = rf"(\++|[{re.escape(suffixes)}])?"
     key = re.compile(rf"\d+|[{re.escape(letters)}]+{suffix}")
-    touch = re.compile(rf"@\d+:\d+(?:>\d+:\d+){{0,{TOUCH_POINTS - 1}}}{suffix}")
+    second = r"(?:&\d+:\d+)?" if fingers > 1 else ""
+    touch = re.compile(rf"@\d+:\d+(?:>\d+:\d+){{0,{TOUCH_POINTS - 1}}}{second}{suffix}")
     for t in tokens(script):
         if key.fullmatch(t):
             continue
