@@ -28,7 +28,8 @@ class DeviceLock:
     holder writes its pid into the file, and NOTE on the next line. SHARED
     names a file that other tools flock exclusively (a chip family's,
     Target.family_lock): it is held shared alongside, and created if missing,
-    so those tools keep off while any number of arb locks share it."""
+    so those tools keep off while any number of arb locks share it; not when
+    a process this one descends from holds it already (held_above)."""
 
     def __init__(self, name: str, timeout: float = 600.0, file: str | None = None,
                  note: str = "", shared: Path | None = None) -> None:
@@ -46,7 +47,7 @@ class DeviceLock:
             os.close(self.fd)
             self.fd = None
             raise DeviceBusy(f"{self.path} is held by another process")
-        if self.shared:
+        if self.shared and not held_above(self.shared):
             self.shared_fd = os.open(self.shared, os.O_RDONLY | os.O_CREAT, 0o666)
             if not _flock(self.shared_fd, fcntl.LOCK_SH, max(0.0, end - time.monotonic())):
                 self.__exit__(None, None, None)
@@ -64,6 +65,34 @@ class DeviceLock:
             fcntl.flock(self.fd, fcntl.LOCK_UN)
             os.close(self.fd)
             self.fd = None
+
+
+def held_above(path: Path) -> bool:
+    """Whether a process this one descends from holds an flock on PATH (a
+    wrapper's `flock PATH arb ...`, or arb running this one): a flock here
+    would wait for it, and it keeps the file's other users off already.
+    From /proc/locks, which names the process that took each lock."""
+    try:
+        st = path.stat()
+        locks = Path("/proc/locks").read_text()
+    except OSError:
+        return False
+    file = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    holders = {int(f[4]) for f in (line.split() for line in locks.splitlines())
+               if len(f) > 5 and f[1] == "FLOCK" and f[5] == file}   # waiters have "->"
+    return bool(holders & _ancestors())
+
+
+def _ancestors() -> set[int]:
+    pids: set[int] = set()
+    pid = os.getppid()
+    while pid > 1 and pid not in pids:
+        pids.add(pid)
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+    return pids
 
 
 def _flock(fd: int, mode: int, timeout: float) -> bool:

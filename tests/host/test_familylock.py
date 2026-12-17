@@ -37,6 +37,29 @@ except BlockingIOError:
 """
 TOOK, REFUSED, NO_FILE = 0, 1, 2
 
+# card-run's lock (mass_storage takes Target.lock()) in a process of its own,
+# with the port's and the family's files in ARGV[1]; it prints whether it left
+# the family's file to a process above it
+PINNED_RUN = """
+import sys, tempfile
+from pathlib import Path
+import auto_rockbox.target as target
+from auto_rockbox.targets.yp3 import Yp3
+from auto_rockbox.workspace import Workspace
+d = Path(sys.argv[1])
+tempfile.tempdir = str(d)
+target.FAMILY_DIR = d
+lock = Yp3(Workspace(d, {"targets": {"yp3": {"usb_port": "9-9"}}})).lock()
+lock.timeout = 2.0
+with lock:
+    print("left to a parent" if lock.shared_fd is None else "held shared", flush=True)
+"""
+
+
+def pinned_run(d: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-c", PINNED_RUN, d], capture_output=True, text=True,
+                          check=False, timeout=30)
+
 
 def guard(path: Path) -> int:
     return subprocess.run([sys.executable, "-c", GUARD, str(path)], check=False).returncode
@@ -70,6 +93,20 @@ class FamilyLock(unittest.TestCase):
                 os.close(fd)
             with DeviceLock("p1", file=port, shared=family, timeout=0):
                 self.assertEqual(guard(family), REFUSED)
+
+    def test_under_a_parents_hold(self) -> None:
+        """A wrapper's `flock /tmp/yp3dev.lock arb ...` (here this test, the
+        run's parent) holds the family's file: the run must not wait for it"""
+        with tempfile.TemporaryDirectory() as d:
+            fd = os.open(Path(d) / "yp3dev.lock", os.O_RDWR | os.O_CREAT)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                r = pinned_run(d)
+            finally:
+                os.close(fd)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, "left to a parent"), r.stderr)
+            r = pinned_run(d)                   # on its own it takes it
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, "held shared"), r.stderr)
 
     def test_targets(self) -> None:
         """Each family's file is rockslop's for its kind; pinned only"""

@@ -130,7 +130,9 @@ back by its return time left its link dead (Target.run_done).
   `ts17dev.lock`, `yp4dev.lock`): tools that take a whole family at once
   (rockslop's charger guard and flasher, yp3dev, ts17dev) flock it
   exclusively, so they skip or wait while any arb run holds a port of that
-  family, and a run waits for them. `arb ports`
+  family, and a run waits for them, except for a process above it that
+  holds the file (a wrapper's `flock /tmp/yp3dev.lock arb ...`, or arb
+  running a tool from `card-run`): that one holds it for the run. `arb ports`
   lists every USB device by port, what it is and who is pinned there: the
   map to write after moving cables. The FNB58 is a passthrough: with
   `[fnb58] port` set, `arb fnb58 log --player NAME` moves NAME's port to
