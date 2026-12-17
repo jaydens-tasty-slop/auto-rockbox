@@ -32,6 +32,7 @@ from ...suites.rockbox_torture import (
     fm_periods,
     parse_bt_status,
     r32_words,
+    write_card_file,
 )
 from ...suites.torture import LOG_TAIL, Lost, Records, player_suite, scenario
 from ...target import RunRequest, Target
@@ -123,7 +124,7 @@ class Yp3Torture(RockboxTorture):
         pushes = []
         for path, text in self.card_files().items():
             host = self.out / PurePosixPath(path).name
-            host.write_text(text)
+            write_card_file(host, text)
             pushes.append((host, path))
         if self.push_tone:                  # deleted on the player: made again
             self.push_tone = False

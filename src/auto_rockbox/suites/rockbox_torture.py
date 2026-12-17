@@ -111,6 +111,7 @@ from __future__ import annotations
 
 import calendar
 import dataclasses
+import io
 import itertools
 import json
 import re
@@ -144,7 +145,7 @@ from ..errors import ArbError
 from ..lock import DeviceBusy, DeviceLock, SharedLock, lease, leased_to
 from ..registry import Context, arg, command
 from ..shot import missing_runs, parse_rows, screenshot
-from ..target import RunRequest, Target
+from ..target import Lcd, RunRequest, Target
 from .soak import ALARM_WOKE, CAUGHT, COAST, FAILSAFE, FAILSAFE_ALARM_MIN, FLING, SPRING
 from .torture import Health, Lost, Records, Register, TortureError, TortureSuite, scenario
 
@@ -218,6 +219,22 @@ THEME_PLAY_S = 8                # themesweep: Now Playing this long before its s
 # ("Not enough memory to play", 49.8 -> 25.3 KB free while playing)
 HEAVY_CODECS = ("opus_510.opus", "vorbis_q10.ogg", "aac_320.m4a")
 HEAVY_PLAY_S = 4                # themesweep: a heavy codec's start, then health
+# backdrop: an image backdrop the run puts on the card, for a build whose
+# backdrops give their memory back to the playback block (skin_backdrops.c
+# HAVE_BACKDROP_YIELD): one colour no screen draws, exact in RGB565 (Rockbox
+# dithers one that is not), under the built-in skins (BDROP_CFG)
+BACKDROP_YIELD_SYMBOL = "skin_backdrops_yieldable"
+BDROP_BMP = "t_bdrop.bmp"
+BDROP_CFG = "t_bdrop.cfg"
+BDROP_RGB = (0x60, 0x20, 0x98)
+BDROP_SHOWN = 0.25              # of the screen's pixels in its colour: it shows
+BDROP_SHOTS = 3                 # screenshots a second apart: a reload waits for a render
+# MP3 first, the backdrop beside its block; each codec that borrows a block
+# (Vorbis, Opus, WMA, AAC: TARGET_CODEC_EXTRA_SIZE) plays with the backdrop
+# given back, and MP3 and FLAC after one have it back
+BDROP_CODECS = ("mp3_320.mp3", "vorbis_q10.ogg", "mp3_320.mp3", "opus_510.opus",
+                "wma_320.wma", "aac_320.m4a", "flac_16_44.flac")
+BDROP_LENDERS = (".ogg", ".opus", ".wma", ".m4a")
 CODECTEST = f"/{media.CODECTEST_DIR}"            # `arb media-codectest`
 CODEC_EXT = re.compile(r"\.(mp3|flac|m4a|tta|aiff|au|wav|wv|ac3|spx|ape|ogg|opus)$")
 PROBE = f"{CODECTEST}/flac_16_44.flac"          # an SD codec: are the modules this build's?
@@ -652,6 +669,27 @@ def mass_storage_up(vid: str, pid: str, port: str | None = None) -> bool:
     pinned) is a mass storage device (class 08) instead"""
     return any(d.ids == f"{vid}:{pid}" and "08" in d.classes and (port is None or d.name == port)
                for d in usbport.devices())
+
+
+def write_card_file(dest: Path, content: str | bytes) -> None:
+    """A card_files() file, text or not"""
+    if isinstance(content, bytes):
+        dest.write_bytes(content)
+    else:
+        dest.write_text(content)
+
+
+def bdrop_bmp(lcd: Lcd) -> bytes:
+    """The backdrop scenario's image: the screen's size in BDROP_RGB"""
+    buf = io.BytesIO()
+    Image.new("RGB", (lcd.width, lcd.height), BDROP_RGB).save(buf, "BMP")
+    return buf.getvalue()
+
+
+def backdrop_share(im: Image.Image) -> float:
+    """The share of IM's pixels in the backdrop's colour, at RGB565's precision"""
+    px = np.asarray(im.convert("RGB"), dtype=np.int16)
+    return float((np.abs(px - np.array(BDROP_RGB, dtype=np.int16)) <= 8).all(axis=2).mean())
 
 
 def image_has(image: Path, symbol: str) -> bool:
@@ -1184,13 +1222,25 @@ class RockboxTorture(TortureSuite):
         if self.bt_forced:
             files["t_default.cfg"] += "bluetooth: on\n"
         files["t_nobar.cfg"] += f"sbs: {next(iter(FILL_SBS))}\n"
+        if self.backdrop_yield:
+            files[BDROP_CFG] = (f"wps: -\nsbs: -\nbackdrop: {self.card_path(BDROP_BMP)}\n"
+                                "background color: 000000\n")
         return files
 
-    def card_files(self) -> dict[str, str]:
+    @property
+    def backdrop_yield(self) -> bool:
+        """The build's image backdrops give their memory back (backdrop)"""
+        return image_has(self.image, BACKDROP_YIELD_SYMBOL)
+
+    def card_files(self) -> dict[str, str | bytes]:
         """Every file the run puts on the card, by card path: cfgs() in
         card_dir, the lcdfill skin in WPS_DIR, with stress_limits the stress
-        playlist without them"""
-        files = {self.card_path(name): text for name, text in self.cfgs().items()} | FILL_SBS
+        playlist without them, with backdrop_yield the backdrop's image"""
+        files: dict[str, str | bytes] = {self.card_path(name): text
+                                         for name, text in self.cfgs().items()}
+        files |= FILL_SBS
+        if self.backdrop_yield:
+            files[self.card_path(BDROP_BMP)] = bdrop_bmp(self.target.lcd)
         if self.stress_limits:
             files[self.stress_playlist] = "".join(
                 f"{STRESS}/{name}\n" for name, _, _ in media.STRESS
@@ -1279,7 +1329,7 @@ class RockboxTorture(TortureSuite):
             for path, text in self.card_files().items():
                 dest = mp / path.lstrip("/")
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_text(text)
+                write_card_file(dest, text)
             mp3 = mp / self.tone.lstrip("/")
             if not mp3.exists():
                 with tempfile.TemporaryDirectory() as tmp:
@@ -3506,6 +3556,75 @@ def theme_radio_then_codecs(t: RockboxTorture) -> None:
             t.fail(f"{f} after the radio screen: {'refused' if refused else 'not playing'} "
                    f"(free {h.num('free')}, playback buffer {h.num('abuf')})")
             return
+
+
+@rockbox_scenario("backdrop", area="ui", weight=2)
+def backdrop(t: RockboxTorture) -> str:
+    """An image backdrop (BDROP_CFG) over codecs that borrow a block of the
+    playback block and ones that do not (BDROP_CODECS), on a build whose
+    backdrops give their memory back to such a block (backdrop_yield): each
+    must play (no "not enough memory"), the backdrop gone beside a lender,
+    back beside MP3 or FLAC after one and after the stop, as the
+    framebuffer shows it (backdrop_share). A failed check keeps its shot."""
+    if not t.backdrop_yield:
+        return t.skip(f"the build's backdrops do not give way (no {BACKDROP_YIELD_SYMBOL})")
+    if missing := sorted(set(BDROP_CODECS) - set(ls_entries(t.sh(f"ls {CODECTEST}")))):
+        return t.skip(f"not in {CODECTEST}: {', '.join(missing)}")
+    t.sh(f"cfg {t.card_path(BDROP_CFG)}")
+    time.sleep(4)
+    h = t.health()
+    ok, share = backdrop_check(t, "menu", True)
+    notes = [f"menu {share}"]
+    if not ok:
+        t.fail(f"the backdrop did not show over the menu: {share}")
+    else:
+        for i, f in enumerate(BDROP_CODECS):
+            t.sh(f"play {CODECTEST}/{f}")
+            if i == 0:
+                t.sh("wps")
+            time.sleep(HEAVY_PLAY_S)
+            s = t.health()
+            heap = f"free {s.num('free')}, playback buffer {s.num('abuf')}"
+            refused = any(HEAP_REFUSED.search(text) for _, text in t.msgs())
+            if refused or s.num("audio") != AUDIO_PLAYING:
+                why = "refused" if refused else "not playing"
+                t.fail(f"{f} beside the backdrop: {why} ({heap})")
+                break
+            lender = f.endswith(BDROP_LENDERS)
+            ok, share = backdrop_check(t, f"{i}-{PurePosixPath(f).stem}", not lender)
+            notes.append(f"{PurePosixPath(f).stem} {share}")
+            if not ok:
+                t.fail(f"{f}: the backdrop {'stayed beside it' if lender else 'did not come back'}"
+                       f": {share} ({heap})")
+                break
+        t.sh("stop")
+        time.sleep(2)
+        ok, share = backdrop_check(t, "stopped", True)
+        notes.append(f"stopped {share}")
+        if not ok:
+            t.fail(f"the backdrop did not come back after the stop: {share}")
+    t.check_health(h)
+    t.sh(f"cfg {t.card_path('t_default.cfg')}")
+    return "; ".join(notes)
+
+
+def backdrop_check(t: RockboxTorture, what: str, shown: bool) -> tuple[bool, str]:
+    """Whether the backdrop shows (SHOWN) or not within BDROP_SHOTS
+    screenshots, and the share of the screen in its colour; on a miss the
+    last shot is kept beside the step as WHAT"""
+    for n in range(BDROP_SHOTS):
+        if n:
+            time.sleep(1)
+        try:
+            im, _ = screenshot(lambda line: t.reply(line, 60), t.target.lcd)
+        except ArbError as e:
+            return False, f"no screenshot: {e}"
+        share = backdrop_share(im)
+        if (share >= BDROP_SHOWN) == shown:
+            return True, f"{share:.0%}"
+    png = t.step_file(what, ".png")
+    fb.scaled(im).save(png)
+    return False, f"{share:.0%} ({png.name})"
 
 
 # ---------------------------------------------------------------- UI scenarios
