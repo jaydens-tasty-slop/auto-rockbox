@@ -125,7 +125,12 @@ back by its return time left its link dead (Target.run_done).
   and a tool that takes the first match talks to the wrong player. A pinned
   target talks only to its port (its ROM, dev shell and disk alike: one
   cable, one port), refuses another chip's ROM there, and locks the port
-  (`usb-PORT`), so players on different ports run at once. `arb ports`
+  (`usb-PORT`), so players on different ports run at once. With the port
+  it holds its chip family's lock file shared (`/tmp/yp3dev.lock`,
+  `ts17dev.lock`, `yp4dev.lock`): tools that take a whole family at once
+  (rockslop's charger guard and flasher, yp3dev, ts17dev) flock it
+  exclusively, so they skip or wait while any arb run holds a port of that
+  family, and a run waits for them. `arb ports`
   lists every USB device by port, what it is and who is pinned there: the
   map to write after moving cables. The FNB58 is a passthrough: with
   `[fnb58] port` set, `arb fnb58 log --player NAME` moves NAME's port to

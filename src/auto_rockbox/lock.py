@@ -12,6 +12,10 @@ from types import TracebackType
 
 from .errors import ArbError
 
+# Where other tools keep a chip family's lock file (Target.family_lock), by
+# this literal path whatever TMPDIR says: rockslop opens /tmp/KINDdev.lock
+FAMILY_DIR = Path("/tmp")
+
 
 class DeviceBusy(ArbError):
     pass
@@ -21,27 +25,41 @@ class DeviceLock:
     """An flock on a per-device file in the temp dir; waits up to TIMEOUT s.
     FILE names another lock file (relative to the temp dir): a tool that
     flocks the same file then excludes arb and the other way round. The
-    holder writes its pid into the file, and NOTE on the next line."""
+    holder writes its pid into the file, and NOTE on the next line. SHARED
+    names a file that other tools flock exclusively (a chip family's,
+    Target.family_lock): it is held shared alongside, and created if missing,
+    so those tools keep off while any number of arb locks share it."""
 
     def __init__(self, name: str, timeout: float = 600.0, file: str | None = None,
-                 note: str = "") -> None:
+                 note: str = "", shared: Path | None = None) -> None:
         self.path = Path(tempfile.gettempdir()) / (file or f"auto-rockbox-{name}.lock")
         self.timeout = timeout
         self.note = note
+        self.shared = shared
         self.fd: int | None = None
+        self.shared_fd: int | None = None
 
     def __enter__(self) -> DeviceLock:
+        end = time.monotonic() + self.timeout
         self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
         if not _flock(self.fd, fcntl.LOCK_EX, self.timeout):
             os.close(self.fd)
             self.fd = None
             raise DeviceBusy(f"{self.path} is held by another process")
+        if self.shared:
+            self.shared_fd = os.open(self.shared, os.O_RDONLY | os.O_CREAT, 0o666)
+            if not _flock(self.shared_fd, fcntl.LOCK_SH, max(0.0, end - time.monotonic())):
+                self.__exit__(None, None, None)
+                raise DeviceBusy(f"{self.shared} is held by another tool")
         os.ftruncate(self.fd, 0)
         os.write(self.fd, (f"{os.getpid()}\n" + (f"{self.note}\n" if self.note else "")).encode())
         return self
 
     def __exit__(self, et: type[BaseException] | None, ev: BaseException | None,
                  tb: TracebackType | None) -> None:
+        if self.shared_fd is not None:
+            os.close(self.shared_fd)    # and with it the flock
+            self.shared_fd = None
         if self.fd is not None:
             fcntl.flock(self.fd, fcntl.LOCK_UN)
             os.close(self.fd)

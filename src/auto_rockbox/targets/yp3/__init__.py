@@ -113,6 +113,7 @@ class Yp3(Target):
     return_line = "dev return: watchdog feeds stopped"     # recovery-watchdog-yp3.c
     dev_dir = "/yp3dev"             # yp3.h DEV_CARD_DIR
     rom_serial = ROM_SERIAL
+    family_lock = "yp3dev.lock"     # rockslop's yp3 kind, yp3dev/yp3.py
 
     def __init__(self, ws: Workspace) -> None:
         super().__init__(ws)

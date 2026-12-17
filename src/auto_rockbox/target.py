@@ -48,7 +48,7 @@ from . import usbport
 from .bt import bluez
 from .errors import ArbError
 from .keys import SUFFIXES, KeyScriptError, check_script, duration_ms
-from .lock import DeviceLock
+from .lock import FAMILY_DIR, DeviceLock
 from .workspace import Section, Workspace
 
 if TYPE_CHECKING:
@@ -121,6 +121,12 @@ class Target(ABC):
     # The iSerial of the player's ROM (recovery) USB mode, which tells chip
     # families apart where their IDs do not (usbport); "" = not checked
     rom_serial: ClassVar[str] = ""
+    # The lock file (in lock.FAMILY_DIR) that other tools for this chip family
+    # flock exclusively before they touch any of its players (rockslop's
+    # charger guard and flasher, yp3dev, ts17dev): a pinned target holds it
+    # shared with its port's lock, so they keep off while arb runs on any
+    # port; "" = none
+    family_lock: ClassVar[str] = ""
 
     def __init__(self, ws: Workspace) -> None:
         self.ws = ws
@@ -162,11 +168,14 @@ class Target(ABC):
 
     def lock(self) -> DeviceLock:
         """The device lock. Pinned (usb_port), one per USB port (usb-PORT), so
-        players on different ports never wait for each other. Unpinned, config
-        `lock` names its file (in the temp dir), so that an older tool for the
-        same player that flocks it is excluded."""
+        players on different ports never wait for each other, and with it the
+        family's lock file shared (family_lock). Unpinned, config `lock` names
+        its file (in the temp dir), so that an older tool for the same player
+        that flocks it is excluded; the family's file is not taken as well, as
+        `lock` may name it (a second flock on it would wait for the first)."""
         if self.usb_port:
-            return DeviceLock(f"usb-{self.usb_port}")
+            return DeviceLock(f"usb-{self.usb_port}",
+                              shared=FAMILY_DIR / self.family_lock if self.family_lock else None)
         return DeviceLock(self.name, file=self.conf.string("lock", "") or None)
 
     def has(self, capability: str) -> bool:

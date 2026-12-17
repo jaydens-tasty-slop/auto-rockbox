@@ -68,6 +68,7 @@ class Yp4(Target):
     key_letters = "UDLRS"
     rom_serial = ROM_SERIAL
     dev_dir = "/yp4dev"             # sl6806.h DEV_CARD_DIR, the M7's too
+    family_lock = "yp4dev.lock"     # rockslop's yp4 kind (the SL6806s)
 
     @cached_property
     def _transport(self) -> Rom:
