@@ -14,6 +14,8 @@ from unittest import mock
 from auto_rockbox import engine, keys, media
 from auto_rockbox.suites import rockbox_torture as rt
 from auto_rockbox.suites import torture as gen
+from auto_rockbox.targets.yp3 import Yp3Run
+from auto_rockbox.targets.yp3.torture import Yp3Torture
 from auto_rockbox.targets.yp3t28m import Yp3T28m
 from auto_rockbox.targets.yp3t28m import torture as tt
 from auto_rockbox.targets.yp3t28m.torture import Yp3T28mTorture
@@ -74,6 +76,25 @@ def test_known_limits() -> None:
         "aac_320.m4a", "opus_128.opus", "opus_510.opus", "opus_510_1s.opus",
         "speex_q10.spx", "vorbis_q10.ogg", "vorbis_q10_1s.ogg", "vorbis_q5.ogg",
         "vorbis_q5_1s.ogg", "wma_320.wma", "wv_24_96.wv"}
+
+
+def test_stress_limits() -> None:
+    """The same formats in the stress set: shuffle and endseek play a copy
+    of its playlist in the dev folder without them, put there at each boot
+    with the settings files; the YP3 plays the whole set"""
+    s = _suite()
+    assert s.stress_playlist == "/yp3dev/stress.m3u8"
+    tracks = s.card_files()[s.stress_playlist].splitlines()
+    left_out = {n for n, _, _ in media.STRESS} - {t.removeprefix("/stress/") for t in tracks}
+    assert {re.sub(r"_.*", "", n) for n in left_out} == {"aac", "opus", "vorbis", "speex"}
+    assert len(tracks) == len(media.STRESS) - len(left_out) and all(
+        t.startswith("/stress/") for t in tracks)
+    with tempfile.TemporaryDirectory() as tmp:
+        s.out = Path(tmp)
+        req = s.boot_request()
+        assert isinstance(req, Yp3Run)
+        assert s.stress_playlist in {path for _, path in req.pushes}
+    assert Yp3Torture.stress_limits == ()       # the YP3: STRESS_PLAYLIST itself
 
 
 def test_keys() -> None:
