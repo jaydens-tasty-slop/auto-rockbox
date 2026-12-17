@@ -197,6 +197,11 @@ CFGS = {
 # transitions"; `set` would save it unapplied)
 GESTURE_CFGS = {"t_anim.cfg": "screen transitions: slide\n",
                 "t_noanim.cfg": "screen transitions: off\n"}
+# lcdfill: a status bar skin that draws nothing (t_nobar.cfg loads it). The
+# built-in one still draws with the bar off on a panel with rounded corners
+# (the list title in the band between them), over the fill at every refresh
+# (YP4 torture 2026-12-16: 5 of 5)
+FILL_SBS = {"t_fill.sbs": "%Vi(-,0,0,-,-,1)\n"}
 THEMES = ("/.rockbox/themes/cabbiev2.cfg", "/.rockbox/themes/rockbox_failsafe.cfg")
 THEME_DIR = "/.rockbox/themes"
 THEME_PLAY_S = 8                # themesweep: Now Playing this long before its screenshot
@@ -1158,12 +1163,8 @@ class RockboxTorture(TortureSuite):
             # hold it longer, so a second `cfg` replaced the first (YP3
             # 2026-11-11: the limit never applied, every step charged above it)
             files["t_default.cfg"] += f"charge limit: {self.charge_limit}\n"
-        # lcdfill: a status bar skin that draws nothing. The built-in one
-        # still draws with the bar off on a panel with rounded corners (the
-        # list title in the band between them), over the fill at every
-        # refresh (YP4 torture 2026-12-16: 5 of 5)
-        files["t_fill.sbs"] = "%Vi(-,0,0,-,-,1)\n"
-        files["t_nobar.cfg"] += f"sbs: {self.card_path('t_fill.sbs')}\n"
+        files |= FILL_SBS
+        files["t_nobar.cfg"] += f"sbs: {self.card_path(next(iter(FILL_SBS)))}\n"
         return files
 
     # ---- the suite's hooks

@@ -126,7 +126,8 @@ def test_suite_for_sl6806() -> None:
         assert (req.seconds, req.usb, req.settings) == (0, True, {"charge": "off"})
         assert s.card_path("t_sleep.cfg") == "/yp4dev/t_sleep.cfg"
         assert s.tone == "/yp4dev/tone.mp3"
-        assert s.cfgs() == rt.CFGS                  # no charge limit in its build
+        nobar = rt.CFGS["t_nobar.cfg"] + "sbs: /yp4dev/t_fill.sbs\n"
+        assert s.cfgs() == rt.CFGS | rt.FILL_SBS | {"t_nobar.cfg": nobar}  # no charge limit
 
 
 def test_sl6806_known_limits() -> None:
@@ -160,7 +161,7 @@ def test_sl6806_start() -> None:
             try:
                 assert p.storage_boots == 1
                 assert sorted(f.name for f in (p.card / "yp4dev").iterdir()) == \
-                    sorted([*rt.CFGS, "tone.mp3"])
+                    sorted([*rt.CFGS, *rt.FILL_SBS, "tone.mp3"])
                 (req,) = p.requests
                 assert req.settings == {"charge": "off"} and req.usb and req.seconds == 0
                 assert {"dryoff", "cfg /yp4dev/t_default.cfg", f"play {rt.PROBE}"} <= \
