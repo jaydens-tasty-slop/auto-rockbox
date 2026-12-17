@@ -15,9 +15,10 @@ library scenarios skip without one), a built database, the cabbiev2 theme,
 /video/ videos (`arb media`'s video/), and tone.mp3 in the player's dev
 folder (`card_dir`, the target's dev_dir; `arb media-tone`: 1 kHz left,
 1.5 kHz right, 12 dB down after 10 s). The settings files the steps load
-(cfgs()) go into the dev folder before the run's first boot, with the player
-as USB mass storage (capability "storage"; put_card_files), unless the
-player puts them there at every boot.
+(cfgs()) go into the dev folder before the run's first boot, the lcdfill skin
+into the skin folder (card_files()), with the player as USB mass storage
+(capability "storage"; put_card_files), unless the player puts them there at
+every boot.
 
 After every step: the messages it put on the screen (`msgs`: splashes, yes/no
 prompts, plugin errors) fail it when they read as errors (ERROR_MSG, less the
@@ -200,8 +201,11 @@ GESTURE_CFGS = {"t_anim.cfg": "screen transitions: slide\n",
 # lcdfill: a status bar skin that draws nothing (t_nobar.cfg loads it). The
 # built-in one still draws with the bar off on a panel with rounded corners
 # (the list title in the band between them), over the fill at every refresh
-# (YP4 torture 2026-12-16: 5 of 5)
-FILL_SBS = {"t_fill.sbs": "%Vi(-,0,0,-,-,1)\n"}
+# (YP4 torture 2026-12-16: 5 of 5). By its card path: Rockbox opens a skin
+# setting's name in WPS_DIR only (skin_engine.c get_skin_filename), so one in
+# the dev folder never loaded (YP4 night 12/16: 6 of 6 still)
+WPS_DIR = "/.rockbox/wps"
+FILL_SBS = {f"{WPS_DIR}/t_fill.sbs": "%Vi(-,0,0,-,-,1)\n"}
 THEMES = ("/.rockbox/themes/cabbiev2.cfg", "/.rockbox/themes/rockbox_failsafe.cfg")
 THEME_DIR = "/.rockbox/themes"
 THEME_PLAY_S = 8                # themesweep: Now Playing this long before its screenshot
@@ -1174,9 +1178,13 @@ class RockboxTorture(TortureSuite):
             files["t_default.cfg"] += f"charge limit: {self.charge_limit}\n"
         if self.bt_forced:
             files["t_default.cfg"] += "bluetooth: on\n"
-        files |= FILL_SBS
-        files["t_nobar.cfg"] += f"sbs: {self.card_path(next(iter(FILL_SBS)))}\n"
+        files["t_nobar.cfg"] += f"sbs: {next(iter(FILL_SBS))}\n"
         return files
+
+    def card_files(self) -> dict[str, str]:
+        """Every file the run puts on the card, by card path: cfgs() in
+        card_dir and the lcdfill skin in WPS_DIR"""
+        return {self.card_path(name): text for name, text in self.cfgs().items()} | FILL_SBS
 
     # ---- the suite's hooks
 
@@ -1245,11 +1253,11 @@ class RockboxTorture(TortureSuite):
                                f"files into {self.card_dir} on its card")
         self.to_host()
         with self.target.mass_storage(CARD_S, self.image) as dev, card.mounted(dev) as mp:
-            folder = mp / self.card_dir.lstrip("/")
-            folder.mkdir(parents=True, exist_ok=True)
-            for name, text in self.cfgs().items():
-                (folder / name).write_text(text)
-            mp3 = folder / PurePosixPath(self.tone).name
+            for path, text in self.card_files().items():
+                dest = mp / path.lstrip("/")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(text)
+            mp3 = mp / self.tone.lstrip("/")
             if not mp3.exists():
                 with tempfile.TemporaryDirectory() as tmp:
                     shutil.copyfile(next(f for f in media.tone(Path(tmp))

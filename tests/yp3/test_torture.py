@@ -135,7 +135,7 @@ def test_yp3_boot_and_steps() -> None:
         assert isinstance(req, yt.Yp3Run) and req.seconds == 0 and req.usb
         assert req.settings == {"speaker": "0"}
         assert sorted(sd for _, sd in req.pushes) == \
-            sorted(f"/yp3dev/{n}" for n in [*rt.CFGS, *rt.FILL_SBS])
+            sorted([*(f"/yp3dev/{n}" for n in rt.CFGS), *rt.FILL_SBS])
         assert (Path(tmp) / "t_default.cfg").read_text() == (rt.CFGS["t_default.cfg"]
                                                              + "charge limit: 80\n")
         assert {"dryoff", "cfg /yp3dev/t_default.cfg", f"play {rt.PROBE}"} <= set(p.dev.sent)

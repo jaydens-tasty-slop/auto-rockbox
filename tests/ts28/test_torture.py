@@ -44,7 +44,7 @@ def test_ts28_card_paths() -> None:
     s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))
     assert s.card_path("t_sleep.cfg") == "/ts28test/t_sleep.cfg"
     assert s.tone == "/ts28test/tone.mp3"
-    assert set(s.cfgs()) == set(rt.CFGS) | set(rt.GESTURE_CFGS) | set(rt.FILL_SBS)
+    assert set(s.cfgs()) == set(rt.CFGS) | set(rt.GESTURE_CFGS)
 
 
 def test_ts28_keys() -> None:

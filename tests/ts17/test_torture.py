@@ -103,7 +103,7 @@ def test_ts17_card_paths() -> None:
     assert s.card_path("t_sleep.cfg") == "/ts17test/t_sleep.cfg"
     assert s.tone == "/ts17test/tone.mp3"
     assert s.theme_cfgs[-1] == "/ts17test/t_default.cfg"
-    assert set(s.cfgs()) == set(rt.CFGS) | set(rt.FILL_SBS)  # no charge limit in its build
+    assert set(s.cfgs()) == set(rt.CFGS)  # no charge limit in its build
 
 
 def test_ts17_start() -> None:
@@ -118,7 +118,7 @@ def test_ts17_start() -> None:
             try:
                 assert p.storage_boots == 1
                 assert sorted(f.name for f in (p.card / "ts17test").iterdir()) == \
-                    sorted([*rt.CFGS, *rt.FILL_SBS, "tone.mp3"])
+                    sorted([*rt.CFGS, "tone.mp3"])
                 (req,) = p.requests
                 assert req.settings == {"bluetooth": "off"} and req.usb
                 assert "dryoff" in p.dev.sent and f"play {rt.PROBE}" in p.dev.sent

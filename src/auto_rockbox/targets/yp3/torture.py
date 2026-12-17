@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ... import media
@@ -121,9 +121,10 @@ class Yp3Torture(RockboxTorture):
 
     def boot_request(self) -> RunRequest:
         pushes = []
-        for name, text in self.cfgs().items():
-            (self.out / name).write_text(text)
-            pushes.append((self.out / name, self.card_path(name)))
+        for path, text in self.card_files().items():
+            host = self.out / PurePosixPath(path).name
+            host.write_text(text)
+            pushes.append((host, path))
         if self.push_tone:                  # deleted on the player: made again
             self.push_tone = False
             tone = next(f for f in media.tone(self.out) if f.suffix == ".mp3")

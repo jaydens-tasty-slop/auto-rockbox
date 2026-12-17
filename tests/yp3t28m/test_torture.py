@@ -61,7 +61,7 @@ def test_dev_folder_and_configs() -> None:
     s = _suite()
     assert s.card_path("t_sleep.cfg") == "/yp3dev/t_sleep.cfg"
     assert s.tone == "/yp3dev/tone.mp3"
-    assert set(s.cfgs()) == set(rt.CFGS) | set(rt.GESTURE_CFGS) | set(rt.FILL_SBS)
+    assert set(s.cfgs()) == set(rt.CFGS) | set(rt.GESTURE_CFGS)
     assert rt.BT_HID not in s.features
 
 
