@@ -393,6 +393,7 @@ class Rom:
         if dev.is_kernel_driver_active(0):
             dev.detach_kernel_driver(0)
         usb.util.claim_interface(dev, 0)
+        raw, failed = b"", None
         try:
             # A status a failed command left behind would answer this one
             with contextlib.suppress(usb.core.USBTimeoutError):
@@ -403,11 +404,15 @@ class Rom:
             if len(raw) == reply:
                 raw += bytes(dev.read(EP_IN, CSW_LEN, timeout=timeout_ms))
         except usb.core.USBError as e:
-            self._resync()
-            raise DeviceError(f"{what}: {e} (USB reset)") from e
+            failed = e
         finally:
             usb.util.release_interface(dev, 0)
             usb.util.dispose_resources(dev)
+        # Reset only once the interface is ours no longer: held, it reads as
+        # a driver without a disk, and device() waits out the kernel's probe
+        if failed is not None:
+            self._resync()
+            raise DeviceError(f"{what}: {failed} (USB reset)") from failed
         if len(raw) != reply + CSW_LEN:
             self._resync()
             raise DeviceError(f"{what}: {len(raw)} bytes back, not {reply} + {CSW_LEN} "
