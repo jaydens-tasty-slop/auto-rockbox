@@ -88,6 +88,10 @@ class Yp3T28mTorture(Yp3Torture):
     # out of the T28M (its 64 KiB codec arena)
     slow_codecs: ClassVar[tuple[str, ...]] = (
         *Yp3Torture.slow_codecs, "opus_", "vorbis_", "wma_", "speex_", "aac_")
+    # The same formats in the stress set: codecmix drew vorbis_q0.ogg and
+    # shuffle played aac_lc_256.m4a, whose splash or codec error failed the
+    # step (dev11, 12/17)
+    stress_limits: ClassVar[tuple[str, ...]] = ("opus_", "vorbis_", "speex_", "aac_")
     playing_key_map: ClassVar[Mapping[str, str]] = Ts28Torture.playing_key_map
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:

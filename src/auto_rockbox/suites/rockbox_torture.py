@@ -37,6 +37,10 @@ card by the target, Target.dev_dir):
                    Radio "fm-radio" (fmui)
     slow_codecs    /codectest file name prefixes known too slow or over a limit:
                    the random steps leave them out, codectest reports them
+    stress_limits  /stress file name prefixes the player cannot play at all (a
+                   codec it does not build, one past its heap): the steps
+                   leave them out, and shuffle and endseek play a copy of the
+                   stress playlist without them (stress_playlist)
     expected_msgs  per scenario, the error messages it provokes on purpose
     charge_limit   % set at each boot (t_default.cfg; HAVE_CHARGE_LIMIT builds)
     features       what the build has that scenarios need (needs=):
@@ -1066,6 +1070,7 @@ class RockboxTorture(TortureSuite):
 
     main_menu: ClassVar[tuple[str, ...]] = MAIN_MENU
     slow_codecs: ClassVar[tuple[str, ...]] = ()
+    stress_limits: ClassVar[tuple[str, ...]] = ()
     expected_msgs: ClassVar[Mapping[str, re.Pattern[str]]] = {}
     charge_limit: ClassVar[int | None] = None
     health_words: ClassVar[tuple[str, ...]] = ("plugin",)
@@ -1183,8 +1188,26 @@ class RockboxTorture(TortureSuite):
 
     def card_files(self) -> dict[str, str]:
         """Every file the run puts on the card, by card path: cfgs() in
-        card_dir and the lcdfill skin in WPS_DIR"""
-        return {self.card_path(name): text for name, text in self.cfgs().items()} | FILL_SBS
+        card_dir, the lcdfill skin in WPS_DIR, with stress_limits the stress
+        playlist without them"""
+        files = {self.card_path(name): text for name, text in self.cfgs().items()} | FILL_SBS
+        if self.stress_limits:
+            files[self.stress_playlist] = "".join(
+                f"{STRESS}/{name}\n" for name, _, _ in media.STRESS
+                if not name.startswith(self.stress_limits))
+        return files
+
+    @property
+    def stress_playlist(self) -> str:
+        """The stress playlist (`arb media-stress`), with stress_limits a
+        copy in card_dir without them (card_files)"""
+        return self.card_path("stress.m3u8") if self.stress_limits else STRESS_PLAYLIST
+
+    def stress_files(self) -> list[str]:
+        """The /stress files the player plays (not its stress_limits)"""
+        return [f"{STRESS}/{e}" for e in ls_entries(self.sh(f"ls {STRESS}"))
+                if re.search(r"\.\w+$", e) and not e.startswith(".")
+                and not e.startswith(self.stress_limits)]
 
     # ---- the suite's hooks
 
@@ -3239,10 +3262,10 @@ def mpeg_step(t: RockboxTorture, stroke: bool) -> str | None:
 def codecmix(t: RockboxTorture) -> str | None:
     """New playlists started back to back across codec families (each start
     may move the PCM ring or the codec's block), sometimes with an
-    unsupported WMA among them: the last one must play"""
-    stress = [f"{STRESS}/{e}" for e in ls_entries(t.sh(f"ls {STRESS}"))
-              if re.search(r"\.\w+$", e) and not e.startswith(".")]
-    pool = stress + [f"{CODECTEST}/{f}" for f in t.codec_files()]
+    unsupported WMA among them: the last one must play. A player whose heap
+    refuses WMA (slow_codecs) splashes that refusal: the step may show it
+    (the T28M's: a refused start then a start that plays)"""
+    pool = t.stress_files() + [f"{CODECTEST}/{f}" for f in t.codec_files()]
     if len(pool) < 3:
         t.fail(f"too few files in {STRESS} and {CODECTEST}")
         return None
@@ -3251,6 +3274,8 @@ def codecmix(t: RockboxTorture) -> str | None:
         seq.insert(t.rng.randrange(len(seq) - 1), UNSUPPORTED)
     t.ready_to_play()
     h = t.health()
+    if UNSUPPORTED in seq and t.known_limit(PurePosixPath(UNSUPPORTED).name):
+        t.step_expected.append(HEAP_REFUSED)
     for f in seq[:-1]:
         t.sh(f"play {f}")
         time.sleep(t.rng.uniform(1, 5))
@@ -3269,14 +3294,14 @@ def shuffle(t: RockboxTorture) -> str:
     codecs: the last track must play"""
     t.ready_to_play()
     h = t.health()
-    t.sh(f"playlist {STRESS_PLAYLIST} shuffle")
+    t.sh(f"playlist {t.stress_playlist} shuffle")
     t.sh("wps")
     moves = ["R", "R", "R", "L", "R+", "L+", "300", "1500", "4000"]
     script = " ".join(no_folder_skip(t.rng.choice(moves) for _ in range(t.rng.randint(6, 16))))
     t.keys(script, playing=True)
     time.sleep(10)
     t.check_health(h, ignore=("underruns",))    # each skip starts a track
-    t.expect_playing(None, f"playlist {STRESS_PLAYLIST}")
+    t.expect_playing(None, f"playlist {t.stress_playlist}")
     return script
 
 
@@ -3291,7 +3316,7 @@ def endseek(t: RockboxTorture) -> str | None:
     underrun in the last chunk left Opus at its end for good)"""
     t.ready_to_play()
     h = t.health()
-    t.sh(f"playlist {STRESS_PLAYLIST} shuffle")
+    t.sh(f"playlist {t.stress_playlist} shuffle")
     t.sh("wps")
     time.sleep(2)
     s0 = t.playing()
@@ -3317,7 +3342,7 @@ def endseek(t: RockboxTorture) -> str | None:
         return what
     t.check_health(h, ignore=("underruns", "stalls"))   # seeks refill the buffer
     if s.audio == AUDIO_PLAYING:
-        t.expect_playing(None, f"playlist {STRESS_PLAYLIST}")
+        t.expect_playing(None, f"playlist {t.stress_playlist}")
     return f"{what} -> {s.path}"
 
 
@@ -5171,9 +5196,9 @@ def bt_rate(t: RockboxTorture) -> str:
     full = " ".join(t.sh("status full"))
     stream_hz = 48000 if (m := re.search(r" freq (\d+)", full)) and m[1] == "48000" else 44100
     other_hz = 44100 if stream_hz == 48000 else 48000
-    names = ls_entries(t.sh(f"ls {STRESS}"))
-    other = [f"{STRESS}/{e}" for e in names if STRESS_RATES[other_hz].search(e)]
-    same = [f"{STRESS}/{e}" for e in names if STRESS_RATES[stream_hz].search(e)]
+    files = t.stress_files()
+    other = [f for f in files if STRESS_RATES[other_hz].search(f)]
+    same = [f for f in files if STRESS_RATES[stream_hz].search(f)]
     if not other or not same:
         t.fail(f"rate: no {other_hz} and {stream_hz} Hz files in {STRESS}")
         return "rate"
