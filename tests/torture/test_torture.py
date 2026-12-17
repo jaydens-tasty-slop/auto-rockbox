@@ -282,6 +282,23 @@ def test_no_folder_skip() -> None:
 
 
 
+def test_main_menu_says_what_the_build_has() -> None:
+    """A build whose main menu has no Recording or FM Radio (no
+    HAVE_RECORDING, no tuner: the SL6806's) runs no recording or radio
+    scenario, and says why"""
+    ws = Workspace(Path("/nonexistent"))
+    menu = tuple(i for i in rt.MAIN_MENU if i not in ("recording", "fm"))
+    with mock.patch.object(FakeTorture, "main_menu", menu):
+        s = FakeTorture(FakePlayer(ws), Path("x.elf"))
+    assert set(SHARED_WEIGHTS) - set(engine.scenarios_for(s)) == {"record", "recui", "fmui"}
+    out = engine.left_out(s)
+    assert (out["record"], out["recui"], out["fmui"]) == (
+        "needs recording", "needs recording", "needs fm-radio")
+    with mock.patch.object(FakeTorture, "main_menu", rt.MAIN_MENU[:5]):     # up to Recording
+        s = FakeTorture(FakePlayer(ws), Path("x.elf"))
+    assert set(SHARED_WEIGHTS) - set(engine.scenarios_for(s)) == {"fmui"}
+
+
 def test_skips_what_the_player_lacks() -> None:
     """video without the Video Player on the card, folders without a seek
     hold on Now Playing (the TS28's volume keys): skipped, nothing played"""

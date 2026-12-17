@@ -67,6 +67,7 @@ class Yp4(Target):
     lcd = Lcd(240, 296)             # the panel's 240x296 (Y4-F-0025, on camera 2026-12-15)
     key_letters = "UDLRS"
     rom_serial = ROM_SERIAL
+    dev_dir = "/yp4dev"             # sl6806.h DEV_CARD_DIR, the M7's too
 
     @cached_property
     def _transport(self) -> Rom:
@@ -195,11 +196,16 @@ class Yp4(Target):
                                        2 * self.lcd.width * self.lcd.height)
         return fb.decode(raw, self.lcd)
 
-    def read_log(self, elf: Path | None = None) -> str:
+    def read_retained(self, elf: Path | None = None) -> bytes:
+        """The SRAM a watchdog reset keeps (image.RETAINED: the fault record,
+        then the dev log) where ELF's build has it (default: the last launch's)"""
         retained = self._retained
         if retained is None or elf not in (None, self._elf):
             retained = dev_image(elf or self.default_elf, {}).retained
-        return decode_log(self._transport.read_ram(*retained), self.function_names(elf))
+        return self._transport.read_ram(*retained)
+
+    def read_log(self, elf: Path | None = None) -> str:
+        return decode_log(self.read_retained(elf), self.function_names(elf))
 
 
 def _describe(b: Battery) -> str:
@@ -207,4 +213,4 @@ def _describe(b: Battery) -> str:
             + (f"; {b.note}" if b.note else ""))
 
 
-from . import commands  # noqa: E402, F401  (it registers, and uses Yp4)
+from . import commands, torture  # noqa: E402, F401  (they register, and use Yp4)

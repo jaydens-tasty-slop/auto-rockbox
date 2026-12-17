@@ -31,7 +31,9 @@ before the next step.
 What players differ in is declared by their subclass (the dev folder on the
 card by the target, Target.dev_dir):
 
-    main_menu      the main menu's items in order (root_menu.c)
+    main_menu      the main menu's items in order (root_menu.c); what it holds
+                   is a feature: Recording "recording" (record, recui), FM
+                   Radio "fm-radio" (fmui)
     slow_codecs    /codectest file name prefixes known too slow or over a limit:
                    the random steps leave them out, codectest reports them
     expected_msgs  per scenario, the error messages it provokes on purpose
@@ -155,6 +157,11 @@ HOME_ANYWHERE = "home-anywhere" # one Home from any screen a menu opens gives th
 TOUCH_GESTURES = "touch-gestures"   # the edges' swipes: home_swipe, back_swipe, pull_swipe
 POWER_LOCK = "power-lock"       # Power's tap locks with the screen out: power_key
 USB_CYCLE = "usb-cycle"         # usbcycle()'s unplug and replug: not through the FNB58
+# What the build's main menu holds (main_menu), as features of every Rockbox
+# torture: Recording only with HAVE_RECORDING (the shell's `rec` too), FM
+# Radio only with a tuner (root_menu.c)
+RECORDING = "recording"
+FM_RADIO = "fm-radio"
 
 # The card (the dev folder's files are the suite's: card_path())
 CFGS = {
@@ -1093,6 +1100,8 @@ class RockboxTorture(TortureSuite):
         m = usbport.meter(target.ws)
         self.on_meter = m.port if m and target.usb_port == m.port else ""
         have = {ROCKBOX} | (set() if self.on_meter else {USB_CYCLE})
+        have |= {f for item, f in (("recording", RECORDING), ("fm", FM_RADIO))
+                 if item in self.main_menu}
         if self.pc:
             have |= {BT_PC} | ({BT_BUMBLE} if self.pc.transport and have_bumble() else set())
         if target.failsafe(self.image):
@@ -3919,7 +3928,7 @@ def amp(t: RockboxTorture) -> str:
 
 # ---------------------------------------------------------------- recording and radio
 
-@rockbox_scenario("record", area="record", weight=8)
+@rockbox_scenario("record", area="record", weight=8, needs={RECORDING})
 def record(t: RockboxTorture) -> str:
     """dev `rec`: a random format, source (FM where the player tunes without
     its screen, FM_TUNE) and channels, sometimes MP3 pre-recording; no
@@ -3959,7 +3968,7 @@ def record(t: RockboxTorture) -> str:
     return what
 
 
-@rockbox_scenario("recui", area="record", weight=4)
+@rockbox_scenario("recui", area="record", weight=4, needs={RECORDING})
 def recui(t: RockboxTorture) -> str | None:
     """The recording screen through the main menu: start, record, stop,
     leave; a new file in /recordings"""
@@ -3985,7 +3994,7 @@ def recui(t: RockboxTorture) -> str | None:
     return f"{secs}s"
 
 
-@rockbox_scenario("fmui", area="fm", weight=4)
+@rockbox_scenario("fmui", area="fm", weight=4, needs={FM_RADIO})
 def fmui(t: RockboxTorture) -> str | None:
     """The FM radio screen through the main menu: decline a first-run
     autoscan, seek, step, leave by Home"""

@@ -33,10 +33,10 @@ from ...suites.rockbox_torture import (
     parse_bt_status,
     r32_words,
 )
-from ...suites.torture import Lost, Records, player_suite, scenario
+from ...suites.torture import LOG_TAIL, Lost, Records, player_suite, scenario
 from ...target import RunRequest, Target
 from . import BOARDS, Yp3, Yp3Run
-from .retained import decode_fault, decode_log, decode_threads
+from .retained import Names, decode_fault, decode_log, decode_threads
 from .rom import wait_rom
 
 YP3 = BOARDS                    # the YP3 and the boards on its transport (the T28M)
@@ -75,6 +75,17 @@ def fm_consumer(m0: str, m1: str) -> str:
         why += (f"; longest mixer gap {gaps[1]} ms, {gaps[2]} over two periods, "
                 f"last call {gaps[3]} ms ago")
     return why
+
+
+def retained_records(raw: bytes, image: Path, names: Names, lines: Names) -> Records:
+    """What a YP3_DEV build left in the SRAM a watchdog reset keeps (RAW, as
+    read back): its fault record (LINES names the PC and LR to the line),
+    the thread snapshot and the dev log's tail (NAMES: function names). The
+    SL6806 builds keep the same (targets/yp4/torture.py)."""
+    log = decode_log(raw, names)
+    return [("fault", decode_fault(raw, lines)),
+            ("threads", decode_threads(raw, Elf(image), names)),
+            ("dev log (tail)", "\n".join(log.splitlines()[-LOG_TAIL:]))]
 
 
 def link_table(words: list[int]) -> list[str]:
@@ -128,12 +139,9 @@ class Yp3Torture(RockboxTorture):
         return wait_rom(time.monotonic() + timeout, port=self.yp3.usb_port) is not None
 
     def records(self) -> Records:
-        raw = self.yp3.read_retained()
-        names = self.yp3.function_names(self.image)
-        log = decode_log(raw, names)
-        return [("fault", decode_fault(raw, self.yp3.symbolizer(self.image).names)),
-                ("threads", decode_threads(raw, Elf(self.image), names)),
-                ("dev log (tail)", "\n".join(log.splitlines()[-120:]))]
+        return retained_records(self.yp3.read_retained(), self.image,
+                                self.yp3.function_names(self.image),
+                                self.yp3.symbolizer(self.image).names)
 
     # ---- the YP3's own commands and registers
 

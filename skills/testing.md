@@ -252,7 +252,8 @@ declares what differs:
 - `main_menu`, `slow_codecs`, `expected_msgs` (errors a scenario provokes
   on purpose, such as the YP3's heap limits), `charge_limit`, and
   `boot_settings()` (the TS17 boots with `bluetooth=off` unless its
-  `bt_address` is configured).
+  `bt_address` is configured). A `main_menu` without Recording or FM
+  Radio (the SL6806 builds') leaves out `record`, `recui` and `fmui`.
 - `features`, what the build has that some scenarios need (`needs=`):
   `lcd-gate`, `fm-tune`, `amp` (the speaker's amplifier enable reads
   back: the amp scenario, the speaker on at a muted volume, wants it on
