@@ -45,6 +45,7 @@ DEV_MARK = "yp3_dev_return_seconds"     # only YP3_DEV builds return to ROM USB 
 
 XIP_CODEC_AREA = 0x0E0000   # XIP_CODEC_AREA_START (yp3.h) - XIP_ALIAS
 XIP_CODECS = "lib/rbcodec/codecs/xip/codecs.flash"  # its image, in the ELF's build dir
+XIP_MARK = "codec_in_flash"     # only builds with codecs in flash (HAVE_XIP_CODECS) have it
 DEV_BUNDLE = 0x150000       # YP3_DEV_BUNDLE_OFFSET: the sdpush bundle, up to DEV_CONFIG
 DEV_CONFIG = 0x1F3000       # YP3_DEV_CONFIG_OFFSET: one sector of "key=value\n" lines
 BUNDLE_MAGIC = 0x48535059   # "YPSH": starts each sdpush entry
@@ -155,6 +156,10 @@ def dev_image(elf_path: Path, base: bytes, config: Mapping[str, str], *,
     img[DEV_CONFIG:DEV_CONFIG + SECTOR] = text + b"\xff" * (SECTOR - len(text))
     xip = elf_path.parent / XIP_CODECS
     extra = [(xip, XIP_CODEC_AREA)] if xip.exists() else []
+    if not extra and XIP_MARK in elf.symbols and all(off != XIP_CODEC_AREA for _, off in blobs):
+        raise ImageError(f"{elf_path}: its codecs run from flash, but there is no {xip}, so "
+                         "the flash would keep another build's codecs; copy "
+                         f"{XIP_CODECS} from the build directory this ELF came from")
     for f, off in [*extra, *blobs]:
         data = f.read_bytes()
         if not (WRITABLE[0] <= off and off + len(data) <= DEV_BUNDLE):

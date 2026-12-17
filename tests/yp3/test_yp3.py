@@ -145,6 +145,28 @@ def test_dev_image_matches_image_for() -> None:
             raise AssertionError(f"blob {spec} passed")
 
 
+def test_dev_image_needs_xip_codecs() -> None:
+    """an ELF with codecs in flash, copied without its codecs.flash, is
+    refused (the flash would keep another build's codecs), unless a blob
+    writes the codec area"""
+    if not have_port() or image.XIP_MARK not in Elf(ELF).symbols:
+        raise Skip(f"no port checkout, or {ELF} keeps its codecs on the card")
+    base = random.Random(3).randbytes(rom.IMAGE_SIZE)
+    with tempfile.TemporaryDirectory() as tmp:
+        elf = Path(tmp) / "rockbox.elf"
+        shutil.copy(ELF, elf)
+        try:
+            image.dev_image(elf, base, {})
+        except image.ImageError as e:
+            assert image.XIP_CODECS in str(e)
+        else:
+            raise AssertionError("an ELF without its codecs.flash passed")
+        codecs = Path(tmp) / "codecs.bin"
+        codecs.write_bytes(b"\x5a" * 4096)
+        img = image.dev_image(elf, base, {}, blobs=[(codecs, image.XIP_CODEC_AREA)])
+        assert img[image.XIP_CODEC_AREA:image.XIP_CODEC_AREA + 4096] == codecs.read_bytes()
+
+
 def test_run_config() -> None:
     req = Yp3Run(Path("x.elf"), 40, "S D", {"usb": "storage", "speaker": "0"}, usb=True)
     assert Yp3.run_config(req) == {"return": "40", "keys": "S D", "usb": "storage",
