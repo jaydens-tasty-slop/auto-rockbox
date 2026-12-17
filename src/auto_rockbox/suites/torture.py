@@ -294,6 +294,7 @@ class TortureSuite(Suite):
     # ---- the run
 
     def start(self, out: Path) -> None:
+        self.target.check_settings(self.image, self.run_settings)
         self.out = out
         self._lock = self.target.lock()
         self._lock.__enter__()          # held for the run (released by close())
@@ -794,7 +795,8 @@ def scenario(name: str, *, area: str, weight: int = 1, target: Iterable[str] | N
              arg("--set", dest="settings", action="append", default=[], metavar="KEY=VALUE",
                  help="a run setting for every boot, as run's --set (repeatable): "
                       "speaker=0 for a night, the speaker held off (amp and wake left out); "
-                      "bluetooth=off, the radio held off (bt-* left out)"),
+                      "bluetooth=off, the radio held off (bt-* left out); bluetooth=on, "
+                      "on by a .cfg at each boot (the card's setting back at the end)"),
              arg("--ledger", type=Path, help="CSV the run's line goes to (default: [torture] "
                  "ledger; none: no line)"),
              arg("--no-fsck", action="store_true",

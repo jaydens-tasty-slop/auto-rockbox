@@ -43,6 +43,7 @@ def run_cmd(ctx: Context, args: Namespace) -> int:
     req = RunRequest(args.image, args.seconds, args.keys, parse_settings(args.settings),
                      args.cold, args.usb)
     t = ctx.t
+    t.check_settings(req.image, req.settings)
     if req.cold and not t.has("cold"):
         raise UsageError(f"{t.name}: no --cold boot")
     if req.usb and not t.has("usb"):

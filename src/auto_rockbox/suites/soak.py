@@ -110,6 +110,7 @@ class SoakSuite(Suite):
     def __init__(self, target: Target, image: Path, shots: bool,
                  settings: dict[str, str] | None = None) -> None:
         super().__init__(target)
+        target.check_settings(image, settings or {})
         self.image = image
         self.shots = shots
         # every boot's, under the step's own

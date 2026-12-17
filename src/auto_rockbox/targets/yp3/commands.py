@@ -81,6 +81,7 @@ def run_cmd(ctx: Context, args: Namespace) -> int:
     req = Yp3Run(args.image, args.seconds, args.keys, parse_settings(args.settings), usb=args.usb,
                  pushes=_pushes(t, args, args.image),
                  blobs=[parse_blob(b) for b in args.blob], release=args.release)
+    t.check_settings(req.image, req.settings)
     r = run(t, req, args.shots)
     if req.seconds == 0:
         print("it stays up (return=0)")
@@ -115,8 +116,10 @@ def flash(ctx: Context, args: Namespace) -> int:
     t = _yp3(ctx)
     pushes = _pushes(t, args, args.image)
     blobs = [parse_blob(b) for b in args.blob]
+    settings = parse_settings(args.settings)
+    t.check_settings(args.image, settings)
     with t.session() as rom:
-        rom.flash(t.image(args.image, parse_settings(args.settings), pushes=pushes, blobs=blobs,
+        rom.flash(t.image(args.image, settings, pushes=pushes, blobs=blobs,
                           release=args.release, rom=rom))
     return 0
 
@@ -127,7 +130,9 @@ def package(ctx: Context, args: Namespace) -> int:
     """Needs the base image ([targets.yp3] base_image); the dev config is the
     --set lines alone"""
     t = _yp3(ctx)
-    img = t.image(args.elf, parse_settings(args.settings), pushes=_pushes(t, args, args.elf),
+    settings = parse_settings(args.settings)
+    t.check_settings(args.elf, settings)
+    img = t.image(args.elf, settings, pushes=_pushes(t, args, args.elf),
                   blobs=[parse_blob(b) for b in args.blob], release=args.release)
     args.out.write_bytes(img)
     print(args.out)

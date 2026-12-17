@@ -1098,6 +1098,15 @@ class RockboxTorture(TortureSuite):
         self.volume_db = conf.integer("volume_db", VOLUME_DB)
         self.btmon = bt.string("btmon", "")     # bt-* steps' HCI trace (bt.hcitrace)
         address = conf.string("bt_address") if "bt_address" in conf.data else None
+        # --set bluetooth=on: the dev config can only hold the radio off, so
+        # a setting turns it on, "bluetooth: on" in t_default.cfg, which
+        # every boot loads (prepare) and no step's .cfg undoes; the dev
+        # config gets bluetooth=card (no override, over boot_settings' off),
+        # and the card's own value goes back at the end (wrap_up)
+        self.bt_forced = self.run_settings.get("bluetooth") == "on"
+        if self.bt_forced:
+            self.run_settings["bluetooth"] = "card"
+        self.bt_card: str | None = None     # bt_forced: the card's setting before the run
         # --set bluetooth=off: the player's radio stays off, so this PC is not
         # its headset this run (no bt-* step turns the radio on), and the
         # adapter stays free for other runs' Bumble steps
@@ -1163,6 +1172,8 @@ class RockboxTorture(TortureSuite):
             # hold it longer, so a second `cfg` replaced the first (YP3
             # 2026-11-11: the limit never applied, every step charged above it)
             files["t_default.cfg"] += f"charge limit: {self.charge_limit}\n"
+        if self.bt_forced:
+            files["t_default.cfg"] += "bluetooth: on\n"
         files |= FILL_SBS
         files["t_nobar.cfg"] += f"sbs: {self.card_path(next(iter(FILL_SBS)))}\n"
         return files
@@ -1255,6 +1266,10 @@ class RockboxTorture(TortureSuite):
         # it saved at its first step, and a YP3's default cabbiev2 then came
         # back after every crawl step, refusing Vorbis and Opus and taking
         # 35 KB of free memory
+        if self.bt_forced and self.bt_card is None:
+            self.bt_card = parse_setting(self.sh("set bluetooth"), "bluetooth")
+            if self.bt_card is None:
+                raise TortureError("--set bluetooth=on: the build has no Bluetooth setting")
         self.sh(f"cfg {self.card_path('t_default.cfg')}")
         super().prepare()
         # the boot-time database update stops playback and its commit takes
@@ -1408,6 +1423,8 @@ class RockboxTorture(TortureSuite):
         self.sh("stop")
         self.sh(f"cfg {self.card_path('t_default.cfg')}")     # the default look and timeouts
         self.sh(f"cfg {self.card_path('t_wake.cfg')}")
+        if self.bt_card not in (None, "on"):    # saved; the radio stays on until a boot
+            self.sh(f"set bluetooth: {self.bt_card}")
 
     # ---- what a player's build may have (its features)
 

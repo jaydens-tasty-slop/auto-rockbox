@@ -28,8 +28,10 @@ from auto_rockbox.btpeer.hidkeys import keys_for
 from auto_rockbox.lock import SharedLock, lease, leased_to
 from auto_rockbox.suites import rockbox_torture as rt
 from auto_rockbox.suites import torture as gen
+from auto_rockbox.target import RunConfigError
 from auto_rockbox.workspace import Workspace
 from tests import Skip
+from tests.host.test_elf import one_segment
 
 from .fakes import (
     PC,
@@ -1713,6 +1715,7 @@ def test_night_settings() -> None:
     run settings"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        (root / "rockbox.elf").write_bytes(one_segment(0x10000000, b"speaker\0"))  # reads it
         p, _, _ = sim_run(root, ["sim-ok", "sim-crash"], 6, settings={"speaker": "0"})
         assert len(p.launches) >= 2 and all(r.settings.get("speaker") == "0"
                                             for r in p.launches)
@@ -1731,6 +1734,38 @@ def test_night_settings() -> None:
     assert off.pc is None and not set(BT_WEIGHTS) & set(engine.scenarios_for(off))
     assert "bt-* steps left out: the run's --set bluetooth=off" in off.report_lines()
     assert not any("bluetooth=off" in ln for ln in on.report_lines())
+
+
+def test_bluetooth_on() -> None:
+    """--set bluetooth=on, which the dev config cannot carry: the boots get
+    bluetooth=card (no override), t_default.cfg turns the radio on at each
+    boot, after the card's own setting is read, and that goes back at the
+    end; a build that reads no bluetooth setting is refused before the run"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "rockbox.elf").write_bytes(one_segment(0x10000000, b"bluetooth\0"))
+        with rockbox_run(root, settings={"bluetooth": "on"}) as (p, s, _):
+            assert s.bt_forced and s.run_settings == {"bluetooth": "card"}
+            assert p.requests[0].settings["bluetooth"] == "card"
+            default = p.card / "rbtest" / "t_default.cfg"
+            assert default.read_text().endswith("bluetooth: on\n")
+            sent = [ln.split(" > ", 1)[1] for ln in s.transcript if " > " in ln]
+            assert sent.index("set bluetooth") < sent.index("cfg /rbtest/t_default.cfg")
+            assert s.bt_card == p.dev.settings["bluetooth"] == "on"     # the fake card's
+            s.wrap_up()                         # on already: nothing to put back
+            assert not any(ln.endswith("> set bluetooth: on") for ln in s.transcript)
+            s.bt_card = "off"                   # a card with the radio off
+            s.wrap_up()
+            assert any(ln.endswith("> set bluetooth: off") for ln in s.transcript)
+            assert p.dev.settings["bluetooth"] == "off"
+        (root / "rockbox.elf").write_bytes(one_segment(0x10000000, b"speaker\0"))
+        try:
+            with rockbox_run(root, settings={"bluetooth": "on"}):
+                pass
+        except RunConfigError as e:
+            assert "bluetooth: rockbox.elf reads no such run setting" in str(e), e
+        else:
+            raise AssertionError("a build without Bluetooth took bluetooth=on")
 
 
 def test_on_the_meter() -> None:

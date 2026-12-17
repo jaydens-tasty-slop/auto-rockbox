@@ -38,7 +38,7 @@ to targets that declare it:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from . import usbport
 from .bt import bluez
+from .elf import Elf
 from .errors import ArbError
 from .keys import SUFFIXES, KeyScriptError, check_script, duration_ms
 from .lock import FAMILY_DIR, DeviceLock
@@ -64,6 +65,26 @@ class Unsupported(ArbError):
 
 class RunConfigError(ArbError):
     """A run's settings that its run config cannot carry"""
+
+
+# The shared dev shell's run settings (apps/dev_shell.c) whose values are a
+# closed set: any other value is ignored or taken as another. bluetooth=card
+# overrides nothing (the card's setting stands, over a suite's own off); the
+# dev config cannot turn the radio on: torture's bluetooth=on loads a .cfg
+# (suites/rockbox_torture.py)
+SETTING_VALUES: Mapping[str, tuple[str, ...]] = {
+    "bluetooth": ("off", "card"), "usb": ("0", "1", "storage"),
+    "poweroff": ("1", "dry", "real"), "crash": ("udf", "panic"), "sdlog": ("0", "1"),
+}
+
+
+def loaded_bytes(image: Path) -> bytes:
+    """What IMAGE puts in the player's memory: an ELF's loaded segments
+    (not its symbols or debug strings), any other image whole"""
+    try:
+        return b"".join(s.data for s in Elf(image).segments)
+    except ValueError:              # not an ELF
+        return image.read_bytes()
 
 
 @dataclass(frozen=True)
@@ -183,6 +204,25 @@ class Target(ABC):
 
     def has(self, capability: str) -> bool:
         return capability in self.capabilities
+
+    def check_settings(self, image: Path, settings: Mapping[str, str]) -> None:
+        """Refuses run SETTINGS (--set) that IMAGE would ignore, before any
+        device call: a key it never reads (no such string in what it loads;
+        a key that is the tail of another string slips through), or a value
+        of a shared dev-shell setting it does not take (SETTING_VALUES)"""
+        if not settings:
+            return
+        try:
+            loaded = loaded_bytes(image)
+        except OSError as e:
+            raise RunConfigError(f"{image}: {e.strerror}") from None
+        for k, v in settings.items():
+            if k.encode() + b"\0" not in loaded:
+                raise RunConfigError(f"--set {k}: {image.name} reads no such run setting")
+            if (allowed := SETTING_VALUES.get(k)) and v not in allowed:
+                raise RunConfigError(f"--set {k}={v}: {k} takes {'|'.join(allowed)}"
+                                     + ("; torture takes bluetooth=on (a .cfg at each boot)"
+                                        if k == "bluetooth" else ""))
 
     def check_keys(self, script: str) -> None:
         if len(script.encode()) > self.keys_max:

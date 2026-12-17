@@ -23,6 +23,7 @@ from auto_rockbox.target import RunRequest
 from auto_rockbox.targets.ts17 import Ts17, soak
 from auto_rockbox.targets.yp3 import Yp3
 from auto_rockbox.workspace import Workspace
+from tests.host.test_elf import one_segment
 
 WEIGHTS = {"tone": 2, "codec": 5, "video": 3, "wps": 2, "browse": 2, "fm": 1, "rec": 2,
            "boot": 2, "usb": 2, "alarm": 1, "poweroff": 1}
@@ -415,6 +416,7 @@ def test_simulated_run() -> None:
             if len(lines) > n:                  # the header, then a line per step
                 s.deadline = datetime.now()
 
+        (root / "rockbox.elf").write_bytes(one_segment(0x10000000, b"volume\0"))  # reads it
         with mock.patch.object(linein, "tone_check", LineIn(TONE_021)):
             steps = engine.run(SoakSuite(t, root / "rockbox.elf", shots=False,
                                          settings={"volume": "-25"}), s, echo)

@@ -603,15 +603,17 @@ def mounted_at(path: Path) -> Any:
 
 
 @contextmanager
-def rockbox_run(root: Path, bt_transport: str | None = None
+def rockbox_run(root: Path, bt_transport: str | None = None,
+                settings: dict[str, str] | None = None
                 ) -> Generator[tuple[FakePlayer, FakeTorture, FakePcLink | None]]:
     """FakeTorture started on a FakePlayer (card files put, booted, set up,
     preflight done); with BT_TRANSPORT, linked to a fake PC whose adapter
-    is that ("" for none)"""
+    is that ("" for none); SETTINGS: the run's --set (ROOT/rockbox.elf must
+    read them)"""
     conf = {} if bt_transport is None else {"targets": {"rbfake": {"bt_address": PLAYER}}}
     p = FakePlayer(Workspace(root, conf))
     with lock_dir(root):
-        s = FakeTorture(p, root / "rockbox.elf", seed=1)
+        s = FakeTorture(p, root / "rockbox.elf", seed=1, settings=settings)
     pc = None
     if bt_transport is not None:
         pc = FakePcLink(bt_transport)

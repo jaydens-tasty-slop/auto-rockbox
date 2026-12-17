@@ -36,7 +36,13 @@ arb TARGET run build/TARGET/rockbox.elf 60 --keys "9000 D D S" --shots build/sho
    configured limit. Every device command does this.
 2. The image goes onto the player (only the changed sectors are written) with
    a run config: the return time, the key script and any `--set KEY=VALUE`
-   settings the dev build reads.
+   settings the dev build reads. A key the image never reads, or a value
+   the dev shell does not take, is refused before any device call
+   (`Target.check_settings`): the dev config can hold Bluetooth off
+   (`bluetooth=off`) or leave the card's setting (`bluetooth=card`), never
+   turn it on. Torture's `--set bluetooth=on` does it with a .cfg at each
+   boot, which no step undoes, unlike `--after-boot "bt stack on"`, which
+   the next .cfg a step loads turns off again.
 3. The player boots, runs the keys, and after SECONDS returns to its
    flashing mode by itself, with its log in RAM that the return keeps.
 4. `arb` prints the log. With `--shots`, webcam frames from the run, the
