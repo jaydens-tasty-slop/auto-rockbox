@@ -125,7 +125,10 @@ class Target(ABC):
     # flock exclusively before they touch any of its players (rockslop's
     # charger guard and flasher, yp3dev, ts17dev): a pinned target holds it
     # shared with its port's lock, so they keep off while arb runs on any
-    # port; "" = none
+    # port; "" = none. TODO(cleanup): drop this hold once the rockslop in use
+    # locks per port (auto-rockbox-usb-PORT.lock, only if the file exists,
+    # non-blocking): until then its charger guard also skips the family's
+    # idle players on other ports while an arb run holds one
     family_lock: ClassVar[str] = ""
 
     def __init__(self, ws: Workspace) -> None:
