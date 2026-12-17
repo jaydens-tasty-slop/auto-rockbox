@@ -62,6 +62,12 @@ arb yp3 torture build/yp3/rockbox.elf build/torture-RUN --until 07:00 --seed 3
 - Build the image into its **own directory** and leave it alone during the
   run. Recovery reflashes that file, so rebuilding over it changes what the
   run tests.
+- A start-up change (flash mode, clocks, board detection) gets a
+  boot-cycle soak: the boot kinds only (`--only boot,crash,failsafe,recovery,usb-hash`)
+  with `--expect REGEX` for the line the change logs at every start, e.g.
+  `--expect '^nor: 85 60 15 -> quad 54\.9 MHz$'`. Each boot in a step's
+  log must have it (boots counted by `Target.boot_line`), so a fallback
+  after a reset fails the step.
 - **Card media comes from arb.** `arb media-tone DIR` writes the test tone
   (the `[media] tone` WAV every set is encoded from, and the MP3 the soak
   and dev runs play). Torture plays `/codectest` (one clip per codec, from

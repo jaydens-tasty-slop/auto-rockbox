@@ -108,11 +108,15 @@ class SoakSuite(Suite):
     name = "soak"
 
     def __init__(self, target: Target, image: Path, shots: bool,
-                 settings: dict[str, str] | None = None) -> None:
+                 settings: dict[str, str] | None = None,
+                 every_boot: tuple[str, ...] = ()) -> None:
         super().__init__(target)
         target.check_settings(image, settings or {})
         self.image = image
         self.shots = shots
+        # lines every boot's log must have (--expect), and how boots show
+        self.every_boot = tuple(re.compile(e, re.M) for e in every_boot)
+        self.boot_line = re.compile(target.boot_line, re.M) if target.boot_line else None
         # every boot's, under the step's own
         self.settings = {**target.soak_settings, **(settings or {})}
         extra = target.log_faults
@@ -161,8 +165,22 @@ def boot(step: StepContext, seconds: int, keys: str = "", *, settings: dict[str,
               if s.faults.search(ln) and not ln.startswith(("keys: done", "track: "))
               and not any(a in ln for a in allow)]
     probs += [f"missing: {e}" for e in expect if e not in r.log]
+    probs += every_boot(s, r.log)
     out = Outcome(probs, output=r.log, lost=not r.returned, sheet=r.sheet)
     return Boot(out, t0, t1, r.log, shots_dir)
+
+
+def every_boot(s: SoakSuite, log: str) -> list[str]:
+    """--expect: each pattern on a line once per boot the log shows (once
+    when the player marks no boots). A log without its boot line (a reset
+    that took the log) has nothing to judge"""
+    boots = len(s.boot_line.findall(log)) if s.boot_line else 1
+    probs = []
+    for rx in s.every_boot:
+        n = len(rx.findall(log))
+        if n < boots:
+            probs.append(f"every boot: {rx.pattern} in {n} of {boots} boots")
+    return probs
 
 
 # ---------------------------------------------------------------- every player's scenarios
@@ -757,9 +775,13 @@ def recording_judged(step: StepContext, out: Outcome, name: str,
              arg("--set", dest="settings", action="append", default=[], metavar="KEY=VALUE",
                  help="a run setting for every boot, as `run --set` (e.g. a fixed volume, "
                  "so that no step's keys carry a volume change into the next)"),
+             arg("--expect", action="append", default=[], metavar="REGEX",
+                 help="a line every boot's log must have (e.g. a driver's start-up "
+                 "report), whatever the step; boots counted by the player's boot line"),
          ])
 def soak_cmd(ctx: Context, args: Namespace) -> int:
-    s = SoakSuite(ctx.t, args.image, args.shots, parse_settings(args.settings))
+    s = SoakSuite(ctx.t, args.image, args.shots, parse_settings(args.settings),
+                  tuple(args.expect))
     seed = args.seed if args.seed is not None else int(datetime.now().timestamp())
     weights = {k: int(v) for k, _, v in (w.partition("=") for w in args.weights.split(",") if w)}
     steps = engine.run(s, engine.RunSettings(

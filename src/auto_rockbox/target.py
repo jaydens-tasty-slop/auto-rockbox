@@ -126,6 +126,9 @@ class Target(ABC):
     # The log line a dev build writes when it returns on time: without it a
     # return was a hang, reset or power-off (suites/soak.py)
     return_line: ClassVar[str] = ""
+    # A line (a regex) a dev build's log starts each boot with: soak's
+    # --expect counts its lines per boot; "" = once per step
+    boot_line: ClassVar[str] = ""
     # Log lines of this player's drivers that mean a failure, on top of
     # Rockbox's own (a regex)
     log_faults: ClassVar[str] = ""

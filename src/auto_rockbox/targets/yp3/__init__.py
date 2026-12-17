@@ -111,6 +111,7 @@ class Yp3(Target):
     capabilities = frozenset({"shell", "battery", "usb", "storage"})
     usb_product = SHELL_PID
     return_line = "dev return: watchdog feeds stopped"     # recovery-watchdog-yp3.c
+    boot_line = r"^--- boot \d+ ---"                        # dev-yp3.c yp3_dev_init
     dev_dir = "/yp3dev"             # yp3.h DEV_CARD_DIR
     rom_serial = ROM_SERIAL
     family_lock = "yp3dev.lock"     # rockslop's yp3 kind, yp3dev/yp3.py
