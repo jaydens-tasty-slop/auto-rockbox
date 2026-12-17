@@ -1,0 +1,182 @@
+"""A card bigger than the player's RAM was sized for: `arb media-scale`'s set
+(scale.py; /scale/library, ~9,500 tagged tracks in ~1,000 folders, and
+/scale/folders, folders of 255 to 2000 entries) in the card kit. Weight 0:
+a test pass or `--only` runs them; a database rebuild of that card takes
+minutes.
+
+    arb yp3 test build/x/rockbox.elf build/test/RUN --only scale rfascale bigdir
+"""
+
+from __future__ import annotations
+
+import re
+import time
+
+from .rockbox_torture import (
+    ACT_DATABASE,
+    AUDIO_PLAYING,
+    NO_DATABASE,
+    ROCKS,
+    RockboxTorture,
+    ls_entries,
+    rockbox_scenario,
+)
+
+SCALE = "/scale"                    # scale.py's set on the card
+SCALE_LIBRARY = f"{SCALE}/library"
+SCALE_FOLDERS = f"{SCALE}/folders"
+SCALE_BUILD_S = 2400                # a database rebuild of the set, at most
+SCALE_SCAN_S = 1200                 # Random Folder Advance's folder scan, at most
+RFA = f"{ROCKS}/apps/random_folder_advance_config.rock"
+
+DB_FULL = re.compile(r"Database full: (\d+) of (\d+) tracks")     # LANG_DATABASE_FULL
+DB_STATUS = re.compile(r"db init (\d) ready (\d) delayed (\d)")
+DB_DONE = re.compile(r"db commit: done, (\d+) entries")            # a dev build's log
+DB_FAILED = re.compile(r"db commit: failed at tag")
+DB_TEMP = "database_tmp.tcd"        # the scan's entries until a commit takes them
+DIR_FULL = "Dir Buffer is Full!"    # LANG_SHOWDIR_BUFFER_FULL
+# How the plugin's scan ends (RFA_CHECKED builds), and Edit on a list too
+# big for the plugin buffer
+RFA_SCAN_END = re.compile(r"^(Done: (\d+) folders|Scan stopped: (\d+) folders|"
+                          r"(\d+) folders, \d+ not scanned|Could not write the folder list)")
+RFA_TOO_MANY = re.compile(r"^Too many folders: \d+ \(room for \d+\)")
+
+
+def scale_card(t: RockboxTorture, what: str) -> bool:
+    """WHAT of the set on the card; the step skipped (False) without it"""
+    parent, name = what.rsplit("/", 1)
+    if f"{name}/" in ls_entries(t.sh(f"ls {parent}")):
+        return True
+    t.skip(f"no {what} on the card (arb media-scale, card kit)")
+    return False
+
+
+@rockbox_scenario("scale", area="db", weight=0)
+def scale(t: RockboxTorture) -> str | None:
+    """A library past what the player sorts in RAM: a rebuild ends with the
+    database clean (no temp file, no reboot prompt) holding every track or
+    saying "Database full: N of M tracks", and the Database menu opens.
+    (A commit that ran out of RAM used to leave the database dirty, retried
+    at every boot, and wrote past its buffer.)"""
+    if "database" not in t.main_menu:
+        return t.skip(NO_DATABASE)
+    if not scale_card(t, SCALE_LIBRARY):
+        return None
+    t.sh("stop")
+    t.sh("log")                         # only the build's lines below
+    h = t.health()
+    t0 = time.monotonic()
+    t.sh("db rebuild")
+    time.sleep(10)
+    while t.health().num("db") and time.monotonic() - t0 < SCALE_BUILD_S:
+        time.sleep(15)
+    secs = time.monotonic() - t0
+    if t.health().num("db"):
+        t.fail(f"db rebuild: still building after {secs:.0f} s")
+        return None
+    time.sleep(5)                       # the "Database full" splash, after the build
+    log = t.sh("log")
+    full = next((m for _, text in t.msgs() if (m := DB_FULL.search(text))), None)
+    done = next((m for ln in log if (m := DB_DONE.search(ln))), None)
+    what = (f"database full: {full[1]} of {full[2]} tracks" if full
+            else f"{done[1]} entries" if done else "built")
+    what += f" in {secs:.0f} s"
+    if any(DB_FAILED.search(ln) for ln in log):
+        t.fail(f"{what}: the commit failed ({next(ln for ln in log if DB_FAILED.search(ln))})")
+    st = next((m for ln in t.sh("db") if (m := DB_STATUS.search(ln))), None)
+    if st is None or st[2] != "1" or st[3] != "0":
+        t.fail(f"{what}: database not ready after the build "
+               f"({st[0] if st else 'no db status'})")
+    if DB_TEMP in ls_entries(t.sh("ls /.rockbox")):
+        t.fail(f"{what}: /.rockbox/{DB_TEMP} left: the next boot commits again")
+    act = t.menu("database")
+    if act != ACT_DATABASE:
+        t.fail(f"{what}: main menu -> Database gave activity {act}")
+    else:
+        t.keys("S 2500 S 2500")         # into a list (a tag's first entries)
+    t.home()
+    t.check_health(h)
+    return what
+
+
+@rockbox_scenario("rfascale", area="plugins", weight=0)
+def rfascale(t: RockboxTorture) -> str | None:
+    """Random Folder Advance on the big set: Scan Folders ends with its
+    message; Edit opens the list or says it is too big; Play Shuffled
+    plays. (Edit, Export and Play Shuffled read past the plugin buffer on
+    a list bigger than it.)"""
+    if not scale_card(t, SCALE_LIBRARY):
+        return None
+    if "random_folder_advance_config.rock" not in ls_entries(t.sh(f"ls {ROCKS}/apps")):
+        return t.skip(f"no {RFA}")
+    t.sh("stop")
+    h = t.health()
+    t.run_plugin(RFA)
+    time.sleep(3)
+    t.keys("D 300 S")                   # the menu: Play Shuffled, Scan Folders, Edit, ...
+    t0 = time.monotonic()
+    end = None
+    while end is None and time.monotonic() - t0 < SCALE_SCAN_S:
+        time.sleep(10)
+        end = next((m for _, text in t.msgs() if (m := RFA_SCAN_END.match(text))), None)
+    secs = time.monotonic() - t0
+    if end is None:
+        t.fail(f"Scan Folders: no end message after {secs:.0f} s")
+        t.home()
+        return None
+    what = f"scan: {end[0]} ({secs:.0f} s)"
+    if end[0].startswith("Could not write"):
+        t.fail(what)
+    t.keys("2500 D 300 S 3000")         # Edit
+    if any(RFA_TOO_MANY.match(text) for _, text in t.msgs()):
+        what += "; Edit: too many folders"
+    else:
+        what += "; Edit opened"
+        t.keys("L 1500")                # out of Edit, unchanged: no "Save Changes?"
+    t.keys("1500 U 300 U 300 S 4000")   # Play Shuffled
+    s = t.playing()
+    if s.audio != AUDIO_PLAYING:
+        t.fail(f"{what}; Play Shuffled: audio {s.audio}")
+    else:
+        what += f"; plays {s.path}"
+    t.sh("stop")
+    t.home()
+    t.check_health(h)
+    return what
+
+
+@rockbox_scenario("bigdir", area="ui", weight=0)
+def bigdir(t: RockboxTorture) -> str | None:
+    """Folders of 255 to 2000 entries in Files: those within "Max files in
+    dir" open without a message, a bigger one opens with "Dir Buffer is
+    Full!", and the UI answers after each"""
+    if not scale_card(t, SCALE_FOLDERS):
+        return None
+    folders = sorted(int(n.rstrip("/")) for n in ls_entries(t.sh(f"ls {SCALE_FOLDERS}"))
+                     if n.rstrip("/").isdigit())
+    if not folders:
+        return t.skip(f"no numbered folders in {SCALE_FOLDERS}")
+    t.rng.shuffle(folders)
+    h = t.health()
+    seen: list[str] = []
+    full_at: list[int] = []
+    for n in folders:
+        t.msgs()
+        before = len(t.pending)
+        # the folder opens with its first entry selected (scale.py's names)
+        t.sh(f"browse {SCALE_FOLDERS}/{n:04d}/0001 entry.mp3")
+        time.sleep(4)
+        full = any(text == DIR_FULL for _, text in t.msgs()[before:])
+        if full:
+            full_at.append(n)
+        if t.health().num("ui_age") > 10:
+            t.fail(f"{n} entries: the UI did not answer")
+        seen.append(f"{n}{' full' if full else ''}")
+    # the limit is a setting: below it no message, above it the message
+    if full_at and any(n > min(full_at) for n in folders if n not in full_at):
+        t.fail(f"'{DIR_FULL}' not monotonic in the size: {', '.join(seen)}")
+    if min(folders) <= 255 and min(folders) in full_at:
+        t.fail(f"{min(folders)} entries: '{DIR_FULL}' under every limit")
+    t.home()
+    t.check_health(h)
+    return ", ".join(seen)

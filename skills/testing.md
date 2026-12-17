@@ -77,6 +77,14 @@ arb yp3 torture build/yp3/rockbox.elf build/torture-RUN --until 07:00 --seed 3
   example with `card-run 'cp -r OUT/. "$MP/"'`, plus `arb media`'s video/
   as /video and tone.mp3 into the player's dev folder. Library scenarios
   skip when the card has no music library.
+- **The scale set** (`arb media-scale OUT`: /scale, ~9,500 tiny tagged
+  tracks in ~1,000 folders, and folders of 255 to 2000 entries) tests
+  what a small-RAM player does with a big card. `--only scale` (database
+  rebuild: every track, or "Database full: N of M tracks", and clean
+  after), `rfascale` (Random Folder Advance's scan, Edit, Play Shuffled)
+  and `bigdir` ("Dir Buffer is Full!" only past the folder limit). They
+  are off by default, and a rebuild takes minutes. The set's database
+  replaces the card's own, so rebuild after removing /scale.
 - Start `arb linein serve` (and `arb webcam serve` for `--shots`) first.
   Keep Line In at unity gain, and check what is on the card before blaming
   the player (some test files step down 12 dB at 10 s by design).

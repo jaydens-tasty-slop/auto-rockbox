@@ -1,6 +1,7 @@
 """`arb media-tone`: the test tone; `arb media`: the codec and video test
 media; `arb media-codectest`: the torture's codec set; `arb media-stress`:
-the codec stress set (auto_rockbox.media)."""
+the codec stress set (auto_rockbox.media); `arb media-scale`: the scale
+set (auto_rockbox.scale)."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import sys
 from argparse import Namespace
 from pathlib import Path
 
-from .. import media
+from .. import media, scale
 from ..registry import Context, arg, command
 
 
@@ -100,4 +101,29 @@ def media_stress(ctx: Context, args: Namespace) -> int:
         print(f"arb media-stress: {e}", file=sys.stderr)
         return 1
     print(f"{len(clips)} clips -> {args.out}")
+    return 0
+
+
+@command("media-scale", help="make the scale set: a big tagged library and folders at the "
+                             "browser's limit", target=False, args=[
+             arg("out", type=Path, help="output directory: scale/, for the card root"),
+             arg("--tracks", type=int, default=scale.TRACKS, metavar="N",
+                 help=f"tracks in the synthetic library (default {scale.TRACKS})"),
+             arg("--folders", default=",".join(map(str, scale.FOLDERS)), metavar="N,N,...",
+                 help="entries in each big folder (default %(default)s)"),
+         ])
+def media_scale(ctx: Context, args: Namespace) -> int:
+    """Writes OUT/scale/: a library of N tiny tagged MP3s (unique titles,
+    artist/album folders) and folders of exactly the given entry counts
+    (see auto_rockbox.scale). Copy OUT's contents to the card root."""
+    try:
+        folders = [int(c) for c in args.folders.split(",") if c]
+        scale.scale(args.out, tracks=args.tracks, folders=folders)
+    except ValueError as e:
+        print(f"arb media-scale: {e}", file=sys.stderr)
+        return 2
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"arb media-scale: {e}", file=sys.stderr)
+        return 1
+    print(args.out / scale.DIR / "manifest.json")
     return 0
