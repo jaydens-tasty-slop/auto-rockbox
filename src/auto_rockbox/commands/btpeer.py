@@ -395,7 +395,10 @@ def pcreceive_cmd(ctx: Context, args: Namespace) -> int:
     (Send via Bluetooth, this PC). Prints each file's size, ms, KiB/s and
     SHA-256; complete files go into OUT/received. Runs --seconds (0: until
     Ctrl-C). Exit 0: PASS (every request well formed). Outputs in OUT:
-    peer.log, bluez.log, received/, files.txt."""
+    peer.log, bluez.log, received/, files.txt. A player this adapter is
+    not paired with: BlueZ refuses its page (Connection Complete 0x0F)
+    unless the adapter is discoverable, and its pairing needs an agent
+    that accepts (bluetoothctl's)."""
     from ..btpeer import pcreceive  # noqa: PLC0415
     return pcreceive.main(PcReceiveOptions(
         out=_out(ctx, args.out, "bt-pcreceive"), channel=args.channel, answer=args.answer,
