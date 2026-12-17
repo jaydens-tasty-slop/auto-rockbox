@@ -44,13 +44,20 @@ def card_push(ctx: Context, args: Namespace) -> int:
          needs={"storage"}, args=[arg("cmd", help="e.g. 'cp -r build/rocks/.rockbox \"$MP/\"'"),
                                   SECONDS, IMAGE,
                                   arg("--check", action="store_true",
-                                      help="fsck the card afterwards")])
+                                      help="fsck the card afterwards"),
+                                  arg("--release-settings", action="store_true",
+                                      help="then drop the settings a dev build leaves in the "
+                                           "card's config.cfg (usb mode), before a release boot")])
 def card_run(ctx: Context, args: Namespace) -> int:
     with ctx.t.mass_storage(args.seconds, args.image) as dev:
         with card.mounted(dev) as mp:
             print(f"card at {mp}", flush=True)
             rc = subprocess.run(["bash", "-c", args.cmd], env={**os.environ, "MP": str(mp)},
                                 check=False).returncode
+            if args.release_settings:
+                dropped = card.release_settings(mp)
+                print("release settings: " + ("; ".join(dropped) if dropped else "nothing to drop"),
+                      flush=True)
         c = card.check(dev) if args.check else None
     if c:
         print(c.describe())

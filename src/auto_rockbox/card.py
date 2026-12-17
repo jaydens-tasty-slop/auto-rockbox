@@ -19,7 +19,7 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -169,6 +169,46 @@ def check(dev: Path, repair: bool = False) -> Check:
         repaired = "" if clean else out
     clean, out = _fsck_fat(dev, "-n")
     return Check(clean, "" if clean else out, repaired)
+
+
+CONFIG_FILES = ("config.cfg", "config.cfg.new")    # the settings, and the .new a save leaves
+# Settings a dev build's shell forces for its session that a settings save
+# then keeps on the card (the shell's usb= as "usb mode: charge"): a release
+# booted on that card would start in them (Charge Only: no USB disk).
+DEV_SETTINGS = ("usb mode",)
+
+
+def _setting(line: str) -> str | None:
+    """The setting a .cfg LINE sets (lower case), or None for no setting"""
+    key, colon, _ = line.partition(":")
+    return key.strip().lower() if colon and not key.lstrip().startswith("#") else None
+
+
+def drop_cfg_lines(text: str, names: Iterable[str]) -> tuple[str, list[str]]:
+    """TEXT, a .cfg file, without the lines of the settings NAMES (a setting
+    left out loads at its default), and the lines dropped"""
+    want = {n.lower() for n in names}
+    kept, dropped = [], []
+    for line in text.splitlines(keepends=True):
+        (dropped if _setting(line) in want else kept).append(line)
+    return "".join(kept), [ln.rstrip("\r\n") for ln in dropped]
+
+
+def release_settings(root: Path) -> list[str]:
+    """The card mounted at ROOT made ready for a release boot: DEV_SETTINGS
+    dropped from /.rockbox/config.cfg and its .new; what was dropped, as
+    "FILE: LINE" """
+    out = []
+    for f in CONFIG_FILES:
+        path = root / ".rockbox" / f
+        if not path.is_file():
+            continue
+        text, dropped = drop_cfg_lines(path.read_bytes().decode(errors="surrogateescape"),
+                                       DEV_SETTINGS)
+        if dropped:
+            path.write_bytes(text.encode(errors="surrogateescape"))
+            out += [f"{f}: {ln}" for ln in dropped]
+    return out
 
 
 @contextmanager

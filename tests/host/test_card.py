@@ -25,6 +25,31 @@ def fat_image(path: Path, damaged: bool) -> None:
         path.write_bytes(b)
 
 
+class TestReleaseSettings(unittest.TestCase):
+    """A dev build's leftovers (the shell's usb= saved as "usb mode: charge")
+    leave the card's settings before a release boot; nothing else does"""
+
+    def test_drop_cfg_lines(self) -> None:
+        text = "# usb mode: charge\r\nvolume: -20\r\n Usb Mode : charge\r\nusb mode\r\n"
+        kept, dropped = card.drop_cfg_lines(text, card.DEV_SETTINGS)
+        assert kept == "# usb mode: charge\r\nvolume: -20\r\nusb mode\r\n"
+        assert dropped == [" Usb Mode : charge"]
+
+    def test_release_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            assert card.release_settings(root) == []    # no /.rockbox: nothing to do
+            rb = root / ".rockbox"
+            rb.mkdir()
+            (rb / "config.cfg").write_text("volume: -20\nusb mode: charge\nshow icons: on\n")
+            (rb / "config.cfg.new").write_text("usb mode: charge\n")
+            assert card.release_settings(root) == ["config.cfg: usb mode: charge",
+                                                   "config.cfg.new: usb mode: charge"]
+            assert (rb / "config.cfg").read_text() == "volume: -20\nshow icons: on\n"
+            assert (rb / "config.cfg.new").read_text() == ""
+            assert card.release_settings(root) == []
+
+
 @unittest.skipUnless(shutil.which("mkfs.fat") and shutil.which("fsck.fat"), "dosfstools")
 class TestCheck(unittest.TestCase):
     def test_clean_damaged_repaired(self) -> None:
