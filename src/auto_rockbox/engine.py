@@ -49,6 +49,8 @@ if TYPE_CHECKING:
     from .target import Target
 
 SAME_ERROR_STOP = 3     # steps in a row that raise the same error end a run
+STOP_FILE = "STOP"     # in the run directory: the run ends before its next step
+                        # (never mid-step, so never in a recovery's flash)
 # What a scenario tests, in the order a test pass runs them: bring-up's
 # drivers (skills/bring-up.md, Phase 3), then what builds on them
 AREAS = ("boot", "lcd", "keys", "storage", "audio", "power", "usb", "rtc", "record", "fm",
@@ -267,6 +269,11 @@ def _steps(suite: Suite, out: Path, table: dict[str, Scenario], names: Iterator[
     errors: list[str] = []      # the errors of the last steps, when each raised one
     with (out / "steps.jsonl").open("a") as log:
         for name in names:
+            stop = out / STOP_FILE
+            if stop.exists():
+                stop.unlink()
+                echo(f"stopped: {STOP_FILE} in the run directory (removed)")
+                break
             ctx = StepContext(len(steps) + 1, name, suite.target, suite, rng, out, start)
             t0 = time.time()
             try:
