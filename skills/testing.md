@@ -89,6 +89,11 @@ arb yp3 torture build/yp3/rockbox.elf build/torture-RUN --until 07:00 --seed 3
 - `--only a,b` and `--weights a=5,b=0` focus a run on one area, for
   example to check a fix. `--seed` repeats a sequence.
 - Watch the run log for `FAIL`, `LOST` and tracebacks. Don't poll it.
+- **Stop a run** by creating `STOP` in its run directory: it ends before
+  the next step (removing the file), never mid-step, so never in a
+  recovery's flash. Killing the process can land in that flash. A run
+  started again goes into a new directory: step and crash files are
+  numbered per run.
 - Don't leave a run charging unattended past the charge guard's limit.
 
 ## Reading a run
