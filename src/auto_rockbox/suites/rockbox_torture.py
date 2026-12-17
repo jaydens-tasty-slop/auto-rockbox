@@ -261,6 +261,7 @@ SEL_ITEM_MAX = 47               # `sel` item text kept (dev_shell.c drawn_list.i
 SEL_TITLE_MAX = 31              # `sel` title text kept (drawn_list.title)
 DB_COMMIT_DELAYED = "Please reboot to enable"   # LANG_PLEASE_REBOOT, root_menu.c
 DB_NOCOMMIT = "database_commit.ignore"  # in /.rockbox: tagcache cancels every commit
+DB_NOT_READY = "Database is not ready"   # LANG_TAGCACHE_BUSY, root_menu.c
 
 # A message (splash, prompt) that reports a failure ("No files" is an empty
 # list's notice, as an empty Shortcuts menu shows; "No file" is not)
@@ -3705,6 +3706,11 @@ def dbdeep(t: RockboxTorture) -> str | None:
                        "(db_commit.rock's Auto commit)")
                 return None
             return f"refused: the database commit waits for a reboot (free {h.num('free')})"
+        # a card whose database was never built: upstream's yes/no, whose
+        # Yes builds it in the foreground and returns to the main menu
+        if any(kind == "yesno" and text.startswith(DB_NOT_READY) for kind, text in msgs):
+            t.home()
+            return "first visit: the card's database was not built yet"
         t.menu_fail(f"main menu -> Database gave activity {act}, "
                     f"free {t.health().num('free')}")
         t.home()
