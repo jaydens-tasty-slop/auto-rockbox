@@ -1092,8 +1092,12 @@ class RockboxTorture(TortureSuite):
         self.volume_db = conf.integer("volume_db", VOLUME_DB)
         self.btmon = bt.string("btmon", "")     # bt-* steps' HCI trace (bt.hcitrace)
         address = conf.string("bt_address") if "bt_address" in conf.data else None
+        # --set bluetooth=off: the player's radio stays off, so this PC is not
+        # its headset this run (no bt-* step turns the radio on), and the
+        # adapter stays free for other runs' Bumble steps
+        self.bt_held_off = address is not None and self.run_settings.get("bluetooth") == "off"
         self.pc = (PcLink(address, bt.string("sink", "arb_null"), bt.string("adapter", ""))
-                   if address else None)
+                   if address and not self.bt_held_off else None)
         # A player on the FNB58 (its port is the meter's): a fast USB cycle
         # through the meter's passthrough once left a TS28 unconfigured (-71,
         # 12/10), so the cycles are left out while it is there
@@ -1369,6 +1373,8 @@ class RockboxTorture(TortureSuite):
         if self.on_meter:
             lines.append(f"On the FNB58 (USB port {self.on_meter}): usb and bt-disturb's "
                          "USB cycle left out")
+        if self.bt_held_off:
+            lines.append("bt-* steps left out: the run's --set bluetooth=off")
         if self.radio_to:
             lines.append(f"Bumble steps left out: this PC's adapter is leased to {self.radio_to}")
         if video := self.videos.line():

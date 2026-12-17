@@ -1722,6 +1722,15 @@ def test_night_settings() -> None:
         night = engine.scenarios_for(FakeTorture(FakePlayer(ws), Path("x.elf"),
                                                  settings={"speaker": "0"}))
     assert {"amp", "wake"} <= set(day) and not {"amp", "wake"} & set(night)
+    # bluetooth=off holds the radio off: no PC link, so no bt-* step (one
+    # would turn the radio on), and the report says why
+    bt = Workspace(Path("/nonexistent"), {"targets": {"rbfake": {"bt_address": PLAYER}}})
+    on = FakeTorture(FakePlayer(bt), Path("x.elf"))
+    off = FakeTorture(FakePlayer(bt), Path("x.elf"), settings={"bluetooth": "off"})
+    assert on.pc and set(BT_WEIGHTS) <= set(engine.scenarios_for(on))
+    assert off.pc is None and not set(BT_WEIGHTS) & set(engine.scenarios_for(off))
+    assert "bt-* steps left out: the run's --set bluetooth=off" in off.report_lines()
+    assert not any("bluetooth=off" in ln for ln in on.report_lines())
 
 
 def test_on_the_meter() -> None:
