@@ -85,6 +85,15 @@ arb yp3 torture build/yp3/rockbox.elf build/torture-RUN --until 07:00 --seed 3
   and `bigdir` ("Dir Buffer is Full!" only past the folder limit). They
   are off by default, and a rebuild takes minutes. The set's database
   replaces the card's own, so rebuild after removing /scale.
+- **A database commit change** gets `arb db-check DB --temp TMP [--same
+  DB2]`. It checks every entry's strings against the scan's
+  database_tmp.tcd (copy it before the commit takes it), each sorted tag
+  file's order, and the unique tags once each; with --same it requires
+  byte-identical files. In the simulator (with AddressSanitizer), boot
+  with a scan's temp file in simdisk/.rockbox and no database, then check.
+  For the YP3's card sort, commit the same temp file twice: once in RAM
+  (a set that fits), once on the card (a build with
+  -DTAGCACHE_EXT_TEST=8192). The two must be --same.
 - Start `arb linein serve` (and `arb webcam serve` for `--shots`) first.
   Keep Line In at unity gain, and check what is on the card before blaming
   the player (some test files step down 12 dB at 10 s by design).
