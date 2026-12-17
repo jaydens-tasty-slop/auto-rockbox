@@ -24,7 +24,7 @@ from tests.torture.fakes import DevShell, fast, mounted_at, step
 SHARED = {"codecs", "decode", "linein", "video", "mpeg", "codecmix", "shuffle", "skips", "folders",
           "longplay", "theme", "plugins", "db", "record", "fs", "sdodd", "meta", "missing", "usb",
           "usbconfig", "heapfloor",
-          "pluginsweep", "themesweep", "linein-hour", "endseek",
+          "pluginsweep", "themesweep", "linein-hour", "codectest", "endseek",
           "menus", "monkey", "dbdeep", "recui", "fmui", "crawl", "volume",
           "lcdfill", "hang", "dac", "rtc", "rockgpt", "backonce", "backdeep"}
 NOT_TS17 = {"sleep", "fm"}      # the YP3's LCD gate read and its own FM commands

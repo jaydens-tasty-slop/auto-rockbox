@@ -55,7 +55,7 @@ LEDGER = PORT / "docs/torture-runs.csv"
 # Every player's scenarios, and those that need a feature of the player's build
 SHARED_WEIGHTS = {"codecs": 12, "skips": 6, "plugins": 6, "fs": 4, "db": 4, "usb": 2,
                   "usbconfig": 1,
-                  "pluginsweep": 0, "themesweep": 0, "linein-hour": 0, "endseek": 4,
+                  "pluginsweep": 0, "themesweep": 0, "linein-hour": 0, "codectest": 0, "endseek": 4,
                   "monkey": 8, "menus": 6, "dbdeep": 4, "crawl": 16, "recui": 4,
                   "fmui": 4, "rockgpt": 2, "backonce": 6, "backdeep": 4,
                   "longplay": 4, "record": 8, "sdodd": 4, "meta": 4, "theme": 4, "codecmix": 8,
@@ -302,6 +302,63 @@ def test_skips_what_the_player_lacks() -> None:
             out = step_outcome(s, "folders")
         assert out.note == "skipped: Now Playing has no seek hold: no folder skip by keys"
         assert not any(c.startswith(("run ", "play ")) for c in p.dev.sent[sent:])
+
+
+LONG = "flac_16_44_named_so_long_that_the_decode_message_keeps_its_end.flac"
+CODECTEST_CASES = {"flac_16_44.flac": "plays", LONG: "plays", "mp3_320.mp3": "underruns",
+                   "speex_q10.spx": "short", "opus_510.opus": "plays",
+                   "opus_510_1s.opus": "refused", "wma_320.wma": "plays", "readme.txt": "plays"}
+
+
+def test_codectest() -> None:
+    """codectest plays every /codectest file Rockbox plays, in order: one that
+    is no known limit fails without its DECODE_FRAMES hash (the message's
+    path may be its last 60 characters) or with an underrun; a known limit
+    is reported, "now plays" when it played whole, and what it says is no
+    failure"""
+    with (tempfile.TemporaryDirectory() as tmp, rockbox_run(Path(tmp)) as (p, s, _),
+          mock.patch.object(FakeTorture, "slow_codecs", ("opus_510",))):
+        answer = p.dev.answer
+
+        def player(line: str) -> list[str]:
+            if line == f"ls {rt.CODECTEST}":
+                return [f"ls {rt.CODECTEST}:", *(f"  {f} 1000" for f in CODECTEST_CASES)]
+            out = answer(line)
+            path = line.removeprefix("play ")
+            case = CODECTEST_CASES.get(path.removeprefix(f"{rt.CODECTEST}/"))
+            if not line.startswith("play ") or case is None:
+                return out
+            if case == "refused":
+                p.dev.audio, p.dev.path = 0, "-"
+                p.dev.msgs.append("splash Not enough memory to play")
+                p.dev.log.append("codec header error")
+            else:
+                frames = 81234 if case == "short" else rt.DECODE_FRAMES
+                p.dev.msgs.append(f"decode 1234abcd {frames} {path[-60:]}")
+                p.dev.underruns += case == "underruns"
+            return out
+
+        sent = len(p.dev.sent)
+        with mock.patch.object(p.dev, "answer", player):
+            out = step_outcome(s, "codectest")
+        plays = [c.removeprefix(f"play {rt.CODECTEST}/") for c in p.dev.sent[sent:]
+                 if c.startswith("play ")]
+    assert plays == sorted(set(CODECTEST_CASES) - {"wma_320.wma", "readme.txt"}), plays
+    assert out.problems == [
+        "mp3_320.mp3: FAIL: decode 1234abcd 200000 frames, underruns +1",
+        "speex_q10.spx: FAIL: decode 1234abcd 81234 frames (not 200000), underruns +0"], \
+        out.problems
+    assert out.note == "6 files, 2 failed, 2 known limits (now play: opus_510.opus)", out.note
+    assert "\n".join([
+        "\ncodectest, a line per file:",
+        "flac_16_44.flac: ok: decode 1234abcd 200000 frames, underruns +0",
+        f"{LONG}: ok: decode 1234abcd 200000 frames, underruns +0",
+        "mp3_320.mp3: FAIL: decode 1234abcd 200000 frames, underruns +1",
+        "opus_510.opus: known limit, now plays: decode 1234abcd 200000 frames, underruns +0",
+        'opus_510_1s.opus: known limit: no decode, silent (audio 0 at 0 ms), underruns +0; '
+        'splash "Not enough memory to play"; log: codec header error',
+        "speex_q10.spx: FAIL: decode 1234abcd 81234 frames (not 200000), underruns +0",
+        "", "After the step:"]) in out.output, out.output[-1500:]
 
 
 def test_video_stroke_out() -> None:

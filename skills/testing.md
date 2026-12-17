@@ -34,6 +34,9 @@ they need: during bring-up, that list is what is left to do.
   default), `--repeat N` runs N steps of each.
 - One step samples one choice (one codec file, one plugin). A pass catches
   what breaks outright; torture's hours catch the rest.
+- `--only codectest` plays every /codectest file in one step (~15 s each), a
+  line per file: its decode hash or what went wrong. The player's known
+  limits (`slow_codecs`) are reported, not failed ("now plays" once they do).
 - All of the YP3's torture scenarios once take about 20 minutes.
 
 ## Long runs

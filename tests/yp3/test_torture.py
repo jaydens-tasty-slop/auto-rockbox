@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
-from auto_rockbox import engine
+from auto_rockbox import engine, media
 from auto_rockbox.lock import DeviceLock
 from auto_rockbox.shell import Shell
 from auto_rockbox.suites import rockbox_torture as rt
@@ -25,7 +25,8 @@ from tests.torture.fakes import PC, PLAYER, DevShell, FakePcLink, fast, lock_dir
 
 YP3_WEIGHTS = {"codecs": 12, "skips": 6, "monkey": 8, "plugins": 6, "fs": 4, "db": 4, "usb": 2,
                "usbconfig": 1,
-               "pluginsweep": 0, "themesweep": 0, "linein-hour": 0, "fm-hour": 0, "endseek": 4,
+               "pluginsweep": 0, "themesweep": 0, "linein-hour": 0, "fm-hour": 0, "codectest": 0,
+               "endseek": 4,
                "longplay": 4, "record": 8, "recui": 4, "fm": 6, "sleep": 4,
                "sdodd": 4,
                "meta": 4, "missing": 2, "theme": 4, "menus": 6, "fmui": 4, "dbdeep": 4, "crawl": 16,
@@ -113,6 +114,17 @@ def test_registered_for_yp3() -> None:
     table = engine.scenarios_for(suite)
     assert {n: s.weight for n, s in table.items()} == YP3_WEIGHTS | BT_WEIGHTS | BUMBLE_WEIGHTS
     assert gen.suite_class("yp3") is yt.Yp3Torture
+
+
+def test_yp3_known_limits() -> None:
+    """ffmpeg's 1 s Ogg pages are over the YP3's limits: the random steps
+    leave those files out (codectest reports them), the 100 ms pages' Opus
+    128k plays"""
+    ws = Workspace(Path("/nonexistent"))
+    suite = yt.Yp3Torture(Yp3(ws), Path("x.elf"))
+    pages_1s = [n for n, _ in media.CODECTEST if "_1s." in n]
+    assert pages_1s and all(suite.known_limit(n) for n in pages_1s), pages_1s
+    assert not suite.known_limit("opus_128.opus")
 
 
 def test_yp3_boot_and_steps() -> None:

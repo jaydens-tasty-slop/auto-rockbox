@@ -18,7 +18,9 @@ Pro, the game-music formats but MOD) are left out.
 The torture's codec set (OUT/codectest/, suites/rockbox_torture.py) is the
 tone again, a CODECTEST_S clip per codec at the rates, depths and bitrates
 that load each decoder most, plus WMA, which master cannot play (a file the
-torture expects to fail).
+torture expects to fail). Ogg files have oggenc-sized pages (OGG_PAGES), and
+three cases again in ffmpeg's default 1 s pages (*_1s), the largest a player
+meets: past the page limit of a small codec heap.
 
 The stress set is music instead: a STRESS_S clip of one source per codec,
 bitrate and rate case, tagged "<codec> <settings>" so Now Playing shows what
@@ -125,10 +127,16 @@ CODECTEST: list[tuple[str, list[str]]] = [
     ("mp3_320.mp3", ["-ar", "44100", "-c:a", "libmp3lame", "-b:a", "320k"]),
     ("opus_128.opus", ["-c:a", "libopus", "-b:a", "128k", *OGG_PAGES]),
     ("opus_510.opus", ["-c:a", "libopus", "-b:a", "510k", *OGG_PAGES]),
+    # *_1s: ffmpeg's default Ogg pages, 1 s (from the tone ~53 KB at Opus
+    # 510k, ~21 KB at Vorbis q10, ~6 KB at q5; music's are larger): players
+    # with a small codec heap list their page limit in slow_codecs
+    ("opus_510_1s.opus", ["-c:a", "libopus", "-b:a", "510k"]),
     ("speex_q10.spx", ["-ar", "32000", "-c:a", "libspeex", "-cbr_quality", "10"]),
     ("tta_16_44.tta", ["-ar", "44100", "-sample_fmt", "s16", "-c:a", "tta"]),
     ("vorbis_q10.ogg", ["-ar", "44100", "-c:a", "libvorbis", "-q:a", "10", *OGG_PAGES]),
+    ("vorbis_q10_1s.ogg", ["-ar", "44100", "-c:a", "libvorbis", "-q:a", "10"]),
     ("vorbis_q5.ogg", ["-ar", "44100", "-c:a", "libvorbis", "-q:a", "5", *OGG_PAGES]),
+    ("vorbis_q5_1s.ogg", ["-ar", "44100", "-c:a", "libvorbis", "-q:a", "5"]),
     ("wav_24_96.wav", ["-ar", "96000", "-c:a", "pcm_s24le"]),
     ("wma_320.wma", ["-ar", "44100", "-c:a", "wmav2", "-b:a", "320k"]),
     ("wv_16_44.wv", ["-ar", "44100", "-sample_fmt", "s16p", "-c:a", "wavpack"]),

@@ -32,7 +32,8 @@ What players differ in is declared by their subclass (the dev folder on the
 card by the target, Target.dev_dir):
 
     main_menu      the main menu's items in order (root_menu.c)
-    slow_codecs    /codectest file name prefixes known too slow or over a limit
+    slow_codecs    /codectest file name prefixes known too slow or over a limit:
+                   the random steps leave them out, codectest reports them
     expected_msgs  per scenario, the error messages it provokes on purpose
     charge_limit   % set at each boot (t_default.cfg; HAVE_CHARGE_LIMIT builds)
     features       what the build has that scenarios need (needs=):
@@ -299,6 +300,8 @@ CODEC_ERRORS = re.compile(r"codec load \d+ failed|ov_open failed|codec header er
                           r"no matching image|EOM|not enough memory")
 VIDEO_DROP_MAX = 0.05           # the Video Player's dropped share of due pictures
 DECODE_FRAMES = 200000          # a track's hash covers its first this many frames
+CODECTEST_PLAY_S = 12           # codectest: each file played this long...
+CODECTEST_STOP_S = 1            # ...and a hash its stop cut short logged within this
 LINEIN_STEADY_DB = 1.0          # the tone's level within a step
 LINEIN_DB = 2.0                 # ...and against earlier steps
 LINEIN_ONSET_S = 6              # the tone is heard within this of the play command
@@ -682,17 +685,25 @@ def usb_screen_seen(log: Iterable[str]) -> bool:
     return bool(starts) and any("usbstorage: USB screen" in ln for ln in lines[starts[-1]:])
 
 
+def parse_decode(text: str) -> tuple[str, int, str]:
+    """A `decode` message, "HASH FRAMES PATH" (the path's last 60
+    characters): the hash of a track's first FRAMES frames (DECODE_FRAMES,
+    fewer if it ended or stopped first)"""
+    h, frames, path = text.split(" ", 2)
+    return h, int(frames), path
+
+
 class DecodeHashes:
-    """Decode hashes ("HASH FRAMES PATH" messages): a play of PATH from its
-    start must hash as earlier plays over as many frames"""
+    """Decode hashes (`decode` messages): a play of PATH from its start must
+    hash as earlier plays over as many frames"""
 
     def __init__(self) -> None:
-        self.first: dict[tuple[str, str], str] = {}
-        self.plays: Counter[tuple[str, str]] = Counter()
+        self.first: dict[tuple[str, int], str] = {}
+        self.plays: Counter[tuple[str, int]] = Counter()
         self.diffs = 0
 
     def add(self, text: str) -> str | None:
-        h, frames, path = text.split(" ", 2)
+        h, frames, path = parse_decode(text)
         ref = self.first.setdefault((path, frames), h)
         self.plays[(path, frames)] += 1
         if ref == h:
@@ -1507,19 +1518,30 @@ class RockboxTorture(TortureSuite):
                        f"{s1.elapsed}->{s2.elapsed})")
         if path and s2.path != path and not ended:
             bad.append(f"playing {s2.path}, not {path}")
-        log = self.sh("log")
-        if marker:
-            idx = [i for i, ln in enumerate(log) if marker in ln]
-            log = log[idx[-1]:] if idx else log[-40:]
-        if errs := [ln for ln in log if CODEC_ERRORS.search(ln)]:
+        if errs := self.codec_errors(marker):
             bad.append("codec error: " + errs[0][:100])
         if bad:
             self.fail("; ".join(bad))
         return not bad
 
-    def codec_files(self) -> list[str]:
+    def codec_errors(self, marker: str | None = None) -> list[str]:
+        """The log's codec errors (CODEC_ERRORS); with MARKER, those after the
+        last line holding it (the last 40 lines if none does)"""
+        log = self.sh("log")
+        if marker:
+            idx = [i for i, ln in enumerate(log) if marker in ln]
+            log = log[idx[-1]:] if idx else log[-40:]
+        return [ln for ln in log if CODEC_ERRORS.search(ln)]
+
+    def known_limit(self, name: str) -> bool:
+        """The /codectest file NAME is one the player is known too slow for,
+        or over its limit (slow_codecs)"""
+        return name.startswith(self.slow_codecs)
+
+    def codec_files(self, limits: bool = False) -> list[str]:
+        """The /codectest files Rockbox plays; LIMITS: the known limits too"""
         return [f for f in ls_entries(self.sh(f"ls {CODECTEST}"))
-                if CODEC_EXT.search(f) and not f.startswith(self.slow_codecs)]
+                if CODEC_EXT.search(f) and (limits or not self.known_limit(f))]
 
     def pick_codec_file(self) -> str | None:
         files = self.codec_files()
@@ -2668,6 +2690,102 @@ def decode(t: RockboxTorture) -> str | None:
     time.sleep(t.wait_within(DECODE_FRAMES / max(hz, 8000) + 2))
     t.check_health(h)
     return f"{f} ({load})"
+
+
+@dataclass(frozen=True)
+class CodecPlay:
+    """One /codectest file played by codectest: its `decode` message's hash
+    and frames (None: none came), the health counters that rose, its
+    messages, the log's codec errors and where playback stood before the stop"""
+
+    name: str
+    decode: tuple[str, int] | None
+    rises: dict[str, int]
+    msgs: list[tuple[str, str]]
+    codec_errors: list[str]
+    status: Status
+
+    @property
+    def plays(self) -> bool:
+        """As every file must: DECODE_FRAMES frames hashed, no counter risen"""
+        return self.decode is not None and self.decode[1] >= DECODE_FRAMES and not self.rises
+
+    def line(self, known_limit: bool) -> str:
+        """Its line in the step's output: the verdict, the hash and frames
+        or the silence, the counters (underruns always), what the player said"""
+        if self.decode:
+            h, frames = self.decode
+            what = f"decode {h} {frames} frames"
+            if frames < DECODE_FRAMES:
+                what += f" (not {DECODE_FRAMES})"
+        else:
+            s = self.status
+            what = (f"no decode, {'playing' if s.audio == AUDIO_PLAYING else 'silent'} "
+                    f"(audio {s.audio} at {s.elapsed} ms)")
+        counters = [f"underruns +{self.rises.get('underruns', 0)}",
+                    *(f"{k} +{n}" for k, n in self.rises.items() if k != "underruns")]
+        said = [*message_problems(self.msgs),
+                *(f"log: {ln.strip()[:100]}" for ln in self.codec_errors[:2])]
+        verdict = ("known limit, now plays" if self.plays else "known limit") if known_limit \
+            else "ok" if self.plays else "FAIL"
+        return "; ".join([f"{self.name}: {verdict}: {what}, {', '.join(counters)}", *said])
+
+
+def codectest_play(t: RockboxTorture, name: str) -> CodecPlay:
+    """NAME played from its start for CODECTEST_PLAY_S (no shell traffic
+    meanwhile), then stopped"""
+    path = f"{CODECTEST}/{name}"
+    mark = len(t.msgs())
+    h = t.health()
+    t.sh(f"play {path}")
+    time.sleep(CODECTEST_PLAY_S)
+    after = t.health()
+    status = t.playing()
+    t.sh("stop")
+    time.sleep(CODECTEST_STOP_S)
+    msgs = t.msgs()[mark:]
+    decodes = [(h8, frames) for kind, text in msgs if kind == "decode"
+               for h8, frames, p in [parse_decode(text)] if path.endswith(p)]
+    return CodecPlay(name, decodes[-1] if decodes else None,
+                     {k: n for k in t.counters if (n := after.num(k) - h.num(k)) > 0},
+                     msgs, t.codec_errors(f"play {path}"), status)
+
+
+@rockbox_scenario("codectest", area="playback", weight=0)
+def codectest(t: RockboxTorture) -> str | None:
+    """Every /codectest file once, from its start, for CODECTEST_PLAY_S (off
+    by default: --only codectest), a line each at the end of the step's
+    output. A file must hash its first DECODE_FRAMES frames (its `decode`
+    message) with no health counter rising, unless the player lists it as a
+    known limit (slow_codecs): then its line says what it did ("known
+    limit, now plays" when it played as the others must) and what it put on
+    the screen is no failure."""
+    files = sorted(t.codec_files(limits=True))
+    if not files:
+        t.fail(f"no test files in {CODECTEST}")
+        return None
+    t.ready_to_play()
+    t.sh("stop")
+    lines: list[str] = []
+    now_play: list[str] = []
+    limits = failed = 0
+    try:
+        for name in files:
+            p = codectest_play(t, name)
+            limit = t.known_limit(name)
+            lines.append(p.line(limit))
+            if limit:
+                limits += 1
+                now_play += [name] if p.plays else []
+                t.step_expected += [re.compile(f"^{re.escape(text)}$")
+                                    for kind, text in p.msgs if kind != "decode"]
+            elif not p.plays:
+                failed += 1
+                t.fail(lines[-1])
+    finally:
+        t.transcript += ["", "codectest, a line per file:", *lines]
+    return (f"{len(files)} files, {failed} failed, {limits} known limits"
+            + (f" (now play: {', '.join(now_play)})" if now_play else ""))
 
 
 @rockbox_scenario("heapfloor", area="playback", weight=2)

@@ -42,7 +42,8 @@ from .rom import wait_rom
 YP3 = BOARDS                    # the YP3 and the boards on its transport (the T28M)
 
 # known too slow or over a documented limit (docs/codecs.md: Vorbis pages over
-# ~10 KB, Opus pages over 30 KB)
+# ~10 KB, Opus pages over 30 KB; "vorbis_q" and "opus_510" take in the 1 s-page
+# files too): the random steps leave them out, codectest reports them
 SLOW_CODECS = ("wv_24", "vorbis_q", "vorbis_long", "vq3_1s", "opus_510")
 # Error messages the YP3's heap limits provoke on purpose
 EXPECTED_MSG = {"record": re.compile(r"(?i)not enough memory"),
