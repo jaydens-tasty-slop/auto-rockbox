@@ -81,6 +81,13 @@ class Yp3T28mTorture(Yp3Torture):
     # No database (config/yp3.h leaves HAVE_TAGCACHE out of the T28M for
     # heap): no Database in the main menu, db and dbdeep skip
     main_menu: ClassVar[tuple[str, ...]] = tuple(i for i in MAIN_MENU if i != "database")
+    # Past the T28M's heap or not built for it, besides the YP3's limits:
+    # Opus, Vorbis, WMA and Speex play with lent codec memory in a 93 KB
+    # playback block, more than a dev build's heap ever holds ("Not enough
+    # memory to play", the release's too with Bluetooth on); AAC is left
+    # out of the T28M (its 64 KiB codec arena)
+    slow_codecs: ClassVar[tuple[str, ...]] = (
+        *Yp3Torture.slow_codecs, "opus_", "vorbis_", "wma_", "speex_", "aac_")
     playing_key_map: ClassVar[Mapping[str, str]] = Ts28Torture.playing_key_map
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:

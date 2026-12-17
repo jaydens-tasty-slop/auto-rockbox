@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
-from auto_rockbox import engine, keys
+from auto_rockbox import engine, keys, media
 from auto_rockbox.suites import rockbox_torture as rt
 from auto_rockbox.suites import torture as gen
 from auto_rockbox.targets.yp3t28m import Yp3T28m
@@ -63,6 +63,17 @@ def test_dev_folder_and_configs() -> None:
     assert s.tone == "/yp3dev/tone.mp3"
     assert set(s.cfgs()) == set(rt.CFGS) | set(rt.GESTURE_CFGS) | set(rt.FILL_SBS)
     assert rt.BT_HID not in s.features
+
+
+def test_known_limits() -> None:
+    """The lent-memory codecs (Opus, Vorbis, WMA, Speex) and AAC are past
+    the T28M's heap or not built for it: the random steps leave their
+    files out; the rest of the codec set plays"""
+    s = _suite()
+    assert {n for n, _ in media.CODECTEST if s.known_limit(n)} == {
+        "aac_320.m4a", "opus_128.opus", "opus_510.opus", "opus_510_1s.opus",
+        "speex_q10.spx", "vorbis_q10.ogg", "vorbis_q10_1s.ogg", "vorbis_q5.ogg",
+        "vorbis_q5_1s.ogg", "wma_320.wma", "wv_24_96.wv"}
 
 
 def test_keys() -> None:
