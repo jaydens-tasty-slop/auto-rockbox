@@ -1158,6 +1158,12 @@ class RockboxTorture(TortureSuite):
             # hold it longer, so a second `cfg` replaced the first (YP3
             # 2026-11-11: the limit never applied, every step charged above it)
             files["t_default.cfg"] += f"charge limit: {self.charge_limit}\n"
+        # lcdfill: a status bar skin that draws nothing. The built-in one
+        # still draws with the bar off on a panel with rounded corners (the
+        # list title in the band between them), over the fill at every
+        # refresh (YP4 torture 2026-12-16: 5 of 5)
+        files["t_fill.sbs"] = "%Vi(-,0,0,-,-,1)\n"
+        files["t_nobar.cfg"] += f"sbs: {self.card_path('t_fill.sbs')}\n"
         return files
 
     # ---- the suite's hooks
