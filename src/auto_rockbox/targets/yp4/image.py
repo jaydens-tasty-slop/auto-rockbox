@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...elf import Elf
-from ..yp3.image import DEV_MARK, LOADED, OPTIONAL, XIP_CODECS, ImageError, dev_config
+from ..yp3.image import DEV_MARK, LOADED, OPTIONAL, XIP_CODECS, XIP_MARK, ImageError, dev_config
 from .rom import FIRM_HEADER, FIRM_VECTORS, PREFIX_LEN, SECTOR, firm_image
 
 XIP_ALIAS = 0xC00000        # NOR offset 0 in the CPU's address space
@@ -76,13 +76,18 @@ def firm(elf: Elf) -> tuple[int, bytes]:
     return at, bytes(img)
 
 
-def codec_area(build: Path) -> tuple[int, bytes]:
+def codec_area(build: Path, xip: bool) -> tuple[int, bytes]:
     """NOR offset and bytes to write in the codec flash area for the build
     in BUILD: its codecs.flash, or without one an erased directory (the
     area's last sector), so that a codec an earlier build left there (built
-    for another core) is not loaded instead of the card's"""
+    for another core) is not loaded instead of the card's. XIP: the build
+    runs its codecs from flash, so it needs its codecs.flash (the card's
+    codecs take the arena and leave lending codecs too little)."""
     f = build / XIP_CODECS
     if not f.exists():
+        if xip:
+            raise ImageError(f"{build}: its codecs run from flash, but there is no {f}; copy "
+                             f"{XIP_CODECS} from the build directory the ELF came from")
         return XIP_CODEC_AREA + XIP_CODEC_AREA_SIZE - SECTOR, b"\xff" * SECTOR
     data = f.read_bytes()
     if len(data) != XIP_CODEC_AREA_SIZE:
@@ -103,6 +108,6 @@ def dev_image(elf_path: Path, config: Mapping[str, str], *, release: bool = Fals
     if ret is None:
         raise ImageError(f"{elf_path}: no {RETAINED} section (the dev log)")
     at, image = firm(elf)
-    codecs_at, codecs = codec_area(elf_path.parent)
+    codecs_at, codecs = codec_area(elf_path.parent, XIP_MARK in elf.symbols)
     return DevImage(at, image, text + b"\xff" * (SECTOR - len(text)), (ret.addr, ret.size),
                     codecs_at, codecs)

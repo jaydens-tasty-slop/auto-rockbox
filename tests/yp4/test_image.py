@@ -31,16 +31,23 @@ def test_codec_area() -> None:
     with tempfile.TemporaryDirectory() as d:
         build = Path(d)
         # no codecs.flash: only the directory's sector, erased
-        at, data = image.codec_area(build)
+        at, data = image.codec_area(build, False)
         assert at == image.XIP_CODEC_AREA + image.XIP_CODEC_AREA_SIZE - SECTOR
         assert data == b"\xff" * SECTOR
+        # unless the build runs its codecs from flash
+        try:
+            image.codec_area(build, True)
+        except image.ImageError:
+            pass
+        else:
+            raise AssertionError("an XIP build ran without its codecs.flash")
         f = build / image.XIP_CODECS
         f.parent.mkdir(parents=True)
         f.write_bytes(bytes(range(256)) * (image.XIP_CODEC_AREA_SIZE // 256))
-        assert image.codec_area(build) == (image.XIP_CODEC_AREA, f.read_bytes())
+        assert image.codec_area(build, True) == (image.XIP_CODEC_AREA, f.read_bytes())
         f.write_bytes(b"\xff" * 0x70000)    # the YP3's area: refused
         try:
-            image.codec_area(build)
+            image.codec_area(build, True)
         except image.ImageError:
             pass
         else:
