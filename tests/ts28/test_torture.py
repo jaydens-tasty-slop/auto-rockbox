@@ -83,14 +83,16 @@ def test_ts28_swipes() -> None:
 
 
 def test_ts28_touch_exits() -> None:
-    """The plugin exits by touch are scripts the TS28 takes, the tap in the
-    grid's top-left cell (BUTTON_TOPLEFT, a 3x3 grid over the panel)"""
+    """The plugin exits by touch are scripts the TS28 takes: the tap in the
+    grid's top-left cell (BUTTON_TOPLEFT, a 3x3 grid over the panel), then
+    the Back stroke"""
     s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))
     lcd = s.target.lcd
     for script in s.touch_exits:
         keys.check_script(s.player_keys(script), Ts28.key_letters, panel=(lcd.width, lcd.height))
     x, y = map(int, re.findall(r"@(\d+):(\d+)", s.touch_exits[0])[0])
     assert x < lcd.width // 3 and y < lcd.height // 3
+    assert s.touch_exits[-1] == s.back_swipe
 
 
 def test_ts28_amp_read() -> None:

@@ -46,11 +46,6 @@ class Ts28Torture(Ts17Torture):
     # dd93f578)
     features = Ts17Torture.features | {AMP, ALARM_WAKE, HOME_ANYWHERE, TOUCH_GESTURES, POWER_LOCK}
     power_key: ClassVar[str] = "P"
-    # Plugins start in grid mode (apps/plugin.c: TOUCHSCREEN_BUTTON): a tap
-    # in the top-left cell is BUTTON_TOPLEFT, the SGT puzzles' pause
-    # (lib/keymaps.h BTN_PAUSE), whose menu Up wraps to its last item, Quit
-    # (sweep1217c: 16 of 37 puzzles had no way out by keys)
-    touch_exits: ClassVar[tuple[str, ...]] = ("@40:50 800 U S",)
     locked_key: ClassVar[str] = "v"     # Vol-, as on the T28M where the lock stuck lit
     # The swipes as key-script drags (150 ms, ~1300-1400 px/s), each starting
     # in its edge's zone (apps/gui/transition.c: the scroll threshold, 16 px
@@ -65,6 +60,14 @@ class Ts28Torture(Ts17Torture):
     home_swipe: ClassVar[str] = "@120:310>120:120"
     back_swipe: ClassVar[str] = "@10:160>200:160"
     pull_swipe: ClassVar[str] = "@120:4>120:200"
+    # Plugins start in grid mode (apps/plugin.c: TOUCHSCREEN_BUTTON): a tap
+    # in the top-left cell is BUTTON_TOPLEFT, the SGT puzzles' pause
+    # (lib/keymaps.h BTN_PAUSE; sweep1217c: 16 of 37 had no way out by
+    # keys). Down held runs its menu to the last item, Quit, and stops there
+    # whether the list wraps or not (with Up S, sweep1217d, 15 stayed in
+    # play). The Back stroke where Back is a key of the plugin's own: the
+    # keyboard's Cancel, Back there is backspace (text_editor, sweep1217d).
+    touch_exits: ClassVar[tuple[str, ...]] = ("@40:50 800 D++ S", back_swipe)
     wps_back_key: ClassVar[str] = "B"
     lcd_dpi: ClassVar[int | None] = 160     # config/ts28.h
     key_map: ClassVar[Mapping[str, str]] = {
