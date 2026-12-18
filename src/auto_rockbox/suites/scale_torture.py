@@ -28,8 +28,9 @@ SCALE_FOLDERS = f"{SCALE}/folders"
 SCALE_BUILD_S = 2400                # a database rebuild of the set, at most
 # An update over a capped database looks up each track it doesn't hold in
 # the filename tag file, a whole pass each: ~2.6 tracks/s on the S (12/17,
-# 1,932 held of 9,577), so the 9,500 set takes over an hour
-SCALE_UPDATE_S = 4 * 3600
+# 1,932 held of 9,577), so the 9,500 set takes over an hour; 20,077 tracks
+# took 13,998 s (12/18)
+SCALE_UPDATE_S = 6 * 3600
 SCALE_SCAN_S = 1200                 # Random Folder Advance's folder scan, at most
 RFA = f"{ROCKS}/apps/random_folder_advance_config.rock"
 
