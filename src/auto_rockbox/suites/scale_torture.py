@@ -26,6 +26,10 @@ SCALE = "/scale"                    # scale.py's set on the card
 SCALE_LIBRARY = f"{SCALE}/library"
 SCALE_FOLDERS = f"{SCALE}/folders"
 SCALE_BUILD_S = 2400                # a database rebuild of the set, at most
+# An update over a capped database looks up each track it doesn't hold in
+# the filename tag file, a whole pass each: ~2.6 tracks/s on the S (12/17,
+# 1,932 held of 9,577), so the 9,500 set takes over an hour
+SCALE_UPDATE_S = 4 * 3600
 SCALE_SCAN_S = 1200                 # Random Folder Advance's folder scan, at most
 RFA = f"{ROCKS}/apps/random_folder_advance_config.rock"
 
@@ -51,7 +55,7 @@ def scale_card(t: RockboxTorture, what: str) -> bool:
     return False
 
 
-def db_build(t: RockboxTorture, cmd: str) -> str | None:
+def db_build(t: RockboxTorture, cmd: str, limit: float) -> str | None:
     """CMD ("db rebuild", "db update") to its end, the database clean after
     it: no failed tag, ready, no commit left for the next boot (its temp
     file, the delayed flag), and say what it did; None: it never ended"""
@@ -60,7 +64,7 @@ def db_build(t: RockboxTorture, cmd: str) -> str | None:
     t0 = time.monotonic()
     t.sh(cmd)
     time.sleep(10)
-    while t.health().num("db") and time.monotonic() - t0 < SCALE_BUILD_S:
+    while t.health().num("db") and time.monotonic() - t0 < limit:
         time.sleep(15)
     secs = time.monotonic() - t0
     if t.health().num("db"):
@@ -98,10 +102,10 @@ def scale(t: RockboxTorture) -> str | None:
         return None
     t.sh("stop")
     h = t.health()
-    built = db_build(t, "db rebuild")
+    built = db_build(t, "db rebuild", SCALE_BUILD_S)
     if built is None:
         return None
-    updated = db_build(t, "db update")
+    updated = db_build(t, "db update", SCALE_UPDATE_S)
     if updated is None:
         return built
     what = f"{built}; {updated}"
