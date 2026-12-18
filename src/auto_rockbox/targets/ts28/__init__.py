@@ -82,9 +82,11 @@ class Ts28(Ts17):
                   "@120:250>120:20 2500 B")
     # The on-screen pad at 160 dpi (onscreen_pad.c's layout): the d-pad's
     # arms at 41:303 down, 22:284 left, 41:265 up, 60:284 right; A at
-    # 215:271, the power key at 109:260; Play resumes from the menu it opens
+    # 215:271, the power key at 109:260; Play resumes from the menu it
+    # opens; the second time a slow drag scrolls Quit to the bottom (292)
     pad_keys = ("12000 S 2500 @41:303 700 @22:284 700 @41:265 700 @60:284 700 @215:271 1500 "
-                "@215:271 1500 @109:260 2500 S 2500 B 1500 V 500 S")
+                "@215:271 1500 @109:260 2500 S 2500 @109:260 2500 @120:280>120:120+ 1500 "
+                "@120:292 3000")
 
     def _framebuffer_bytes(self, addr: int, size: int) -> bytes:
         """The framebuffer is in PSRAM: the gadget maps it again, discards the

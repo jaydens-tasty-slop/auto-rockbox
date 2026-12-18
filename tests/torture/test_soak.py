@@ -411,7 +411,7 @@ def test_pad() -> None:
     """The on-screen pad under Snake: every control the script taps shown
     held, the menu with the pad off and back, PLUGIN_OK; a build without
     pad games skips"""
-    rock = "/.rockbox/rocks/games/padsnake.rock"
+    rock = "/.rockbox/rocks/games/snake.rock"
     walk = ("padgame: on 244\npadgame: menu\npadgame: back\npadgame: held 002\n"
             "padgame: held 000\npadgame: held 004\npadgame: held 001\n"
             "padgame: held 008\npadgame: held 010\npadgame: held 100\npadgame: menu\n"

@@ -738,7 +738,7 @@ def games(step: StepContext) -> Outcome:
     return out
 
 
-PAD_ROCK = f"{ROCKS}/games/padsnake.rock"
+PAD_ROCK = f"{ROCKS}/games/snake.rock"
 # What Target.pad_keys taps on the pad, as the pad logs it held (OSP_*):
 # down, left, up, right, A, the power key
 PAD_HELD = ("002", "004", "001", "008", "010", "100")
@@ -748,9 +748,9 @@ PAD_HELD = ("002", "004", "001", "008", "010", "100")
 def pad(step: StepContext) -> Outcome:
     """The on-screen pad (Target.pad_keys) under Snake from the shell at
     boot: the script taps the d-pad's four arms, A and the power key on the
-    pad, resumes from the menu the power key opens, and leaves Snake with
-    the player's keys. The pad logs each control it shows held, goes off
-    for the menu and comes back after it, and Snake returns PLUGIN_OK"""
+    pad, resumes from the menu the power key opens, opens it again and
+    picks Quit. The pad logs each control it shows held, goes off for the
+    menu and comes back after it, and Snake returns PLUGIN_OK"""
     t = step.target
     if not t.pad_keys:
         return Outcome(note=f"skipped: {t.name} has no pad key script", skipped=True)
@@ -767,8 +767,8 @@ def pad(step: StepContext) -> Outcome:
     lines = [f"held {h}" for h in PAD_HELD] + ["back", "off"]
     out.problems += [f"no \"padgame: {line}\"" for line in lines
                      if not re.search(rf"^padgame: {line}$", out.output, re.M)]
-    # Snake's start menu, the power key's and Back's: a dead power key
-    # leaves two
+    # Snake's start menu and the power key's two: a dead power key leaves
+    # one
     menus = len(re.findall(r"^padgame: menu$", out.output, re.M))
     if menus < 3:
         out.problems.append(f"{menus} menus with the pad off, not 3: the power key?")
