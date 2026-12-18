@@ -149,8 +149,14 @@ def rfascale(t: RockboxTorture) -> str | None:
     else:
         what += "; Edit opened"
         t.keys("L 1500")                # out of Edit, unchanged: no "Save Changes?"
-    t.keys("1500 U 300 U 300 S 4000")   # Play Shuffled
+    # Play Shuffled: the playlist fills first (to its limit on a big card:
+    # "Playlist Buffer Full", the S 12/17 started 7 s after the press)
+    t.keys("1500 U 300 U 300 S 4000")
+    t0 = time.monotonic()
     s = t.playing()
+    while s.audio != AUDIO_PLAYING and time.monotonic() - t0 < 30:
+        time.sleep(2)
+        s = t.playing()
     if s.audio != AUDIO_PLAYING:
         t.fail(f"{what}; Play Shuffled: audio {s.audio}")
     else:
