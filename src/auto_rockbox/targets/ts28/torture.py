@@ -67,8 +67,11 @@ class Ts28Torture(Ts17Torture):
     # Down held runs its menu to the last item, Quit, and stops there
     # whether the list wraps or not. The Back stroke where Back is a key of
     # the plugin's own: the keyboard's Cancel, Back there is backspace
-    # (text_editor, sweep1217d).
-    touch_exits: ClassVar[tuple[str, ...]] = ("@40:50 800 D++ S", back_swipe)
+    # (text_editor, sweep1217d). Back held, pluginlib's PLA_EXIT here, opens
+    # a menu that a confirm stands behind (microcity: "Quit without saving?",
+    # Yes chosen); one more Select once out does nothing.
+    touch_exits: ClassVar[tuple[str, ...]] = ("@40:50 800 D++ S", back_swipe,
+                                              "L++ 800 D++ S 800 S")
     wps_back_key: ClassVar[str] = "B"
     lcd_dpi: ClassVar[int | None] = 160     # config/ts28.h
     key_map: ClassVar[Mapping[str, str]] = {
