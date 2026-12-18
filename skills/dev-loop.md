@@ -102,7 +102,12 @@ back by its return time left its link dead (Target.run_done).
   a player can clip several dB earlier than on battery into headphones.
 - **The card**: `arb TARGET card-run 'ls -R "$MP"'`, `card-push rockbox.zip`
   and `card-check` boot the build as USB mass storage, mount the card and
-  run the command, then the player returns. The check is `fsck.fat` with
+  run the command, then the player returns. It returns at `--seconds`
+  whatever the command is doing, so size the window for the job: over
+  full-speed USB a copy of small files runs at about 8 files a second
+  (23,537 files took 51 minutes on a YP3-S), and fsck.fat on a full 64 GB
+  card takes minutes. A command the return cut off shows I/O errors and
+  leaves a dirty FAT; that is the window, not the card. The check is `fsck.fat` with
   its report, and `card-check --repair` fixes what it finds, once a udev
   rule tags the players' disks `uaccess` (vendor 1209, test product IDs;
   card.py). Without that rule there's only udisks' yes or no, so install it
