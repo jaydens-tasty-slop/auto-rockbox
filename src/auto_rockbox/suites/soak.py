@@ -754,9 +754,14 @@ def pad(step: StepContext) -> Outcome:
         return out
     if not re.search(r"^padgame: on \d+$", out.output, re.M):
         out.problems.append("the pad did not come on")
-    lines = [f"held {h}" for h in PAD_HELD] + ["menu", "back", "off"]
+    lines = [f"held {h}" for h in PAD_HELD] + ["back", "off"]
     out.problems += [f"no \"padgame: {line}\"" for line in lines
                      if not re.search(rf"^padgame: {line}$", out.output, re.M)]
+    # Snake's start menu, the power key's and Back's: a dead power key
+    # leaves two
+    menus = len(re.findall(r"^padgame: menu$", out.output, re.M))
+    if menus < 3:
+        out.problems.append(f"{menus} menus with the pad off, not 3: the power key?")
     run = re.escape(f"run {PAD_ROCK}")
     rc = re.search(rf"^{run}: rc (-?\d+)$", out.output, re.M)
     if not rc:

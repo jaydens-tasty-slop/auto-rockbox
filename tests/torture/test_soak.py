@@ -408,9 +408,9 @@ def test_pad() -> None:
     held, the menu with the pad off and back, PLUGIN_OK; a build without
     pad games skips"""
     rock = "/.rockbox/rocks/games/padsnake.rock"
-    walk = ("padgame: on 244\npadgame: held 002\npadgame: held 000\n"
-            "padgame: held 004\npadgame: held 001\npadgame: held 008\n"
-            "padgame: held 010\npadgame: held 100\npadgame: menu\n"
+    walk = ("padgame: on 244\npadgame: menu\npadgame: back\npadgame: held 002\n"
+            "padgame: held 000\npadgame: held 004\npadgame: held 001\n"
+            "padgame: held 008\npadgame: held 010\npadgame: held 100\npadgame: menu\n"
             "padgame: back\npadgame: menu\npadgame: back\npadgame: off\n")
 
     def walked(log: str) -> tuple[Outcome, LogPlayer]:
@@ -424,6 +424,9 @@ def test_pad() -> None:
         0].problems == ['no "padgame: held 004"']
     assert walked(f"run {rock}\n{walk.replace('on 244', 'of 244')}run {rock}: rc 0\n")[
         0].problems == ["the pad did not come on"]
+    dead = walk.replace("padgame: held 100\npadgame: menu\npadgame: back\n", "")
+    assert walked(f"run {rock}\n{dead}run {rock}: rc 0\n")[0].problems == [
+        'no "padgame: held 100"', "2 menus with the pad off, not 3: the power key?"]
     assert walked(f"run {rock}\n{walk}")[0].problems == ["Snake did not return"]
     assert walked(f"run {rock}\n{walk}run {rock}: rc 1\n")[0].problems == [
         "Snake returned 1, not PLUGIN_OK"]
