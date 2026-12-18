@@ -69,6 +69,7 @@ class Yp3T28mTorture(Yp3Torture):
     # the stroke in from the left (keys()), in Now Playing too
     wps_back_key: ClassVar[str] = ""
     power_key: ClassVar[str] = "B"
+    locked_key: ClassVar[str] = "v"     # Vol-: the board has no Up or Down
     # The vanilla build's Back, without the stroke: a tap on the list's
     # title, under the status bar (apps/gui/bitmap/list.c: ACTION_STD_CANCEL),
     # which on Now Playing is in its skin's top strip, Browse
