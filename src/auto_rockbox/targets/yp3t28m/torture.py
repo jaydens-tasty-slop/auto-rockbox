@@ -63,6 +63,10 @@ class Yp3T28mTorture(Yp3Torture):
     home_swipe: ClassVar[str] = Ts28Torture.home_swipe
     back_swipe: ClassVar[str] = Ts28Torture.back_swipe
     pull_swipe: ClassVar[str] = Ts28Torture.pull_swipe
+    # A plugin's touch exits, after the keys': the TS28's (the same keypad,
+    # key map and panel): the puzzles' pause cell, the Back stroke, and Back
+    # held into a menu with a confirm (microcity)
+    touch_exits: ClassVar[tuple[str, ...]] = Ts28Torture.touch_exits
     # Power is the one key and sends BUTTON_BACK: a plugin reads it as its
     # Back, but in the core's screens its tap locks with the screen out
     # (POWER_LOCK, keymap-ts28.c; held, Home, then power-off). There Back is
