@@ -68,6 +68,11 @@ arb yp3 torture build/yp3/rockbox.elf build/torture-RUN --until 07:00 --seed 3
   `--expect '^nor: 85 60 15 -> quad 54\.9 MHz$'`. Each boot in a step's
   log must have it (boots counted by `Target.boot_line`), so a fallback
   after a reset fails the step.
+- A storage driver's error path gets `sd-recovery` (`--only sd-recovery`):
+  the dev build exports a word `dev_sd_fault` (bits 7:0 transfers to fail,
+  given up under way; bit 8 reads on a 1-bit host bus; bit 9 writes only),
+  and the step pokes it before an sdtest. Errors the controller never
+  raises on a good card are found only this way.
 - **Card media comes from arb.** `arb media-tone DIR` writes the test tone
   (the `[media] tone` WAV every set is encoded from, and the MP3 the soak
   and dev runs play). Torture plays `/codectest` (one clip per codec, from

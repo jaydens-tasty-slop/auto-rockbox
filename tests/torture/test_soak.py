@@ -26,8 +26,8 @@ from auto_rockbox.targets.yp3 import Yp3
 from auto_rockbox.workspace import Workspace
 
 RETURN = "dev return: on time"
-GENERIC = {"boot", "crash", "poweroff", "sdtest", "fsck", "tone", "games", "clock", "usb-hash",
-           "udelay", "backlight", "keys"}
+GENERIC = {"boot", "crash", "poweroff", "sdtest", "sd-recovery", "fsck", "tone", "games", "clock",
+           "usb-hash", "udelay", "backlight", "keys"}
 
 
 class LogPlayer(Target):
@@ -84,8 +84,9 @@ def test_registered() -> None:
                                     "failsafe": "needs failsafe"}
     ts17 = engine.scenarios_for(SoakSuite(Ts17(ws), Path("x.elf"), shots=False))
     assert ({n for n, s in ts17.items() if s.targets is None}
-            == {"crash", "sdtest", "fsck", "games", "clock", "usb-hash", "udelay", "backlight",
-                "keys", "mic-record", "fm-scan", "fm-station", "fm-record", "recovery"})
+            == {"crash", "sdtest", "sd-recovery", "fsck", "games", "clock", "usb-hash", "udelay",
+                "backlight", "keys", "mic-record", "fm-scan", "fm-station", "fm-record",
+                "recovery"})
     assert all(ts17[n].targets == {"ts17"} for n in ("boot", "tone", "poweroff"))
 
 

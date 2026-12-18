@@ -249,6 +249,54 @@ def sdtest(step: StepContext) -> Outcome:
     return out
 
 
+def sd_recovery_problems(log: str, addr: int, recoverable: bool) -> list[str]:
+    """Judge sd-recovery's log, pass by pass (a pass starts at its poke; a
+    build with USB serial runs `sh=` twice): every pass used its faults up
+    (the counter peeks 0), and its sdtests all passed, or with faults the
+    driver can't get past, its last one (the request after them)"""
+    probs: list[str] = []
+    passes = re.split(rf"^poke {addr:08x} = .*$", log, flags=re.M)[1:]
+    if not passes:
+        return ["no fault injected (no poke in the log)"]
+    peek = re.compile(rf"^{addr:08x}: ([0-9a-f]{{8}})", re.M)
+    for n, text in enumerate(passes, 1):
+        left = peek.findall(text)
+        if not left:
+            probs.append(f"pass {n}: no peek of the fault counter")
+        elif int(left[0], 16) & 0xff:
+            probs.append(f"pass {n}: {int(left[0], 16) & 0xff} injected faults never fired")
+        results = SDTEST.findall(text)
+        if not results:
+            probs.append(f"pass {n}: no sdtest result")
+            continue
+        judged = results if recoverable else results[-1:]
+        if any(r != "0" for r in judged):
+            probs.append(f"pass {n}: sdtest errors {', '.join(judged)}")
+    return probs
+
+
+@scenario("sd-recovery", suite="soak", area="storage", weight=1)
+def sd_recovery(step: StepContext) -> Outcome:
+    """SD transfers that fail, injected through a dev build's dev_sd_fault
+    (bits 7:0 transfers to fail; bit 8: reads on a 1-bit host bus, for the
+    controller to catch; bit 9: writes only): one or two are retried with
+    the data verified; three 1-bit reads fail their request, and the next
+    one works. The counter must reach 0, so the faults really fired"""
+    image = suite(step).image
+    sym = Elf(image).symbols.get("dev_sd_fault") if image.suffix == ".elf" else None
+    if sym is None:
+        return Outcome(note="skipped: the build has no dev_sd_fault", skipped=True)
+    addr = sym[0]
+    value = step.rng.choice([1, 2, 0x201, 0x202, 0x101, 0x102, 0x103])
+    tests = "sdtest 256 16" if value != 0x103 else "sdtest 256 16;sdtest 256 16"
+    sh = f"poke {addr:08x} {value:x};{tests};peek {addr:08x}"
+    out = boot(step, 60, settings={"sh": sh}, allow=("sd fault",)).outcome
+    out.note = f"dev_sd_fault {value:#x}"
+    if not out.lost:
+        out.problems += sd_recovery_problems(out.output, addr, value & 0xff < 3)
+    return out
+
+
 @scenario("fsck", suite="soak", area="storage", weight=1, needs={"storage"})
 def fsck(step: StepContext) -> Outcome:
     """The card on this PC as USB mass storage: a clean filesystem check
