@@ -26,7 +26,8 @@ SHARED = {"codecs", "decode", "linein", "video", "mpeg", "codecmix", "shuffle", 
           "usbconfig", "heapfloor",
           "pluginsweep", "themesweep", "linein-hour", "codectest", "endseek",
           "menus", "monkey", "dbdeep", "recui", "fmui", "crawl", "volume",
-          "lcdfill", "hang", "dac", "rtc", "rockgpt", "backonce", "backdeep"}
+          "lcdfill", "hang", "dac", "rtc", "rockgpt", "backonce", "backdeep",
+          "albumart", "backdrop", "scale", "scalestop", "rfascale", "bigdir"}
 NOT_TS17 = {"sleep", "fm"}      # the YP3's LCD gate read and its own FM commands
 LARK = SHARED | {"fm-hour", "wake"}  # FM_MONITOR: the Lark dev layer's fmmon; ALARM_WAKE
 BT = {"bt-onoff", "bt-pcdisc", "bt-pcpower", "bt-avrcp", "bt-churn", "bt-rate", "bt-disturb",
