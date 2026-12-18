@@ -84,7 +84,9 @@ def test_stress_limits() -> None:
     with the settings files; the YP3 plays the whole set"""
     s = _suite()
     assert s.stress_playlist == "/yp3dev/stress.m3u8"
-    tracks = s.card_files()[s.stress_playlist].splitlines()
+    playlist = s.card_files()[s.stress_playlist]
+    assert isinstance(playlist, str)
+    tracks = playlist.splitlines()
     left_out = {n for n, _, _ in media.STRESS} - {t.removeprefix("/stress/") for t in tracks}
     assert {re.sub(r"_.*", "", n) for n in left_out} == {"aac", "opus", "vorbis", "speex"}
     assert len(tracks) == len(media.STRESS) - len(left_out) and all(

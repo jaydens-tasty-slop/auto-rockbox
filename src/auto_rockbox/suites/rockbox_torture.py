@@ -111,6 +111,7 @@ from __future__ import annotations
 
 import calendar
 import dataclasses
+import functools
 import io
 import itertools
 import json
@@ -222,12 +223,16 @@ HEAVY_PLAY_S = 4                # themesweep: a heavy codec's start, then health
 # backdrop: an image backdrop the run puts on the card, for a build whose
 # backdrops give their memory back to the playback block (skin_backdrops.c
 # HAVE_BACKDROP_YIELD): one colour no screen draws, exact in RGB565 (Rockbox
-# dithers one that is not), under the built-in skins (BDROP_CFG)
+# dithers one that is not), under the built-in status bar and a Now Playing
+# skin that shows it (BDROP_CFG): the built-in Now Playing has no backdrop
+# (backdrop id -1, YP4 12/17), a loaded skin the setting's ("-")
 BACKDROP_YIELD_SYMBOL = "skin_backdrops_yieldable"
 BDROP_BMP = "t_bdrop.bmp"
 BDROP_CFG = "t_bdrop.cfg"
+BDROP_WPS = {f"{WPS_DIR}/t_bdrop.wps": "%X(-)\n%s%pc / %pt\n"}
 BDROP_RGB = (0x60, 0x20, 0x98)
 BDROP_SHOWN = 0.25              # of the screen's pixels in its colour: it shows
+BDROP_GONE = 0.02               # and at most this once given back: no old pixels left
 BDROP_SHOTS = 3                 # screenshots a second apart: a reload waits for a render
 # MP3 first, the backdrop beside its block; each codec that borrows a block
 # (Vorbis, Opus, WMA: TARGET_CODEC_EXTRA_SIZE; HE-AAC too, not in the
@@ -236,6 +241,30 @@ BDROP_SHOTS = 3                 # screenshots a second apart: a reload waits for
 BDROP_CODECS = ("mp3_320.mp3", "vorbis_q10.ogg", "mp3_320.mp3", "opus_510.opus",
                 "wma_320.wma", "aac_320.m4a", "vorbis_q10.ogg", "flac_16_44.flac")
 BDROP_LENDERS = (".ogg", ".opus", ".wma")
+BDROP_MENU_PLAYS = 2            # the first plays shot over the menu, the rest over Now Playing
+# Album art (albumart, HAVE_ALBUMART): covered tracks played as one
+# playlist, so that each cover after the first loads while its track
+# buffers behind the playing one, as in normal play: two by embedded
+# pictures (ID3 APIC), the second a large source (decoded at the smallest
+# IDCT scale), one by its folder's cover.jpg, last a Vorbis track (a codec
+# that borrows a block) under that folder's cover. Each is one colour, its
+# Now Playing box (AA_CFG) checked for it. Silence: a jack may feed someone.
+ALBUMART_SYMBOL = "playback_current_aa_hid"
+AA_DIR = "aa"
+AA_CFG = "t_aa.cfg"
+AA_WPS = f"{WPS_DIR}/t_aa.wps"
+AA_PLAYLIST = "aa.m3u8"
+AA_TRACK_S = 60                 # longer than a 240x296 screenshot (~48 s)
+AA_TRACKS: tuple[tuple[str, tuple[int, int, int] | None, int], ...] = (
+    # (path under AA_DIR, embedded cover's colour or None, its size)
+    ("emb/1.mp3", (0xc0, 0x30, 0x30), 600),
+    ("emb/2.mp3", (0x30, 0xa0, 0x40), 1600),
+    ("folder/3.mp3", None, 0),
+    ("folder/4.ogg", None, 0))
+AA_FOLDER_RGB = (0x30, 0x50, 0xc0)       # folder/cover.jpg
+AA_FOLDER_SIZE = 500
+AA_SHOWN = 0.9                  # of the box's middle within AA_TOLERANCE: the cover shows
+AA_TOLERANCE = 24               # JPEG, then RGB565 dithering
 CODECTEST = f"/{media.CODECTEST_DIR}"            # `arb media-codectest`
 CODEC_EXT = re.compile(r"\.(mp3|flac|m4a|tta|aiff|au|wav|wv|ac3|spx|ape|ogg|opus)$")
 PROBE = f"{CODECTEST}/flac_16_44.flac"          # an SD codec: are the modules this build's?
@@ -691,6 +720,65 @@ def backdrop_share(im: Image.Image) -> float:
     """The share of IM's pixels in the backdrop's colour, at RGB565's precision"""
     px = np.asarray(im.convert("RGB"), dtype=np.int16)
     return float((np.abs(px - np.array(BDROP_RGB, dtype=np.int16)) <= 8).all(axis=2).mean())
+
+
+def aa_box(lcd: Lcd) -> tuple[int, int, int]:
+    """The albumart skin's cover box: its left, top and side"""
+    side = min(lcd.width, lcd.height) // 2
+    return (lcd.width - side) // 2, lcd.height // 10, side
+
+
+def aa_wps(lcd: Lcd) -> str:
+    """The albumart scenario's Now Playing: the cover in aa_box, the time"""
+    x, y, side = aa_box(lcd)
+    return (f"%wd\n%V({x},{y},{side},{side},-)\n%Cl(0,0,{side},{side},c,c)\n%Cd\n"
+            f"%V(0,{y + side + 4},-,-,-)\n%s%pc / %pt\n")
+
+
+def aa_jpeg(rgb: tuple[int, int, int], side: int) -> bytes:
+    """A baseline JPEG cover, SIDE pixels square, in one colour"""
+    buf = io.BytesIO()
+    Image.new("RGB", (side, side), rgb).save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
+def id3_cover(jpeg: bytes, title: str) -> bytes:
+    """An ID3v2.3 tag with TITLE and JPEG as its front cover (APIC)"""
+    def frame(fid: bytes, body: bytes) -> bytes:
+        return fid + len(body).to_bytes(4, "big") + b"\0\0" + body
+    frames = (frame(b"TIT2", b"\0" + title.encode()) +
+              frame(b"APIC", b"\0image/jpeg\0\x03\0" + jpeg))
+    size = bytes((len(frames) >> shift) & 0x7f for shift in (21, 14, 7, 0))
+    return b"ID3\x03\0\0" + size + frames
+
+
+@functools.cache
+def aa_media() -> dict[str, bytes]:
+    """The albumart scenario's files under AA_DIR: AA_TRACKS (AA_TRACK_S of
+    silence), their embedded covers, the folder's cover.jpg"""
+    files = {"folder/cover.jpg": aa_jpeg(AA_FOLDER_RGB, AA_FOLDER_SIZE)}
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, rgb, side in AA_TRACKS:
+            out = Path(tmp) / PurePosixPath(name).name
+            codec = (["-c:a", "libvorbis", "-q:a", "2"] if out.suffix == ".ogg" else
+                     ["-c:a", "libmp3lame", "-b:a", "32k", "-id3v2_version", "0",
+                      "-write_id3v1", "0", "-write_xing", "0"])
+            subprocess.run([*media.FFMPEG, "-f", "lavfi", "-i",
+                            f"anullsrc=r=22050:cl=mono:d={AA_TRACK_S}",
+                            "-map_metadata", "-1", *codec, str(out)], check=True)
+            data = out.read_bytes()
+            if rgb:
+                data = id3_cover(aa_jpeg(rgb, side), PurePosixPath(name).stem) + data
+            files[name] = data
+    return files
+
+
+def aa_share(im: Image.Image, lcd: Lcd, rgb: tuple[int, int, int]) -> float:
+    """The share of the cover box's middle (its inner three fifths) in RGB"""
+    x, y, side = aa_box(lcd)
+    m = side // 5
+    px = np.asarray(im.convert("RGB"), dtype=np.int16)[y + m:y + side - m, x + m:x + side - m]
+    return float((np.abs(px - np.array(rgb, dtype=np.int16)) <= AA_TOLERANCE).all(axis=2).mean())
 
 
 def image_has(image: Path, symbol: str) -> bool:
@@ -1226,9 +1314,21 @@ class RockboxTorture(TortureSuite):
             files["t_default.cfg"] += "bluetooth: on\n"
         files["t_nobar.cfg"] += f"sbs: {next(iter(FILL_SBS))}\n"
         if self.backdrop_yield:
-            files[BDROP_CFG] = (f"wps: -\nsbs: -\nbackdrop: {self.card_path(BDROP_BMP)}\n"
-                                "background color: 000000\n")
+            # lit throughout: a sleeping LCD keeps its last frame, and Now
+            # Playing skips its updates, so a shot read the screen before a
+            # track change (yp4-bdy-listen2: the menu, "Resume Playback")
+            files[BDROP_CFG] = (f"wps: {next(iter(BDROP_WPS))}\nsbs: -\n"
+                                f"backdrop: {self.card_path(BDROP_BMP)}\n"
+                                "background color: 000000\n" + CFGS["t_lit.cfg"])
+        if self.albumart:
+            files[AA_CFG] = (f"wps: {AA_WPS}\nsbs: -\nbackdrop: -\n"
+                             "album art: prefer embedded\n" + CFGS["t_lit.cfg"])
         return files
+
+    @property
+    def albumart(self) -> bool:
+        """The build shows album art (HAVE_ALBUMART: albumart)"""
+        return image_has(self.image, ALBUMART_SYMBOL)
 
     @property
     def backdrop_yield(self) -> bool:
@@ -1238,12 +1338,20 @@ class RockboxTorture(TortureSuite):
     def card_files(self) -> dict[str, str | bytes]:
         """Every file the run puts on the card, by card path: cfgs() in
         card_dir, the lcdfill skin in WPS_DIR, with stress_limits the stress
-        playlist without them, with backdrop_yield the backdrop's image"""
+        playlist without them, with backdrop_yield the backdrop's image and
+        its Now Playing skin"""
         files: dict[str, str | bytes] = {self.card_path(name): text
                                          for name, text in self.cfgs().items()}
         files |= FILL_SBS
         if self.backdrop_yield:
             files[self.card_path(BDROP_BMP)] = bdrop_bmp(self.target.lcd)
+            files |= BDROP_WPS
+        if self.albumart:
+            files[AA_WPS] = aa_wps(self.target.lcd)
+            files |= {self.card_path(f"{AA_DIR}/{name}"): data
+                      for name, data in aa_media().items()}
+            files[self.card_path(f"{AA_DIR}/{AA_PLAYLIST}")] = "".join(
+                f"{name}\n" for name, _, _ in AA_TRACKS)
         if self.stress_limits:
             files[self.stress_playlist] = "".join(
                 f"{STRESS}/{name}\n" for name, _, _ in media.STRESS
@@ -3567,9 +3675,11 @@ def backdrop(t: RockboxTorture) -> str:
     """An image backdrop (BDROP_CFG) over codecs that borrow a block of the
     playback block and ones that do not (BDROP_CODECS), on a build whose
     backdrops give their memory back to such a block (backdrop_yield): each
-    must play (no "not enough memory"), the backdrop gone beside a lender,
-    back beside the others after one and after the stop, as the
-    framebuffer shows it (backdrop_share). A failed check keeps its shot."""
+    must play (no "not enough memory"), the backdrop gone beside a lender
+    (none of its pixels left, over the menu and over Now Playing), back
+    beside the others after one and after the stop, as the framebuffer
+    shows it (backdrop_share). Each track repeats: a shot of the YP4's
+    screen takes longer than a clip, whose end would leave Now Playing."""
     if not t.backdrop_yield:
         return t.skip(f"the build's backdrops do not give way (no {BACKDROP_YIELD_SYMBOL})")
     if missing := sorted(set(BDROP_CODECS) - set(ls_entries(t.sh(f"ls {CODECTEST}")))):
@@ -3582,25 +3692,31 @@ def backdrop(t: RockboxTorture) -> str:
     if not ok:
         t.fail(f"the backdrop did not show over the menu: {share}")
     else:
-        for i, f in enumerate(BDROP_CODECS):
-            t.sh(f"play {CODECTEST}/{f}")
-            if i == 0:
-                t.sh("wps")
-            time.sleep(HEAVY_PLAY_S)
-            s = t.health()
-            heap = f"free {s.num('free')}, playback buffer {s.num('abuf')}"
-            refused = any(HEAP_REFUSED.search(text) for _, text in t.msgs())
-            if refused or s.num("audio") != AUDIO_PLAYING:
-                why = "refused" if refused else "not playing"
-                t.fail(f"{f} beside the backdrop: {why} ({heap})")
-                break
-            lender = f.endswith(BDROP_LENDERS)
-            ok, share = backdrop_check(t, f"{i}-{PurePosixPath(f).stem}", not lender)
-            notes.append(f"{PurePosixPath(f).stem} {share}")
-            if not ok:
-                t.fail(f"{f}: the backdrop {'stayed beside it' if lender else 'did not come back'}"
-                       f": {share} ({heap})")
-                break
+        t.sh(f"repeat {REPEAT_ONE}")
+        try:
+            for i, f in enumerate(BDROP_CODECS):
+                t.sh(f"play {CODECTEST}/{f}")
+                if i >= BDROP_MENU_PLAYS:
+                    t.sh("wps")
+                time.sleep(HEAVY_PLAY_S)
+                s = t.health()
+                heap = f"free {s.num('free')}, playback buffer {s.num('abuf')}"
+                refused = any(HEAP_REFUSED.search(text) for _, text in t.msgs())
+                if refused or s.num("audio") != AUDIO_PLAYING:
+                    why = "refused" if refused else "not playing"
+                    t.fail(f"{f} beside the backdrop: {why} ({heap})")
+                    break
+                lender = f.endswith(BDROP_LENDERS)
+                where = "menu" if i < BDROP_MENU_PLAYS else "wps"
+                ok, share = backdrop_check(t, f"{i}-{PurePosixPath(f).stem}", not lender)
+                notes.append(f"{PurePosixPath(f).stem} ({where}) {share}")
+                if not ok:
+                    t.fail(f"{f} ({where}): the backdrop "
+                           f"{'stayed beside it' if lender else 'did not come back'}"
+                           f": {share} ({heap})")
+                    break
+        finally:
+            t.sh("repeat 0")
         t.sh("stop")
         time.sleep(2)
         ok, share = backdrop_check(t, "stopped", True)
@@ -3609,6 +3725,8 @@ def backdrop(t: RockboxTorture) -> str:
             t.fail(f"the backdrop did not come back after the stop: {share}")
     t.check_health(h)
     t.sh(f"cfg {t.card_path('t_default.cfg')}")
+    time.sleep(4)
+    t.sh(f"cfg {t.card_path('t_wake.cfg')}")
     return "; ".join(notes)
 
 
@@ -3624,11 +3742,63 @@ def backdrop_check(t: RockboxTorture, what: str, shown: bool) -> tuple[bool, str
         except ArbError as e:
             return False, f"no screenshot: {e}"
         share = backdrop_share(im)
-        if ok := (share >= BDROP_SHOWN) == shown:
+        if ok := share >= BDROP_SHOWN if shown else share <= BDROP_GONE:
             break
     png = t.step_file(what, ".png")
     fb.scaled(im).save(png)
     return ok, f"{share:.0%}" if ok else f"{share:.0%} ({png.name})"
+
+
+@rockbox_scenario("albumart", area="ui", weight=2)
+def albumart(t: RockboxTorture) -> str:
+    """Album art over the AA_TRACKS playlist in AA_CFG's skin: each track's
+    cover shows in its box (aa_share), embedded, from a large source, from
+    the folder, beside a codec that borrows a block; each track plays (no
+    "not enough memory"); the heap beside each, for themes' budgets."""
+    if not t.albumart:
+        return t.skip(f"the build has no album art (no {ALBUMART_SYMBOL})")
+    t.sh(f"cfg {t.card_path(AA_CFG)}")
+    time.sleep(4)
+    h = t.health()
+    notes = []
+    t.sh(f"playlist {t.card_path(f'{AA_DIR}/{AA_PLAYLIST}')}")
+    t.sh("wps")
+    try:
+        for name, rgb, _ in AA_TRACKS:
+            path = t.card_path(f"{AA_DIR}/{name}")
+            deadline = time.time() + AA_TRACK_S + 30
+            while (s := t.playing()).path != path:
+                if time.time() > deadline or s.audio == 0:
+                    t.fail(f"{name} never played (playing {s.path})")
+                    return "; ".join(notes)
+                time.sleep(2)
+            time.sleep(3)
+            s = t.health()
+            heap = f"free {s.num('free')}, playback buffer {s.num('abuf')}"
+            if any(HEAP_REFUSED.search(text) for _, text in t.msgs()):
+                t.fail(f"{name} beside its cover: refused ({heap})")
+                break
+            want = rgb or AA_FOLDER_RGB
+            try:
+                im, _ = screenshot(lambda line: t.reply(line, 60), t.target.lcd)
+            except ArbError as e:
+                t.fail(f"{name}: no screenshot: {e}")
+                break
+            share = aa_share(im, t.target.lcd, want)
+            png = t.step_file(PurePosixPath(name).stem, ".png")
+            fb.scaled(im).save(png)
+            notes.append(f"{name} {share:.0%} ({heap})")
+            if share < AA_SHOWN:
+                t.fail(f"{name}: its cover is not in the box: {share:.0%} ({png.name}; {heap})")
+                break
+    finally:
+        t.sh("stop")
+        time.sleep(2)
+        t.check_health(h)
+        t.sh(f"cfg {t.card_path('t_default.cfg')}")
+        time.sleep(4)
+        t.sh(f"cfg {t.card_path('t_wake.cfg')}")
+    return "; ".join(notes)
 
 
 # ---------------------------------------------------------------- UI scenarios
