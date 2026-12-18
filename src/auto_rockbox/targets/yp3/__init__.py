@@ -28,7 +28,7 @@ from ...shell import Shell
 from ...target import Battery, Lcd, RunRequest, Target
 from ...usbport import Port
 from ...workspace import ConfigError, Workspace
-from .image import ImageError, dev_image, lang_kept, parse_push
+from .image import ImageError, dev_image, dev_kept, parse_push
 from .power import guard
 from .retained import RETAINED, Names, annotate_ticks, decode_log
 from .rom import (
@@ -214,10 +214,11 @@ class Yp3(Target):
         return data
 
     @staticmethod
-    def kept(path: Path, blobs: Sequence[tuple[Path, int]]) -> range:
-        """What flashing PATH leaves on the player: a whole image writes
-        everything, an ELF's dev image keeps the language slot"""
-        return lang_kept(blobs) if path.suffix == ".elf" else range(0)
+    def kept(path: Path, blobs: Sequence[tuple[Path, int]]) -> frozenset[int]:
+        """The sectors flashing PATH leaves on the player: a whole image writes
+        everything, an ELF's dev image keeps the board flag and the language
+        slot"""
+        return dev_kept(blobs) if path.suffix == ".elf" else frozenset()
 
     def modules(self, elf: Path) -> list[tuple[Path, str]]:
         """The configured modules built along with ELF, as pushes"""
@@ -306,4 +307,4 @@ def _describe(b: Battery) -> str:
             + (f"; {b.note}" if b.note else ""))
 
 
-from . import checks, commands, torture  # noqa: E402, F401  (they register, and use Yp3)
+from . import checks, commands, flagcheck, torture  # noqa: E402, F401  (they register, and use Yp3)

@@ -20,7 +20,7 @@ import struct
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from enum import IntEnum
 from functools import cached_property
@@ -321,10 +321,10 @@ class Rom:
 
     @hold_signals()
     def flash(self, image: bytes, echo: Callable[[str], None] = print,
-              keep: range = range(0)) -> None:
+              keep: Collection[int] = frozenset()) -> None:
         """Writes the sectors of IMAGE that differ from the flash, inside
-        WRITABLE only and outside KEEP (flash offsets), then checks them all
-        again"""
+        WRITABLE only and outside KEEP (sector offsets), then checks them
+        all again"""
         if len(image) != IMAGE_SIZE:
             raise ValueError(f"a flash image is {IMAGE_SIZE} bytes, not {len(image)}")
         t0 = time.monotonic()

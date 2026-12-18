@@ -27,6 +27,7 @@ from pathlib import Path
 
 from ...elf import Elf
 from ...errors import ArbError
+from .board_flag import BOARD_FLAG
 from .rom import IMAGE_SIZE, SECTOR, WRITABLE
 
 XIP_ALIAS = 0xC00000        # flash offset 0 in the CPU's address space
@@ -144,7 +145,7 @@ def dev_image(elf_path: Path, base: bytes, config: Mapping[str, str], *,
     file, card path) in the sdpush bundle, BLOBS (file, flash offset) and
     the build's XIP codecs written in. RELEASE allows an ELF that is not a
     YP3_DEV build (it never returns to ROM USB by itself). The language
-    slot keeps the base's bytes unless a blob writes it (lang_kept)."""
+    slot keeps the base's bytes unless a blob writes it (dev_kept)."""
     elf = Elf(elf_path)
     if DEV_MARK not in elf.symbols and not release:
         raise ImageError(f"{elf_path}: not a YP3_DEV build, so it never returns to ROM USB "
@@ -172,12 +173,14 @@ def dev_image(elf_path: Path, base: bytes, config: Mapping[str, str], *,
     return bytes(img)
 
 
-def lang_kept(blobs: Sequence[tuple[Path, int]]) -> range:
-    """The flash a dev run leaves as the player has it: the language slot
-    (a language burned there outlives dev runs), unless a blob writes it"""
-    if any(LANG_SLOT <= off < DEV_CONFIG for _, off in blobs):
-        return range(0)
-    return range(LANG_SLOT, DEV_CONFIG)
+def dev_kept(blobs: Sequence[tuple[Path, int]]) -> frozenset[int]:
+    """The sectors a dev run leaves as the player has them: the installer's
+    board flag, and the language slot (a language burned there outlives dev
+    runs) unless a blob writes it"""
+    kept = {BOARD_FLAG}
+    if not any(LANG_SLOT <= off < DEV_CONFIG for _, off in blobs):
+        kept.update(range(LANG_SLOT, DEV_CONFIG, SECTOR))
+    return frozenset(kept)
 
 
 def parse_push(spec: str) -> tuple[Path, str]:

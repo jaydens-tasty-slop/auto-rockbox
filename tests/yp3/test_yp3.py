@@ -24,7 +24,17 @@ from auto_rockbox.elf import Elf, Symbolizer
 from auto_rockbox.run import run
 from auto_rockbox.shell import Reply
 from auto_rockbox.target import RunConfigError
-from auto_rockbox.targets.yp3 import Yp3, Yp3Run, image, power, prof, retained, rom
+from auto_rockbox.targets.yp3 import (
+    Yp3,
+    Yp3Run,
+    board_flag,
+    flagcheck,
+    image,
+    power,
+    prof,
+    retained,
+    rom,
+)
 from auto_rockbox.usbport import Port
 from auto_rockbox.workspace import Workspace
 from tests import Skip
@@ -167,14 +177,58 @@ def test_dev_image_needs_xip_codecs() -> None:
         assert img[image.XIP_CODEC_AREA:image.XIP_CODEC_AREA + 4096] == codecs.read_bytes()
 
 
+def test_board_flag_record() -> None:
+    """the record Rockbox's board_flag() reads (lcd-yp3.c): its CRC is the
+    one Rockbox's ~crc_32r(p, 0x20, ~0) gives for these bytes"""
+    rec = board_flag.record("yp3-a", 0x178418, how=2)
+    assert rec.hex() == ("52534c50464c4147" "0100" "02" "00" "18841700"
+                         "7970332d610000000000000000000000" "c970265f")
+    sector = board_flag.sector(rec)
+    assert len(sector) == board_flag.SECTOR and sector[board_flag.SIZE:] == b"\xff" * (
+        board_flag.SECTOR - board_flag.SIZE)
+    flag = board_flag.parse(sector)
+    assert flag == board_flag.Flag(1, 2, 0x178418, "yp3-a", True)
+    assert "ignored" not in flag.describe(0x178418)
+    assert "ignored" in flag.describe(0x192b18)
+    bad = board_flag.parse(board_flag.sector(board_flag.record("yp3", 1, bad_crc=True)))
+    assert bad is not None and not bad.crc_ok
+    other = board_flag.parse(board_flag.sector(board_flag.record("yp3-t28m", 1)))
+    assert other is not None and "ignored" in other.describe(1)
+    assert board_flag.parse(board_flag.sector(None)) is None
+    assert rom.WRITABLE[0] <= board_flag.BOARD_FLAG < rom.WRITABLE[1]
+    try:
+        board_flag.record("a" * 17, 0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a 17-character id was packed")
+
+
+def test_board_flag_log() -> None:
+    """the scenario reads the last boot's board line and the ignored flag
+    before it"""
+    log = ("board: YP3-A (no flag, stock firmware 178418, boot header 400, key ladder ff5, "
+           "TE edges 2)\n"
+           "board flag ignored: FIRM length (version 1, FIRM length 179418, id yp3)\n"
+           "board: YP3-A (no flag, stock firmware 178418, boot header 400, key ladder ff5, "
+           "TE edges 2)\n")
+    assert flagcheck._seen(log) == ("YP3-A", False, "FIRM length")
+    assert flagcheck._seen(log.splitlines()[0]) == ("YP3-A", False, "")
+    assert flagcheck._seen("board: YP3-V (flag, stock firmware 178418, boot header 400, "
+                           "key ladder 000, TE edges 0)") == ("YP3-V", True, "")
+    assert flagcheck._seen("nothing") is None
+    assert list(flagcheck.NAMES) == list(board_flag.IDS)
+
+
 def test_language_slot() -> None:
     """dev runs keep the language slot (the base's bytes in the image, its
     sectors left alone) unless a blob writes a slot there; the bundle ends
     before it"""
     assert image.DEV_BUNDLE < image.LANG_SLOT < image.DEV_CONFIG
-    assert image.lang_kept([]) == range(image.LANG_SLOT, image.DEV_CONFIG)
-    assert image.lang_kept([(Path("s"), image.LANG_SLOT)]) == range(0)
-    assert Yp3.kept(Path("x.bin"), []) == range(0)
+    lang = set(range(image.LANG_SLOT, image.DEV_CONFIG, image.SECTOR))
+    assert image.dev_kept([]) == lang | {board_flag.BOARD_FLAG}
+    assert image.dev_kept([(Path("s"), image.LANG_SLOT)]) == {board_flag.BOARD_FLAG}
+    assert Yp3.kept(Path("x.bin"), []) == frozenset()
     try:
         image.sdpush_bundle([("/big", bytes(image.LANG_SLOT - image.DEV_BUNDLE))])
     except image.ImageError:

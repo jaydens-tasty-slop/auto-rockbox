@@ -16,7 +16,7 @@ from ...elf import Elf
 from ...registry import Context, arg, command
 from ...run import parse_settings, report, run
 from ...shell import NoShell
-from . import BOARDS, Yp3, Yp3Run, prof
+from . import BOARDS, Yp3, Yp3Run, board_flag, prof
 from .image import ImageError, parse_blob, parse_push
 from .power import ChargeLog
 from .retained import decode_fault, decode_threads, trace_names
@@ -195,6 +195,35 @@ def read_flash(ctx: Context, args: Namespace) -> int:
 def read_ram(ctx: Context, args: Namespace) -> int:
     with _yp3(ctx).session() as rom:
         args.out.write_bytes(rom.read_ram(args.addr, args.length))
+    return 0
+
+
+@command("board-flag", help="show, set or clear the installer's board flag (flash 0x1FB000)",
+         target=YP3,
+         args=[arg("action", choices=("show", "set", "clear")),
+               arg("board", nargs="?", help="for set: yp3, yp3-s, yp3-a or yp3-v"),
+               arg("--how", type=int, default=4,
+                   help="for set: 1 known stock build, 2 key test, 3 GUI pick without a "
+                        "test, 4 named on the CLI (default)"),
+               arg("--firm-length", type=num,
+                   help="for set: this FIRM length instead of the table's (a stale flag)"),
+               arg("--version", type=int, default=board_flag.VERSION,
+                   help="for set: another record version"),
+               arg("--bad-crc", action="store_true", help="for set: a wrong CRC")])
+def board_flag_command(ctx: Context, args: Namespace) -> int:
+    if args.action == "set" and not args.board:
+        print("board-flag set: name the board", file=sys.stderr)
+        return 2
+    with _yp3(ctx).session() as rom:
+        length = board_flag.table_firm_length(rom)
+        if args.action != "show":
+            rec = None if args.action == "clear" else board_flag.record(
+                args.board, length if args.firm_length is None else args.firm_length,
+                args.how, args.version, args.bad_crc)
+            board_flag.write(rom, board_flag.sector(rec))
+        flag = board_flag.parse(rom.read_flash(board_flag.BOARD_FLAG, 64))
+    print(f"partition table FIRM length: {length:#x}")
+    print(f"board flag: {flag.describe(length) if flag else 'none'}")
     return 0
 
 
