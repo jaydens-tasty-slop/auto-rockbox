@@ -126,7 +126,10 @@ def test_gestures_need_the_enhanced_elf() -> None:
             assert seen.call_args.args == (elf, tt.GESTURE_SYMBOL)
             names = set(engine.scenarios_for(s))
             assert (set(GESTURE_WEIGHTS) <= names) is has
-            assert (set(rt.GESTURE_CFGS) <= set(s.cfgs())) is has
+            # cfgs() reads the image for the backdrop yield too: this one is
+            # empty, not an ELF
+            with mock.patch.object(rt, "image_has", return_value=False):
+                assert (set(rt.GESTURE_CFGS) <= set(s.cfgs())) is has
             assert {"codecs", "backonce", "heapfloor"} <= names
     assert tt.GESTURE_SYMBOL == "transition_edge_swipe"
     assert rt.TOUCH_GESTURES in _suite("x.bin").features
