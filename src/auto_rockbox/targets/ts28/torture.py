@@ -46,6 +46,11 @@ class Ts28Torture(Ts17Torture):
     # dd93f578)
     features = Ts17Torture.features | {AMP, ALARM_WAKE, HOME_ANYWHERE, TOUCH_GESTURES, POWER_LOCK}
     power_key: ClassVar[str] = "P"
+    # Plugins start in grid mode (apps/plugin.c: TOUCHSCREEN_BUTTON): a tap
+    # in the top-left cell is BUTTON_TOPLEFT, the SGT puzzles' pause
+    # (lib/keymaps.h BTN_PAUSE), whose menu Up wraps to its last item, Quit
+    # (sweep1217c: 16 of 37 puzzles had no way out by keys)
+    touch_exits: ClassVar[tuple[str, ...]] = ("@40:50 800 U S",)
     locked_key: ClassVar[str] = "v"     # Vol-, as on the T28M where the lock stuck lit
     # The swipes as key-script drags (150 ms, ~1300-1400 px/s), each starting
     # in its edge's zone (apps/gui/transition.c: the scroll threshold, 16 px

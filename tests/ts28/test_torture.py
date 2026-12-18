@@ -82,6 +82,17 @@ def test_ts28_swipes() -> None:
     assert s.player_keys(s.wps_back_key, playing=True) == s.wps_back_key == "B"
 
 
+def test_ts28_touch_exits() -> None:
+    """The plugin exits by touch are scripts the TS28 takes, the tap in the
+    grid's top-left cell (BUTTON_TOPLEFT, a 3x3 grid over the panel)"""
+    s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))
+    lcd = s.target.lcd
+    for script in s.touch_exits:
+        keys.check_script(s.player_keys(script), Ts28.key_letters, panel=(lcd.width, lcd.height))
+    x, y = map(int, re.findall(r"@(\d+):(\d+)", s.touch_exits[0])[0])
+    assert x < lcd.width // 3 and y < lcd.height // 3
+
+
 def test_ts28_amp_read() -> None:
     """amp_on: GPIO54's output level, bit 22 of the second bank's"""
     s = Ts28Torture(Ts28(Workspace(Path("/nonexistent"))), Path("x.elf"))

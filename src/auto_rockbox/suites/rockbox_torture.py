@@ -1120,6 +1120,7 @@ class RockboxTorture(TortureSuite):
     wps_back_key: ClassVar[str] = ""    # ...and the key that leaves it as Back (player keys)
     power_key: ClassVar[str] = ""       # POWER_LOCK: the Power key (player keys)
     locked_key: ClassVar[str] = ""      # ...and a key pressed while locked (each player's own)
+    touch_exits: ClassVar[tuple[str, ...]] = ()     # plugin exits by touch, after PLUGIN_EXITS
     lcd_dpi: ClassVar[int | None] = None    # the build's LCD_DPI (flick: the coast's floor)
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:
@@ -1763,10 +1764,11 @@ class RockboxTorture(TortureSuite):
         (random keys left an Arduboy game in its Settings, where the pause
         exits only picked options; a later exit's Select resumed the game,
         which the pause exit then left: TS17 sweep, amazeab, ardubloxx). The
-        Video Player's own exit first, when it runs."""
+        Video Player's own exit first, when it runs; a touch player's own
+        (touch_exits) last."""
         if self.leave_video_player():
             return True
-        for script in PLUGIN_EXITS * 2:
+        for script in [*PLUGIN_EXITS, *self.touch_exits] * 2:
             if not self.plugin_keys(script.split()):
                 return True
         return not self.in_plugin()
