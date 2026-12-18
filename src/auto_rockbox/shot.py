@@ -2,7 +2,7 @@
 `shot` prints the framebuffer as rows `fb Y HEX` (each pixel's RGB565 value,
 high digit first, whatever byte order the LCD keeps in memory: the TS17's
 shots read as byte-swapped while they were taken for memory bytes), and
-`shot Y0 Y1` prints rows Y0..Y1 again. The serial link loses
+`shot Y0 Y1` prints rows Y0..Y1 only. The serial link loses
 a chunk now and then when this PC is slow to read, so missing rows are
 fetched again.
 
@@ -24,6 +24,12 @@ from .shell import Reply
 from .target import Lcd
 
 Send = Callable[[str], Reply]      # one shell command line, its reply
+
+# Rows one `shot` asks for: the shell paces its rows a tick apart per 128
+# bytes, and a plugin that never sleeps stretches each tick to its next
+# yield (microcity on the TS28: ~4 rows a second, 320 past a reply's 60 s,
+# sweep1217d's two "hangs"). 64 stay well inside it.
+SHOT_ROWS = 64
 
 
 class ShotError(ArbError):
@@ -58,10 +64,11 @@ def screenshot(send: Send, lcd: Lcd, rounds: int = 3) -> tuple[Image, list[int]]
     def row(y: int) -> bytes | None:
         return next((r for r in rows.get(y, []) if len(r) == width), None)
 
-    reply = send("shot")
-    if not reply.ok:
-        raise ShotError("shot failed: " + " / ".join(reply.lines[-5:]))
-    parse_rows(reply.lines, rows)
+    for a in range(0, lcd.height, SHOT_ROWS):
+        reply = send(f"shot {a} {min(a + SHOT_ROWS, lcd.height) - 1}")
+        if not reply.ok:
+            raise ShotError("shot failed: " + " / ".join(reply.lines[-5:]))
+        parse_rows(reply.lines, rows)
     if not rows:
         raise ShotError("no framebuffer rows")
     for _ in range(rounds):

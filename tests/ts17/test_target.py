@@ -72,7 +72,8 @@ def test_shot_reads_values_not_memory_bytes() -> None:
     w = Ts17.lcd.width
 
     def send(line: str) -> Reply:
-        ys = range(Ts17.lcd.height) if line == "shot" else []
+        _, a, b = line.split()                  # "shot Y0 Y1"
+        ys = range(int(a), int(b) + 1)
         return Reply(True, [f"fb {y} {'52ce' + 'f800' * (w - 1)}" for y in ys] + ["ok"])
 
     im, missing = shot.screenshot(send, Ts17.lcd)

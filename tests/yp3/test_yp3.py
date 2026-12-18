@@ -481,16 +481,17 @@ def test_shot_refetches_lost_rows() -> None:
     asked: list[str] = []
 
     def send(line: str) -> Reply:
+        first = len(asked) < 3                  # the first pass, in 64-row parts
         asked.append(line)
-        parts = line.split()
-        ys = range(lcd.height) if len(parts) == 1 else range(int(parts[1]), int(parts[2]) + 1)
-        lost = {7, 8, 9, 159} if len(parts) == 1 else set()
-        lines = [f"fb {y} {rows[y].hex()}"[:50 if y == 20 and len(parts) == 1 else None]
-                 for y in ys if y not in lost]        # row 20 cut mid-line
+        _, a, b = line.split()
+        lost = {7, 8, 9, 159} if first else set()
+        lines = [f"fb {y} {rows[y].hex()}"[:50 if y == 20 and first else None]
+                 for y in range(int(a), int(b) + 1) if y not in lost]  # row 20 cut mid-line
         return Reply(True, [*lines, "ok"])
 
     im, missing = shot.screenshot(send, lcd)
-    assert asked == ["shot", "shot 7 9", "shot 20 20", "shot 159 159"] and not missing
+    assert asked == ["shot 0 63", "shot 64 127", "shot 128 159",
+                     "shot 7 9", "shot 20 20", "shot 159 159"] and not missing
     for y in (0, 8, 20, 159):
         for x in (0, 77, 127):
             v = rows[y][2 * x] << 8 | rows[y][2 * x + 1]       # yp3.py cmd_shot's pixel
