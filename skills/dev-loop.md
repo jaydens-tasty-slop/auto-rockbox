@@ -138,8 +138,12 @@ back by its return time left its link dead (Target.run_done).
   exclusively, so they skip or wait while any arb run holds a port of that
   family, and a run waits for them, except for a process above it that
   holds the file (a wrapper's `flock /tmp/yp3dev.lock arb ...`, or arb
-  running a tool from `card-run`): that one holds it for the run. `arb ports`
-  lists every USB device by port, what it is and who is pinned there: the
+  running a tool from `card-run`): that one holds it for the run. A run
+  holds it through its return wait too, though it isn't talking to the
+  player then, so long-return runs keep those tools off every player of
+  the family until they come back. For a window for one of them, boot
+  the others with no return (`run ELF 0 --usb`), or wait out their
+  returns. `arb ports` lists every USB device by port, what it is and who is pinned there: the
   map to write after moving cables. The FNB58 is a passthrough: with
   `[fnb58] port` set, `arb fnb58 log --player NAME` moves NAME's port to
   the meter's while the log runs. Don't move the meter or a cable under a
