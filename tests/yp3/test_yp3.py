@@ -205,20 +205,21 @@ def test_board_flag_record() -> None:
 
 
 def test_board_flag_log() -> None:
-    """the scenario reads the last boot's board line and the ignored flag
-    before it"""
-    log = ("board: YP3-A (no flag, stock firmware 178418, boot header 400, key ladder ff5, "
-           "TE edges 2)\n"
-           "board flag ignored: FIRM length (version 1, FIRM length 179418, id yp3)\n"
-           "board: YP3-A (no flag, stock firmware 178418, boot header 400, key ladder ff5, "
-           "TE edges 2)\n")
-    assert flagcheck._seen(log) == ("YP3-A", False, "FIRM length")
-    assert flagcheck._seen(log.splitlines()[0]) == ("YP3-A", False, "")
-    assert flagcheck._seen("board: YP3-V (flag, stock firmware 178418, boot header 400, "
-                           "key ladder 000, TE edges 0)") == ("YP3-V", True, "")
+    """the scenario reads the last boot's board line, the ignored flag
+    before it and the charge current after it"""
+    line = ("board: YP3-A ({}, how {}, {} by stock, stock firmware 178418, boot header "
+            "400, key ladder ff5, TE edges 2)\n")
+    charger = "charger set-up done: 16=e5 1c=81 ({} mA)\n"
+    log = (line.format("no flag", 0, "not named") + charger.format(150)
+           + "board flag ignored: FIRM length (version 1, FIRM length 179418, id yp3)\n"
+           + line.format("no flag", 0, "not named") + "battery: first reading 4103 mV\n"
+           + charger.format(150))
+    Seen = flagcheck.Seen
+    assert flagcheck._seen(log) == Seen("YP3-A", False, False, "FIRM length", 150)
+    assert flagcheck._seen(line.format("flag", 1, "named")) == Seen("YP3-A", True, True, "", None)
     assert flagcheck._seen("nothing") is None
     assert list(flagcheck.NAMES) == list(board_flag.IDS)
-
+    assert set(flagcheck.OWN_MA) == set(flagcheck.NAMES.values())
 
 def test_language_slot() -> None:
     """dev runs keep the language slot (the base's bytes in the image, its
