@@ -136,7 +136,7 @@ from PIL import Image
 from .. import card, engine, fb, fmcheck, linein, media, usbport, webcam
 from ..audioq import analyze, signal
 from ..audioq import slips as slip_finder
-from ..audioq.audiofile import load_capture
+from ..audioq.audiofile import load_capture, write_wav
 from ..audioq.dsp import arr
 from ..bt import bluez, hcitrace
 from ..btpeer import RADIO, RADIO_USE, analysis, have_bumble, pcsink
@@ -2629,9 +2629,10 @@ class TonePlay:
         return bad
 
 
-def tone_slips(heard: list[linein.Heard]) -> list[str]:
+def tone_slips(heard: list[linein.Heard], wav: Path | None = None) -> list[str]:
     """Whole-sample slips (clicks) in the 1 kHz tone over HEARD, Line In
-    seconds in a row (`arb audio slips`); none checked if they are not"""
+    seconds in a row (`arb audio slips`); none checked if they are not.
+    A capture that slipped is kept in WAV, as Line In's ring soon drops it."""
     seconds = [h.second for h in heard]
     if len(seconds) < SLIP_MIN_S or any(b.seq != a.seq + 1 for a, b in itertools.pairwise(seconds)):
         return []
@@ -2640,6 +2641,8 @@ def tone_slips(heard: list[linein.Heard]) -> list[str]:
         found = slip_finder.find(x[:, 0], fs, TONE_HZ[0])
     except (IndexError, ValueError):
         return []
+    if found.events and wav is not None:
+        write_wav(wav, x, fs, 24, dither=False)
     return [f"slip {v:+.2f} samples, {at:.2f} s into Line In second {seconds[0]}"
             for at, v in found.events]
 
@@ -3058,7 +3061,8 @@ def heapfloor(t: RockboxTorture) -> str | None:
 def linein_tone(t: RockboxTorture) -> str | None:
     """The wired output on this PC's Line In (`arb linein serve`): the tone
     file's two tones whole, at a steady level, that of earlier steps, and
-    no sample slips (clicks) in its loud part"""
+    no sample slips (clicks) in its loud part (a capture that slipped is
+    kept as NNN-linein-tone.wav)"""
     if not linein.running(linein.directory(t.target.ws)):
         return t.skip("no Line In capture running (arb linein serve)")
     with t.wired():
@@ -3075,7 +3079,7 @@ def linein_tone(t: RockboxTorture) -> str | None:
             if abs(tp.level - ref) > LINEIN_DB:
                 bad.append(f"level {tp.level:.1f} dBFS, earlier steps {ref:.1f}")
         t.linein_db.append(tp.level)
-    slipped = tone_slips(tp.check.tone[1:9])
+    slipped = tone_slips(tp.check.tone[1:9], t.step_file("tone", ".wav"))
     bad += slipped
     t.transcript += ["", "Line In:", tp.check.report(), *slipped]
     if bad:
