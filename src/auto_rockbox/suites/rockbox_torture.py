@@ -3860,7 +3860,9 @@ def pluginsweep(t: RockboxTorture) -> str | None:
     """Every plugin once, in order, one a step, then random ones as in
     `plugins` (off by default: --only pluginsweep): a plugin that hangs or
     crashes the player is that step's failure, its `run` in the crash
-    file's commands"""
+    file's commands. At the volume floor: the sweep measures no audio, and
+    for hours of games that beep a player's jack can reach someone's
+    headphones (YP4 sweep 2026-12-17)."""
     if t.sweep is None:
         t.sweep = []
         for cat in PLUGIN_DIRS:
@@ -3874,7 +3876,9 @@ def pluginsweep(t: RockboxTorture) -> str | None:
         t.note(f"{len(t.sweep)} plugins to sweep")
     if not t.sweep:
         return plugins(t)
+    t.sh(f"vol {VOLUME_FLOOR_DB}")      # a boot sets volume_db
     t.music()
+    t.sh(f"vol {VOLUME_FLOOR_DB}")      # music() may boot first
     return try_plugin(t, t.sweep.pop(0))
 
 
