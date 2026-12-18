@@ -141,6 +141,11 @@ class Target(ABC):
     # into each tool and the face, the stopwatch started and stopped, and out
     # of Clock with the player's keys; the same with the time unset
     clock_keys: ClassVar[str] = ""
+    # The on-screen pad's key script (suites/soak.py, pad), Snake under it:
+    # a game started from Snake's menu, the d-pad's arms down, left, up and
+    # right, A twice and the power key tapped on the pad; Resume Game from
+    # the menu that opens; out of Snake with the player's keys
+    pad_keys: ClassVar[str] = ""
     # Run settings every soak boot gets unless --set or the step says otherwise
     soak_settings: ClassVar[dict[str, str]] = {}
     # The dev build's folder on the card (its DEV_CARD_DIR): the test tone

@@ -79,9 +79,9 @@ def test_registered() -> None:
     assert set(table) == GENERIC - {"fsck", "poweroff", "usb-hash"}
     yp3 = SoakSuite(Yp3(ws), Path("x.elf"), shots=False)
     assert engine.left_out(yp3) == {"poweroff": "needs usb-poweroff", "flick": "needs touch",
-                                    "fm-station": "needs fm", "fm-record": "needs fm",
-                                    "fm-scan": "needs fm", "mic-record": "needs mic",
-                                    "failsafe": "needs failsafe"}
+                                    "pad": "needs touch", "fm-station": "needs fm",
+                                    "fm-record": "needs fm", "fm-scan": "needs fm",
+                                    "mic-record": "needs mic", "failsafe": "needs failsafe"}
     ts17 = engine.scenarios_for(SoakSuite(Ts17(ws), Path("x.elf"), shots=False))
     assert ({n for n, s in ts17.items() if s.targets is None}
             == {"crash", "sdtest", "sd-recovery", "fsck", "games", "clock", "usb-hash", "udelay",
@@ -403,13 +403,45 @@ def test_clock() -> None:
     assert out.skipped and not p.requests
 
 
+def test_pad() -> None:
+    """The on-screen pad under Snake: every control the script taps shown
+    held, the menu with the pad off and back, PLUGIN_OK; a build without
+    pad games skips"""
+    rock = "/.rockbox/rocks/games/padsnake.rock"
+    walk = ("padgame: on 244\npadgame: held 002\npadgame: held 000\n"
+            "padgame: held 004\npadgame: held 001\npadgame: held 008\n"
+            "padgame: held 010\npadgame: held 100\npadgame: menu\n"
+            "padgame: back\npadgame: menu\npadgame: back\npadgame: off\n")
+
+    def walked(log: str) -> tuple[Outcome, LogPlayer]:
+        with (mock.patch.object(LogPlayer, "capabilities", frozenset({"storage", "touch"})),
+              mock.patch.object(LogPlayer, "pad_keys", "S @1:1")):
+            return run("pad", lambda req: log + RETURN)
+    out, p = walked(f"run {rock}\n{walk}run {rock}: rc 0\n")
+    assert (out.problems, out.skipped) == ([], False)
+    assert (p.requests[0].settings, p.requests[0].keys) == ({"sh": f"run {rock}"}, "S @1:1")
+    assert walked(f"run {rock}\n{walk.replace('held 004', 'held 005')}run {rock}: rc 0\n")[
+        0].problems == ['no "padgame: held 004"']
+    assert walked(f"run {rock}\n{walk.replace('on 244', 'of 244')}run {rock}: rc 0\n")[
+        0].problems == ["the pad did not come on"]
+    assert walked(f"run {rock}\n{walk}")[0].problems == ["Snake did not return"]
+    assert walked(f"run {rock}\n{walk}run {rock}: rc 1\n")[0].problems == [
+        "Snake returned 1, not PLUGIN_OK"]
+    out, _ = walked(f"run {rock}\nrun {rock}: rc -1\n")
+    assert out.skipped and out.problems == []
+    with mock.patch.object(LogPlayer, "capabilities", frozenset({"storage", "touch"})):
+        out, p = run("pad", str)
+    assert out.skipped and not p.requests
+
+
 def test_game_scripts_fit() -> None:
-    """Every player's game and Clock scripts are key scripts its firmware
-    takes"""
+    """Every player's game, Clock and pad scripts are key scripts its
+    firmware takes"""
     ws = Workspace(Path("/nonexistent"))
     for cls in registry.targets().values():
         t = cls(ws)
-        scripts = {**t.games, "clock": t.clock_keys} if t.clock_keys else t.games
+        scripts = {**t.games, "clock": t.clock_keys, "pad": t.pad_keys}
+        scripts = {k: v for k, v in scripts.items() if v}
         for rock, script in scripts.items():
             assert len(script) <= t.keys_max, rock
             keys.check_script(script, t.key_letters, t.key_suffixes,

@@ -728,6 +728,44 @@ def games(step: StepContext) -> Outcome:
     return out
 
 
+PAD_ROCK = f"{ROCKS}/games/padsnake.rock"
+# What Target.pad_keys taps on the pad, as the pad logs it held (OSP_*):
+# down, left, up, right, A, the power key
+PAD_HELD = ("002", "004", "001", "008", "010", "100")
+
+
+@scenario("pad", suite="soak", area="plugins", weight=1, needs={"touch"})
+def pad(step: StepContext) -> Outcome:
+    """The on-screen pad (Target.pad_keys) under Snake from the shell at
+    boot: the script taps the d-pad's four arms, A and the power key on the
+    pad, resumes from the menu the power key opens, and leaves Snake with
+    the player's keys. The pad logs each control it shows held, goes off
+    for the menu and comes back after it, and Snake returns PLUGIN_OK"""
+    t = step.target
+    if not t.pad_keys:
+        return Outcome(note=f"skipped: {t.name} has no pad key script", skipped=True)
+    b = boot(step, GAME_S, t.pad_keys, settings={"sh": f"run {PAD_ROCK}"})
+    out = b.outcome
+    if out.lost:
+        return out
+    if not re.search(r"^padgame: ", out.output, re.M):
+        out.note = "skipped: this build has no pad game"
+        out.skipped = True
+        return out
+    if not re.search(r"^padgame: on \d+$", out.output, re.M):
+        out.problems.append("the pad did not come on")
+    lines = [f"held {h}" for h in PAD_HELD] + ["menu", "back", "off"]
+    out.problems += [f"no \"padgame: {line}\"" for line in lines
+                     if not re.search(rf"^padgame: {line}$", out.output, re.M)]
+    run = re.escape(f"run {PAD_ROCK}")
+    rc = re.search(rf"^{run}: rc (-?\d+)$", out.output, re.M)
+    if not rc:
+        out.problems.append("Snake did not return")
+    elif rc.group(1) != "0":
+        out.problems.append(f"Snake returned {rc.group(1)}, not PLUGIN_OK")
+    return out
+
+
 CLOCK_ROCK = f"{ROCKS}/apps/clock.rock"
 # The Clock app's log lines (apps/plugins/clockapp, CLOG) the key script must
 # bring: each tool's screen, the stopwatch run, the leave
