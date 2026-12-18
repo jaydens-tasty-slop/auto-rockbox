@@ -63,7 +63,7 @@ class Ts28Torture(Ts17Torture):
     # Plugins start in grid mode (apps/plugin.c: TOUCHSCREEN_BUTTON): a tap
     # in the top-left cell is BUTTON_TOPLEFT, the SGT puzzles' pause
     # (lib/keymaps.h BTN_PAUSE; sweep1217c: 16 of 37 had no way out by
-    # keys; before rockbox 6b315518 the tap's lift shut that menu again).
+    # keys; before rockbox 3d09a04a the tap's lift shut that menu again).
     # Down held runs its menu to the last item, Quit, and stops there
     # whether the list wraps or not. The Back stroke where Back is a key of
     # the plugin's own: the keyboard's Cancel, Back there is backspace
