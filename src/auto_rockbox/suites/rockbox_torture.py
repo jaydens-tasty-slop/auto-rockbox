@@ -230,11 +230,12 @@ BDROP_RGB = (0x60, 0x20, 0x98)
 BDROP_SHOWN = 0.25              # of the screen's pixels in its colour: it shows
 BDROP_SHOTS = 3                 # screenshots a second apart: a reload waits for a render
 # MP3 first, the backdrop beside its block; each codec that borrows a block
-# (Vorbis, Opus, WMA, AAC: TARGET_CODEC_EXTRA_SIZE) plays with the backdrop
-# given back, and MP3 and FLAC after one have it back
+# (Vorbis, Opus, WMA: TARGET_CODEC_EXTRA_SIZE; HE-AAC too, not in the
+# codec set) plays with the backdrop given back, and MP3, AAC-LC (the heap
+# ring, no lend) and FLAC after one have it back
 BDROP_CODECS = ("mp3_320.mp3", "vorbis_q10.ogg", "mp3_320.mp3", "opus_510.opus",
-                "wma_320.wma", "aac_320.m4a", "flac_16_44.flac")
-BDROP_LENDERS = (".ogg", ".opus", ".wma", ".m4a")
+                "wma_320.wma", "aac_320.m4a", "vorbis_q10.ogg", "flac_16_44.flac")
+BDROP_LENDERS = (".ogg", ".opus", ".wma")
 CODECTEST = f"/{media.CODECTEST_DIR}"            # `arb media-codectest`
 CODEC_EXT = re.compile(r"\.(mp3|flac|m4a|tta|aiff|au|wav|wv|ac3|spx|ape|ogg|opus)$")
 PROBE = f"{CODECTEST}/flac_16_44.flac"          # an SD codec: are the modules this build's?
@@ -3564,7 +3565,7 @@ def backdrop(t: RockboxTorture) -> str:
     playback block and ones that do not (BDROP_CODECS), on a build whose
     backdrops give their memory back to such a block (backdrop_yield): each
     must play (no "not enough memory"), the backdrop gone beside a lender,
-    back beside MP3 or FLAC after one and after the stop, as the
+    back beside the others after one and after the stop, as the
     framebuffer shows it (backdrop_share). A failed check keeps its shot."""
     if not t.backdrop_yield:
         return t.skip(f"the build's backdrops do not give way (no {BACKDROP_YIELD_SYMBOL})")
@@ -3610,8 +3611,8 @@ def backdrop(t: RockboxTorture) -> str:
 
 def backdrop_check(t: RockboxTorture, what: str, shown: bool) -> tuple[bool, str]:
     """Whether the backdrop shows (SHOWN) or not within BDROP_SHOTS
-    screenshots, and the share of the screen in its colour; on a miss the
-    last shot is kept beside the step as WHAT"""
+    screenshots, and the share of the screen in its colour; the last shot
+    is kept beside the step as WHAT (what a given-back backdrop leaves)"""
     for n in range(BDROP_SHOTS):
         if n:
             time.sleep(1)
@@ -3620,11 +3621,11 @@ def backdrop_check(t: RockboxTorture, what: str, shown: bool) -> tuple[bool, str
         except ArbError as e:
             return False, f"no screenshot: {e}"
         share = backdrop_share(im)
-        if (share >= BDROP_SHOWN) == shown:
-            return True, f"{share:.0%}"
+        if ok := (share >= BDROP_SHOWN) == shown:
+            break
     png = t.step_file(what, ".png")
     fb.scaled(im).save(png)
-    return False, f"{share:.0%} ({png.name})"
+    return ok, f"{share:.0%}" if ok else f"{share:.0%} ({png.name})"
 
 
 # ---------------------------------------------------------------- UI scenarios
