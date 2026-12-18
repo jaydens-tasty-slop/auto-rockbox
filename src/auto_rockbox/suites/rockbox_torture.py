@@ -1119,6 +1119,7 @@ class RockboxTorture(TortureSuite):
     pull_swipe: ClassVar[str] = ""      # ...the one that pulls Now Playing down
     wps_back_key: ClassVar[str] = ""    # ...and the key that leaves it as Back (player keys)
     power_key: ClassVar[str] = ""       # POWER_LOCK: the Power key (player keys)
+    locked_key: ClassVar[str] = "D"     # ...and a key pressed while locked
     lcd_dpi: ClassVar[int | None] = None    # the build's LCD_DPI (flick: the coast's floor)
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:
@@ -4046,7 +4047,7 @@ def powerlock(t: RockboxTorture) -> str | None:
     if (h.num("locked"), h.num("lit")) != (1, 0):
         t.fail(f"Power's tap: locked {h.num('locked')} lit {h.num('lit')}, not locked and dark")
         return None
-    t.keys("D 500")                     # locked: no move, no light
+    t.keys(f"{t.locked_key} 500")       # locked: no move, no light
     h = t.health()
     if (h.num("locked"), h.num("act")) != (1, act):
         t.fail(f"a key while locked: locked {h.num('locked')} act {h.num('act')} (was {act})")
@@ -4077,7 +4078,7 @@ def powerlock_in_game(t: RockboxTorture) -> str:
             t.fail(f"in game, Power's tap: locked {h.num('locked')} lit {h.num('lit')}, "
                    "not locked and dark")
             return "in game: failed"
-        t.keys("D 500")
+        t.keys(f"{t.locked_key} 500")
         time.sleep(1)
         h = t.health()
         if (h.num("locked"), h.num("lit")) != (1, 0):

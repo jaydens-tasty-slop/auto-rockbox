@@ -16,7 +16,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import ClassVar
 
-from ...suites.rockbox_torture import ALARM_WAKE, AMP, HOME_ANYWHERE, TOUCH_GESTURES, r32_words
+from ...suites.rockbox_torture import (ALARM_WAKE, AMP, HOME_ANYWHERE, POWER_LOCK, TOUCH_GESTURES,
+                                        r32_words)
 from ...suites.torture import player_suite
 from ..ts17.torture import Ts17Torture
 
@@ -34,8 +35,12 @@ class Ts28Torture(Ts17Torture):
     # the edges' swipes (ts28 3bbefd7a), on screens of their own too and the
     # pull from every screen a menu opens (gesture-fixes, 51afe8c0); Now
     # Playing pulled over the screen (pull-origin: pullreturn, gated on its
-    # symbol)
-    features = Ts17Torture.features | {AMP, ALARM_WAKE, HOME_ANYWHERE, TOUCH_GESTURES}
+    # symbol); Power's tap locks with the screen out (HAVE_KEYLOCK_SCREEN_OFF;
+    # powerlock skips builds whose health has no locked/lit, before ts28-next
+    # dd93f578)
+    features = Ts17Torture.features | {AMP, ALARM_WAKE, HOME_ANYWHERE, TOUCH_GESTURES, POWER_LOCK}
+    power_key: ClassVar[str] = "P"
+    locked_key: ClassVar[str] = "v"     # Vol-, as on the T28M where the lock stuck lit
     # The swipes as key-script drags (150 ms, ~1300-1400 px/s), each starting
     # in its edge's zone (apps/gui/transition.c: the scroll threshold, 16 px
     # at 160 dpi; edge_zone() two of them, back_zone() two and a half): Home
