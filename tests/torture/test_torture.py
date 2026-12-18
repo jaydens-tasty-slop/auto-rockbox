@@ -2931,3 +2931,22 @@ def test_heap_refused_again_without_a_splash() -> None:
         s.last_msg = "decode ea613a3d 161280 /codectest/mp3_320.mp3"
         with mock.patch.object(s, "msgs", return_value=[]):
             assert not s.heap_refused()
+
+
+def test_power_lock_keys_are_the_players() -> None:
+    """Every player whose torture has POWER_LOCK names its Power key and the
+    key pressed while locked among its own key letters: a letter it lacks
+    presses nothing, and powerlock passes without testing anything (T28M
+    12/17: a default D, and the T28M has no Down)"""
+    import auto_rockbox.targets  # noqa: F401, PLC0415  (registers every player)
+    from auto_rockbox import registry  # noqa: PLC0415
+    checked = []
+    for name, target in registry.targets().items():
+        suite = gen.suite_class(name)
+        if not issubclass(suite, rt.RockboxTorture) or rt.POWER_LOCK not in suite.features:
+            continue
+        for key in (suite.power_key, suite.locked_key):
+            assert len(key) == 1 and key in target.key_letters, (name, key, target.key_letters)
+        assert suite.power_key != suite.locked_key, name
+        checked.append(name)
+    assert {"ts28", "yp3t28m"} <= set(checked), checked

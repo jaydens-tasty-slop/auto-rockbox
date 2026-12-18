@@ -1119,7 +1119,7 @@ class RockboxTorture(TortureSuite):
     pull_swipe: ClassVar[str] = ""      # ...the one that pulls Now Playing down
     wps_back_key: ClassVar[str] = ""    # ...and the key that leaves it as Back (player keys)
     power_key: ClassVar[str] = ""       # POWER_LOCK: the Power key (player keys)
-    locked_key: ClassVar[str] = "D"     # ...and a key pressed while locked
+    locked_key: ClassVar[str] = ""      # ...and a key pressed while locked (each player's own)
     lcd_dpi: ClassVar[int | None] = None    # the build's LCD_DPI (flick: the coast's floor)
 
     def __init__(self, target: Target, image: Path, **kw: Any) -> None:

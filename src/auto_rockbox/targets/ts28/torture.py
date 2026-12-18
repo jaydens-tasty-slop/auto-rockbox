@@ -16,8 +16,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import ClassVar
 
-from ...suites.rockbox_torture import (ALARM_WAKE, AMP, HOME_ANYWHERE, POWER_LOCK, TOUCH_GESTURES,
-                                        r32_words)
+from ...suites.rockbox_torture import (
+    ALARM_WAKE,
+    AMP,
+    HOME_ANYWHERE,
+    POWER_LOCK,
+    TOUCH_GESTURES,
+    r32_words,
+)
 from ...suites.torture import player_suite
 from ..ts17.torture import Ts17Torture
 
