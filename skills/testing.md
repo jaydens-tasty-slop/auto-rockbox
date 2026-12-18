@@ -33,7 +33,9 @@ they need: during bring-up, that list is what is left to do.
   same choices. `--only a,b` runs named scenarios (also those off by
   default), `--repeat N` runs N steps of each.
 - One step samples one choice (one codec file, one plugin). A pass catches
-  what breaks outright; torture's hours catch the rest.
+  what breaks outright; torture's hours catch the rest. Every plugin once:
+  `torture --only pluginsweep --until HH:MM` (the sweep walks the list in
+  order; about a minute a plugin on a Lark player).
 - `--only codectest` plays every /codectest file in one step (~15 s each), a
   line per file: its decode hash or what went wrong. The player's known
   limits (`slow_codecs`) are reported, not failed ("now plays" once they do).
