@@ -174,12 +174,19 @@ def test_only_if_rows() -> None:
         good = checked(Path(d), [*ROWS[1:], ROWS[0] | {"only_if": "HAVE_X"}])
         bad = checked(Path(d), [*ROWS[1:], ROWS[0] | {"only_if": "HAVE_X", "status": "bogus"}])
         # a manifest without the column, with short rows, loads
+        # a source row: unbuilt is fine with only_if, an error without
+        src_row = {"rock": "lib/maybe.c", "status": "unpadded", "notes": "passes reads on"}
+        src_absent = checked(Path(d), [*ROWS, src_row | {"only_if": "HAVE_X"}])
+        src_plain = checked(Path(d), [*ROWS, src_row])
         short = Path(d, "short.csv")
         short.write_text("rock,status,notes\nplain,none\n")
         loaded = padcheck.load_manifest(short)
     assert absent.problems == [] and absent_neg.problems == []
     assert plain.problems == ["gone: manifest row matches no built rock"]
     assert good.problems == []
+    assert src_absent.problems == []
+    assert src_plain.problems == [
+        "lib/maybe.c: unpadded apps/plugins/lib/maybe.c is no input source of a rock"]
     assert len(bad.problems) == 1 and bad.problems[0].startswith("padded: status 'bogus'")
     assert loaded == [{"rock": "plain", "status": "none", "notes": ""}]
 

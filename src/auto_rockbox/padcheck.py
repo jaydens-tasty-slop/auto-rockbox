@@ -29,7 +29,8 @@ A shared source is declared so in a row of its own: rock = its path under
 apps/plugins (lib/display_text.c), status unpadded, notes saying why.
 only_if (optional, last column): the build switch the rock depends on, e.g.
 HAVE_MODERN_PLUGINS or !HAVE_MODERN_PLUGINS; padcheck does not evaluate it,
-it only lets the row match no built rock without error.
+it only lets the row match no built rock (a source row: be no input source,
+and its unpadded sources too) without error.
 
     [rockbox]
     src = "rockbox"                             # the Rockbox source tree
@@ -307,18 +308,24 @@ def check(rocks: dict[str, Rock], src: Path, rows: Sequence[Row], only: bool = F
     errors += [f"{r['rock']}: manifest row matches no built rock"
                for r in unused if not source_row(r) and not r.get("only_if")]
     unpadded: dict[str, str] = {}           # source: the row that excuses it
+    optional: set[str] = set()              # ... a row with only_if, maybe unbuilt
     for row in rows:
+        mine = []
         if source_row(row):
             if row.get("status") != "unpadded" or not row.get("notes"):
                 errors.append(f"{row['rock']}: a source row needs status unpadded and notes")
-            unpadded["apps/plugins/" + row["rock"]] = row["rock"]
-        for u in row.get("unpadded", "").split():
-            unpadded["apps/plugins/" + u] = row["rock"]
+            mine.append("apps/plugins/" + row["rock"])
+        mine += ["apps/plugins/" + u for u in row.get("unpadded", "").split()]
+        for u in mine:
+            unpadded[u] = row["rock"]
+            if row.get("only_if"):
+                optional.add(u)
     inputs = {s for r in rocks.values() for s in r.calls}
     padded = {s for r in rocks.values() for s in r.own_pad + r.shared_pad}
     for u, who in sorted(unpadded.items()):
         if u not in inputs:
-            errors.append(f"{who}: unpadded {u} is no input source of a rock")
+            if u not in optional:
+                errors.append(f"{who}: unpadded {u} is no input source of a rock")
         elif u in padded:
             errors.append(f"{who}: unpadded {u} has {PAD} code")
     counts: Counter[str] = Counter()
