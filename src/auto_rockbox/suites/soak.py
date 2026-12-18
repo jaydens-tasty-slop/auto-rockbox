@@ -59,7 +59,11 @@ FAILSAFE_BACK_S = 240   # ...and the run this long past it: the cold boot and it
 ALARM_WOKE = "alarm woke 1"     # the boot log's RTC line after the alarm's wake
 POWEROFF = ("poweroff test: posting SYS_POWEROFF", "power_off() (dry run): back to the host")
 SDTEST = re.compile(r"sdtest \d+ KiB.* errors (-?\d+)")
-STORAGE_S = 120         # the card's time on this PC for its check
+# The card's time on this PC for its check: a dev build's session ends as
+# soon as the work is done (the recovery request), so this only bounds a slow
+# one. fsck.fat over full-speed USB on the S's 63 GB card with ~25,000 files
+# ran past 120 s (12/17): the return cut it off mid-read.
+STORAGE_S = 900
 RECOVERY_S = 120        # the recovery step's run time, should the request go unanswered
 RECOVERY_SETTLE_S = 5   # the request this long after the player shows up on USB
 RECOVERY_BACK_S = 45    # request to the step's end (the return, then the log read), at most
@@ -301,11 +305,17 @@ def sd_recovery(step: StepContext) -> Outcome:
 def fsck(step: StepContext) -> Outcome:
     """The card on this PC as USB mass storage: a clean filesystem check
     (whatever the steps before wrote)"""
+    t0 = time.monotonic()
     try:
         with step.target.mass_storage(STORAGE_S, suite(step).image) as dev:
             c = card.check(dev)
     except ArbError as e:
         return Outcome([f"no card check: {e}"])
+    if not c.clean and time.monotonic() - t0 >= STORAGE_S:
+        # the player went back to ROM under the check: its errors are the
+        # device leaving the bus, not the card's
+        why = f"fsck cut off by the player's return at {STORAGE_S} s: {c.describe()}"
+        return Outcome([why], why)
     return Outcome([] if c.clean else [c.describe()], c.describe())
 
 
