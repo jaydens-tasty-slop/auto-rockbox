@@ -4055,7 +4055,46 @@ def powerlock(t: RockboxTorture) -> str | None:
     if (h.num("locked"), h.num("lit"), h.num("act")) != (0, 1, act):
         t.fail(f"Power again: locked {h.num('locked')} lit {h.num('lit')} act {h.num('act')}, "
                f"not unlocked and lit on act {act}")
-    return f"act {act}"
+    return f"act {act}; {powerlock_in_game(t)}"
+
+
+def powerlock_in_game(t: RockboxTorture) -> str:
+    """The lock in a game whose backlight timeout is "always on" (Rockblox):
+    a key while locked leaves the screen out. It lit it, and nothing then
+    put it out again: a lit game that ignored every key until Power (T28M
+    12/17). `lit` is the light itself (backlight_is_shown()), which
+    is_backlight_on() is not under that timeout"""
+    t.run_plugin(f"{ROCKS}/games/rockblox.rock")
+    time.sleep(2)
+    if not t.in_plugin():
+        return "in game: skipped (Rockblox did not start)"
+    try:
+        if not t.health().num("lit"):
+            t.sh(f"keys {t.power_key} 1000")
+        t.sh(f"keys {t.power_key} 1000")
+        h = t.health()
+        if (h.num("locked"), h.num("lit")) != (1, 0):
+            t.fail(f"in game, Power's tap: locked {h.num('locked')} lit {h.num('lit')}, "
+                   "not locked and dark")
+            return "in game: failed"
+        t.keys("D 500")
+        time.sleep(1)
+        h = t.health()
+        if (h.num("locked"), h.num("lit")) != (1, 0):
+            t.fail(f"in game, a key while locked: locked {h.num('locked')} lit {h.num('lit')}, "
+                   "not locked and dark")
+            return "in game: failed"
+        t.sh(f"keys {t.power_key} 1000")
+        h = t.health()
+        if (h.num("locked"), h.num("lit")) != (0, 1):
+            t.fail(f"in game, Power again: locked {h.num('locked')} lit {h.num('lit')}, "
+                   "not unlocked and lit")
+            return "in game: failed"
+        return "in game: dark while locked"
+    finally:
+        if t.health().num("locked"):
+            t.sh(f"keys {t.power_key} 1000")
+        t.ready_to_play()
 
 
 @rockbox_scenario("sleep", area="lcd", weight=4, needs={LCD_GATE})
