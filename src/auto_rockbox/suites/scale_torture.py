@@ -51,44 +51,60 @@ def scale_card(t: RockboxTorture, what: str) -> bool:
     return False
 
 
-@rockbox_scenario("scale", area="db", weight=0)
-def scale(t: RockboxTorture) -> str | None:
-    """A library past what the player sorts in RAM: a rebuild ends with the
-    database clean (no temp file, no reboot prompt) holding every track or
-    saying "Database full: N of M tracks", and the Database menu opens.
-    (A commit that ran out of RAM used to leave the database dirty, retried
-    at every boot, and wrote past its buffer.)"""
-    if "database" not in t.main_menu:
-        return t.skip(NO_DATABASE)
-    if not scale_card(t, SCALE_LIBRARY):
-        return None
-    t.sh("stop")
-    t.sh("log")                         # only the build's lines below
-    h = t.health()
+def db_build(t: RockboxTorture, cmd: str) -> str | None:
+    """CMD ("db rebuild", "db update") to its end, the database clean after
+    it: no failed tag, ready, no commit left for the next boot (its temp
+    file, the delayed flag), and say what it did; None: it never ended"""
+    t.sh("log")                         # only this build's lines below
+    seen = len(t.msgs())
     t0 = time.monotonic()
-    t.sh("db rebuild")
+    t.sh(cmd)
     time.sleep(10)
     while t.health().num("db") and time.monotonic() - t0 < SCALE_BUILD_S:
         time.sleep(15)
     secs = time.monotonic() - t0
     if t.health().num("db"):
-        t.fail(f"db rebuild: still building after {secs:.0f} s")
+        t.fail(f"{cmd}: still running after {secs:.0f} s")
         return None
     time.sleep(5)                       # the "Database full" splash, after the build
     log = t.sh("log")
-    full = next((m for _, text in t.msgs() if (m := DB_FULL.search(text))), None)
+    full = next((m for _, text in t.msgs()[seen:] if (m := DB_FULL.search(text))), None)
     done = next((m for ln in log if (m := DB_DONE.search(ln))), None)
     what = (f"database full: {full[1]} of {full[2]} tracks" if full
-            else f"{done[1]} entries" if done else "built")
-    what += f" in {secs:.0f} s"
-    if any(DB_FAILED.search(ln) for ln in log):
-        t.fail(f"{what}: the commit failed ({next(ln for ln in log if DB_FAILED.search(ln))})")
+            else f"{done[1]} entries" if done else "nothing to commit")
+    what = f"{cmd.removeprefix('db ')}: {what} in {secs:.0f} s"
+    if failed := next((ln for ln in log if DB_FAILED.search(ln)), None):
+        t.fail(f"{what}: the commit failed ({failed})")
     st = next((m for ln in t.sh("db") if (m := DB_STATUS.search(ln))), None)
     if st is None or st[2] != "1" or st[3] != "0":
-        t.fail(f"{what}: database not ready after the build "
-               f"({st[0] if st else 'no db status'})")
+        t.fail(f"{what}: database not ready, or its commit left for the next "
+               f"boot ({st[0] if st else 'no db status'})")
     if DB_TEMP in ls_entries(t.sh("ls /.rockbox")):
         t.fail(f"{what}: /.rockbox/{DB_TEMP} left: the next boot commits again")
+    return what
+
+
+@rockbox_scenario("scale", area="db", weight=0)
+def scale(t: RockboxTorture) -> str | None:
+    """A library past what the player sorts in RAM: a rebuild, then an
+    update over it, each end with the database clean (no temp file, no
+    commit left for the next boot) holding every track or saying "Database
+    full: N of M tracks", and the Database menu opens. (A commit that ran
+    out of RAM used to leave the database dirty, retried at every boot,
+    and wrote past its buffer.)"""
+    if "database" not in t.main_menu:
+        return t.skip(NO_DATABASE)
+    if not scale_card(t, SCALE_LIBRARY):
+        return None
+    t.sh("stop")
+    h = t.health()
+    built = db_build(t, "db rebuild")
+    if built is None:
+        return None
+    updated = db_build(t, "db update")
+    if updated is None:
+        return built
+    what = f"{built}; {updated}"
     act = t.menu("database")
     if act != ACT_DATABASE:
         t.fail(f"{what}: main menu -> Database gave activity {act}")
