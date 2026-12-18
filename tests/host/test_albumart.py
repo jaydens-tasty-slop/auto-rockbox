@@ -9,8 +9,10 @@ from PIL import Image
 
 from auto_rockbox.suites.rockbox_torture import (
     AA_FOLDER_RGB,
+    AA_HEAP_TRACKS,
     AA_SHOWN,
     aa_box,
+    aa_heap_media,
     aa_jpeg,
     aa_share,
     aa_wps,
@@ -44,6 +46,14 @@ class TestAlbumArt(unittest.TestCase):
         im.paste(Image.open(io.BytesIO(aa_jpeg(as_rgb565(AA_FOLDER_RGB), side))), (x, y))
         assert aa_share(im, lcd, AA_FOLDER_RGB) >= AA_SHOWN
         assert aa_share(Image.new("RGB", (240, 296), (0, 0, 0)), lcd, AA_FOLDER_RGB) == 0
+
+    def test_heap_media(self) -> None:
+        files = aa_heap_media()
+        assert set(files) == {"cover.jpg", *(name for name, _, _ in AA_HEAP_TRACKS)}
+        mp3, ogg = files["mp3_192.mp3"], files["vorbis_q5.ogg"]
+        assert mp3[:3] == b"ID3" and b"APIC" in mp3[:2000]
+        assert ogg[:4] == b"OggS" and b"APIC" not in ogg
+        assert Image.open(io.BytesIO(files["cover.jpg"])).size == (500, 500)
 
 
 if __name__ == "__main__":

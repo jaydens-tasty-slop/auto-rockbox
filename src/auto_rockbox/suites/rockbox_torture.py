@@ -265,6 +265,16 @@ AA_FOLDER_RGB = (0x30, 0x50, 0xc0)       # folder/cover.jpg
 AA_FOLDER_SIZE = 500
 AA_SHOWN = 0.9                  # of the box's middle within AA_TOLERANCE: the cover shows
 AA_TOLERANCE = 24               # JPEG, then RGB565 dithering
+# aaheap: each theme's heap beside a cover, with tracks as music is
+# encoded (44.1 kHz stereo; Vorbis's setup grows with its quality): an
+# embedded cover on the MP3, the folder's on the Vorbis track. Silence.
+AA_HEAP_DIR = "aaheap"
+AA_HEAP_TRACKS: tuple[tuple[str, tuple[int, int, int] | None, list[str]], ...] = (
+    # (path under AA_HEAP_DIR, embedded cover's colour or None, encoder)
+    ("mp3_192.mp3", (0xc0, 0x80, 0x30),
+     ["-c:a", "libmp3lame", "-b:a", "192k", "-id3v2_version", "0", "-write_id3v1", "0"]),
+    ("vorbis_q5.ogg", None, ["-c:a", "libvorbis", "-q:a", "5"]))
+AA_HEAP_COVER = 500             # both covers' side: a common download's size
 CODECTEST = f"/{media.CODECTEST_DIR}"            # `arb media-codectest`
 CODEC_EXT = re.compile(r"\.(mp3|flac|m4a|tta|aiff|au|wav|wv|ac3|spx|ape|ogg|opus)$")
 PROBE = f"{CODECTEST}/flac_16_44.flac"          # an SD codec: are the modules this build's?
@@ -773,6 +783,24 @@ def aa_media() -> dict[str, bytes]:
     return files
 
 
+@functools.cache
+def aa_heap_media() -> dict[str, bytes]:
+    """aaheap's files under AA_HEAP_DIR: AA_HEAP_TRACKS (AA_TRACK_S of
+    44.1 kHz stereo silence), their embedded covers, the folder's cover.jpg"""
+    files = {"cover.jpg": aa_jpeg(AA_FOLDER_RGB, AA_HEAP_COVER)}
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, rgb, codec in AA_HEAP_TRACKS:
+            out = Path(tmp) / name
+            subprocess.run([*media.FFMPEG, "-f", "lavfi", "-i",
+                            f"anullsrc=r=44100:cl=stereo:d={AA_TRACK_S}",
+                            "-map_metadata", "-1", *codec, str(out)], check=True)
+            data = out.read_bytes()
+            if rgb:
+                data = id3_cover(aa_jpeg(rgb, AA_HEAP_COVER), PurePosixPath(name).stem) + data
+            files[name] = data
+    return files
+
+
 def aa_share(im: Image.Image, lcd: Lcd, rgb: tuple[int, int, int]) -> float:
     """The share of the cover box's middle (its inner three fifths) in RGB"""
     x, y, side = aa_box(lcd)
@@ -1230,6 +1258,7 @@ class RockboxTorture(TortureSuite):
         self.tree: list[MenuNode] | None = None
         self.sweep: list[str] | None = None     # pluginsweep's plugins still to run
         self.theme_sweep: list[str] | None = None   # themesweep's themes still to load
+        self.aa_heap_sweep: list[str] | None = None     # aaheap's themes still to load
         self.cfg_saved = False
         self.coverage = Coverage(coverage_file(target))
         conf, bt = target.conf, target.ws.section("bluetooth")
@@ -1352,6 +1381,8 @@ class RockboxTorture(TortureSuite):
                       for name, data in aa_media().items()}
             files[self.card_path(f"{AA_DIR}/{AA_PLAYLIST}")] = "".join(
                 f"{name}\n" for name, _, _ in AA_TRACKS)
+            files |= {self.card_path(f"{AA_HEAP_DIR}/{name}"): data
+                      for name, data in aa_heap_media().items()}
         if self.stress_limits:
             files[self.stress_playlist] = "".join(
                 f"{STRESS}/{name}\n" for name, _, _ in media.STRESS
@@ -3803,6 +3834,56 @@ def albumart(t: RockboxTorture) -> str:
         time.sleep(4)
         t.sh(f"cfg {t.card_path('t_wake.cfg')}")
     return "; ".join(notes)
+
+
+@rockbox_scenario("aaheap", area="ui", weight=0)
+def aaheap(t: RockboxTorture) -> str | None:
+    """Every theme on the card once, in order, one a step (off by default:
+    --only aaheap), for themes' heap budgets with album art: each of
+    AA_HEAP_TRACKS plays under it with its cover; the note has the free
+    heap, the playback buffer and the cover area (aa: 0 when the heap had
+    no room beside the rest, or the theme shows no covers) for each, with
+    a screenshot to see the cover. A track the heap refuses fails."""
+    if not t.albumart:
+        return t.skip(f"the build has no album art (no {ALBUMART_SYMBOL})")
+    if t.aa_heap_sweep is None:
+        t.aa_heap_sweep = sorted(f"{THEME_DIR}/{e}" for e in ls_entries(t.sh(f"ls {THEME_DIR}"))
+                                 if e.endswith(".cfg"))
+        t.note(f"{len(t.aa_heap_sweep)} themes to measure")
+    if not t.aa_heap_sweep:
+        return t.skip("every theme measured")
+    cfg = t.aa_heap_sweep.pop(0)
+    theme_name = PurePosixPath(cfg).stem
+    t.sh(f"cfg {cfg}")
+    time.sleep(4)
+    h = t.health()
+    notes = []
+    try:
+        for name, _, _ in AA_HEAP_TRACKS:
+            path = t.card_path(f"{AA_HEAP_DIR}/{name}")
+            t.sh(f"play {path}")
+            t.sh("wps")
+            deadline = time.time() + 30
+            while (s := t.playing()).path != path or s.audio == 0:
+                if time.time() > deadline:
+                    t.fail(f"{theme_name}: {name} never played (playing {s.path})")
+                    return "; ".join(notes)
+                time.sleep(2)
+            time.sleep(5)
+            s = t.health()
+            heap = f"free {s.num('free')} abuf {s.num('abuf')} aa {s.num('aa')}"
+            if any(HEAP_REFUSED.search(text) for _, text in t.msgs()):
+                t.fail(f"{theme_name}: {name} refused ({heap})")
+                break
+            shot = t.screen(f"{theme_name}-{PurePosixPath(name).stem}")
+            notes.append(f"{name} {heap} ({shot})")
+    finally:
+        t.sh("stop")
+        time.sleep(2)
+        t.check_health(h)
+        t.sh(f"cfg {t.card_path('t_default.cfg')}")
+        time.sleep(4)
+    return f"{theme_name}: {'; '.join(notes)}"
 
 
 # ---------------------------------------------------------------- UI scenarios
