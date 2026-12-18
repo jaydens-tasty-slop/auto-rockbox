@@ -63,10 +63,11 @@ class Ts28Torture(Ts17Torture):
     # Plugins start in grid mode (apps/plugin.c: TOUCHSCREEN_BUTTON): a tap
     # in the top-left cell is BUTTON_TOPLEFT, the SGT puzzles' pause
     # (lib/keymaps.h BTN_PAUSE; sweep1217c: 16 of 37 had no way out by
-    # keys). Down held runs its menu to the last item, Quit, and stops there
-    # whether the list wraps or not (with Up S, sweep1217d, 15 stayed in
-    # play). The Back stroke where Back is a key of the plugin's own: the
-    # keyboard's Cancel, Back there is backspace (text_editor, sweep1217d).
+    # keys; before rockbox 6b315518 the tap's lift shut that menu again).
+    # Down held runs its menu to the last item, Quit, and stops there
+    # whether the list wraps or not. The Back stroke where Back is a key of
+    # the plugin's own: the keyboard's Cancel, Back there is backspace
+    # (text_editor, sweep1217d).
     touch_exits: ClassVar[tuple[str, ...]] = ("@40:50 800 D++ S", back_swipe)
     wps_back_key: ClassVar[str] = "B"
     lcd_dpi: ClassVar[int | None] = 160     # config/ts28.h
