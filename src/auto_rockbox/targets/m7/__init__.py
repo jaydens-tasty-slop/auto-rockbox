@@ -29,3 +29,4 @@ class M7(Yp4):
     summary = ("SL6806, 4 MiB NOR, 128x160 panel, touch keys; "
                "boot ROM download mode 301a:2800 (bring-up)")
     lcd = Lcd(128, 160)             # stock's window (Y4-F-0022)
+    usb_product = "0005"            # its own (m7.h USB_PRODUCT_ID)

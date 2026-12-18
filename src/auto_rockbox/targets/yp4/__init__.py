@@ -32,8 +32,7 @@ from .power import CHARGE_LIMIT_MV, guard
 from .rom import ROM_SERIAL, Op, Rom, build_payload, guard_code, rom_device, wait_rom
 
 FB_SYMBOL = "lcd_static_framebuffer"    # Rockbox's framebuffer
-USB_VENDOR = "1209"     # the dev build's USB IDs (sl6806.h USB_VENDOR_ID, pid.codes)
-USB_PRODUCT = "0001"    # (USB_PRODUCT_ID)
+USB_VENDOR = "1209"     # the dev build's USB vendor (sl6806.h USB_VENDOR_ID, pid.codes)
 
 
 @register_target
@@ -63,7 +62,8 @@ class Yp4(Target):
     summary = "SL6806, 4 MiB NOR, 2\" panel; boot ROM download mode 301a:2800 (bring-up)"
     # shell and usb: every SL6806 build has Rockbox's USB (rockbox 3855d12b)
     capabilities = frozenset({"battery", "framebuffer", "shell", "storage", "usb"})
-    usb_product = USB_PRODUCT
+    usb_product = "0004"    # its own (yp4.h USB_PRODUCT_ID; builds before rockbox
+                            # 1021e887 are 0001, the YP3's)
     lcd = Lcd(240, 296)             # the panel's 240x296 (Y4-F-0025, on camera 2026-12-15)
     key_letters = "UDLRS"
     rom_serial = ROM_SERIAL
@@ -115,7 +115,7 @@ class Yp4(Target):
             self.launch(req)
             t0, booted = time.monotonic(), self._previous
             try:
-                yield card.wait(uuid, timeout=240, product=USB_PRODUCT,
+                yield card.wait(uuid, timeout=240, product=self.usb_product,
                                 alive=lambda: rom_device(self.usb_port) in (None, booted),
                                 port=self.usb_port)
             finally:
@@ -133,7 +133,7 @@ class Yp4(Target):
         """The dev build's shell over USB serial (run config usb=1), on this player's
         port; ELF names the addresses in `ticks:` lines"""
         names = self.function_names(elf)
-        return Shell(self.name, USB_VENDOR, USB_PRODUCT,
+        return Shell(self.name, USB_VENDOR, self.usb_product or "",
                      annotate=lambda line: annotate_ticks(line, names),
                      lock_file=self.conf.string("shell_lock", "") or None,
                      usb_port=lambda: self.usb_port)
