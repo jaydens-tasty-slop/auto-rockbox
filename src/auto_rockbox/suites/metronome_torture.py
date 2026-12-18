@@ -2,6 +2,7 @@
 at its tempo, the kernel tick at the host's pace while the timer runs, and
 its own keys. A player without a user timer never clicks (rockbox issue 6:
 the SL6801 had none, and Metronome's start was a key the YP3 lacks).
+Weight 0: its keys are the YP3's; a test pass or `--only` runs it.
 
     arb yp3 test build/x/rockbox.elf build/test/RUN --only metronome
 """
@@ -58,7 +59,7 @@ def tick_now(t: RockboxTorture) -> tuple[int, float] | None:
     return (int(m[1]), (t0 + t1) / 2) if m else None
 
 
-@rockbox_scenario("metronome", area="plugins", weight=1)
+@rockbox_scenario("metronome", area="plugins", weight=0)
 def metronome(t: RockboxTorture) -> str | None:
     """Metronome started by a short Select clicks at its 120 BPM (Line In,
     when its capture runs: the intervals at 500 ms), the kernel tick keeps
