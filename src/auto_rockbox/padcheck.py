@@ -5,15 +5,17 @@ rocks), from its linker map: its sources and the local headers they include,
 its own (in it alone) and shared ones (in several rocks: libplugin, family
 adapters), and which of them read input. `check` holds that to a manifest;
 `gate` checks that every change to apps/plugins since a base commit sits
-under HAVE_BLUETOOTH_HID, so that without the define each file is the
-base's again; `objcmp` compares the plugin objects of two builds (one
-without the define against its base).
+under the pad guard, so that without the define each file is the base's
+again; `objcmp` compares the plugin objects of two builds (one without the
+define against its base). The pad guard is HAVE_PAD_BUTTONS where the tree's
+firmware/export/button.h has it (any target with BUTTON_PAD_*), else
+HAVE_BLUETOOTH_HID (trees before it).
 
 Manifest (CSV) columns: rock, status, a b x y l1 r1 l2 r2 menu view home
-(what each pad button does), unpadded, notes. rock is a rock's path under
+(what each pad button does), unpadded, notes, only_if. rock is a rock's path under
 apps/plugins without .rock, or a glob for a family: its exact row wins, else
 the longest matching glob. Statuses:
-    mapped  its own input code takes pad buttons under HAVE_BLUETOOTH_HID
+    mapped  its own input code takes pad buttons under the pad guard
     shared  reads no input itself; the shared code it links takes them
     pla     reads input only through pluginlib_getaction with pla_main_ctx,
             whose pad entries (A select, B cancel, Options and PS exit) do
@@ -25,6 +27,9 @@ unpadded: input-reading sources (paths under apps/plugins, space separated)
 deliberately left without pad code, e.g. ones that only wait for any button.
 A shared source is declared so in a row of its own: rock = its path under
 apps/plugins (lib/display_text.c), status unpadded, notes saying why.
+only_if (optional, last column): the build switch the rock depends on, e.g.
+HAVE_MODERN_PLUGINS or !HAVE_MODERN_PLUGINS; padcheck does not evaluate it,
+it only lets the row match no built rock without error.
 
     [rockbox]
     src = "rockbox"                             # the Rockbox source tree
@@ -47,11 +52,24 @@ from pathlib import Path
 
 from .errors import ArbError
 
+# The guard of pad code: HAVE_PAD_BUTTONS (any target with BUTTON_PAD_*:
+# Bluetooth HID or an on-screen pad) in trees that have it, else the older
+# HAVE_BLUETOOTH_HID (pad_guard() picks it from the tree's button.h)
 PAD = "HAVE_BLUETOOTH_HID"
 PLA = "apps/plugins/lib/pluginlib_actions.c"
 SRC_EXT = (".c", ".cpp", ".cc", ".S", ".s")
 STATUSES = ("mapped", "shared", "pla", "core", "none", "exempt")
 BUTTONS = ("a", "b", "x", "y", "l1", "r1", "l2", "r2", "menu", "view", "home")
+
+
+def pad_guard(src: Path) -> str:
+    """Set (and return) the pad guard that the tree SRC uses"""
+    global PAD  # noqa: PLW0603
+    h = Path(src) / "firmware/export/button.h"
+    has = h.is_file() and "HAVE_PAD_BUTTONS" in h.read_text(errors="replace")
+    PAD = "HAVE_PAD_BUTTONS" if has else "HAVE_BLUETOOTH_HID"
+    return PAD
+
 
 COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
@@ -203,6 +221,7 @@ def membership(build: Path, src: Path) -> dict[str, Rock]:
 def facts(rocks: dict[str, Rock], src: Path) -> dict[str, Rock]:
     """ROCKS with each one's own and shared, input-reading and pad sources"""
     src = src.resolve()
+    pad_guard(src)
     users = Counter(s for r in rocks.values() for s in r.sources)
     calls: dict[str, set[str]] = {}
     pad: dict[str, bool] = {}
@@ -286,7 +305,7 @@ def check(rocks: dict[str, Rock], src: Path, rows: Sequence[Row], only: bool = F
     rocks = facts(rocks, src)
     found, unused, errors = match(rows, sorted(rocks))
     errors += [f"{r['rock']}: manifest row matches no built rock"
-               for r in unused if not source_row(r)]
+               for r in unused if not source_row(r) and not r.get("only_if")]
     unpadded: dict[str, str] = {}           # source: the row that excuses it
     for row in rows:
         if source_row(row):
@@ -477,10 +496,11 @@ def _at(src: Path, base: str, path: str) -> str | None:
 
 def gate(src: Path, base: str, paths: Sequence[str] = ()) -> Report:
     """Every change to apps/plugins (or PATHS, relative to it unless they
-    start with apps/) since BASE sits under PAD: without it each file is
+    start with apps/) since BASE sits under the pad guard: without it each file is
     BASE's again; new pad code names no target buttons and tests no
     CONFIG_KEYPAD"""
     src = src.resolve()
+    pad_guard(src)
     spec = [p if p.startswith("apps/") else "apps/plugins/" + p for p in paths] or ["apps/plugins"]
     changed = _git(src, "diff", "--name-only", base, "--", *spec).splitlines()
     errors = [f"{f}: new file (pad code goes into the existing ones)"

@@ -54,7 +54,7 @@ ROCKS = {
     "fam/one": ["fam/one.o", "fam/adapter.o", "lib/libplugin.a(pluginlib_actions.o)"],
     "fam/two": ["fam/two.o", "fam/adapter.o"],
 }
-HEADER = ["rock", "status", *padcheck.BUTTONS, "unpadded", "notes"]
+HEADER = ["rock", "status", *padcheck.BUTTONS, "unpadded", "notes", "only_if"]
 ROWS = [
     {"rock": "padded", "status": "mapped", "a": "jump", "menu": "quit"},
     {"rock": "plain", "status": "none", "notes": "reads no input"},
@@ -163,6 +163,42 @@ def test_check_unexcused_and_only() -> None:
                           "padded: reads input without pad code in "
                           "apps/plugins/lib/display_text.c"], r.problems
     assert only.problems == r.problems[1:]
+
+
+def test_only_if_rows() -> None:
+    gone = {"rock": "gone", "status": "none"}
+    with tempfile.TemporaryDirectory() as d:
+        absent = checked(Path(d), [*ROWS, gone | {"only_if": "HAVE_MODERN_PLUGINS"}])
+        absent_neg = checked(Path(d), [*ROWS, gone | {"only_if": "!HAVE_MODERN_PLUGINS"}])
+        plain = checked(Path(d), [*ROWS, gone])
+        good = checked(Path(d), [*ROWS[1:], ROWS[0] | {"only_if": "HAVE_X"}])
+        bad = checked(Path(d), [*ROWS[1:], ROWS[0] | {"only_if": "HAVE_X", "status": "bogus"}])
+        # a manifest without the column, with short rows, loads
+        short = Path(d, "short.csv")
+        short.write_text("rock,status,notes\nplain,none\n")
+        loaded = padcheck.load_manifest(short)
+    assert absent.problems == [] and absent_neg.problems == []
+    assert plain.problems == ["gone: manifest row matches no built rock"]
+    assert good.problems == []
+    assert len(bad.problems) == 1 and bad.problems[0].startswith("padded: status 'bogus'")
+    assert loaded == [{"rock": "plain", "status": "none", "notes": ""}]
+
+
+def test_pad_guard() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d)
+        assert padcheck.pad_guard(src) == "HAVE_BLUETOOTH_HID"
+        h = src / "firmware/export/button.h"
+        h.parent.mkdir(parents=True)
+        h.write_text("#define BUTTON_NONE 0\n")
+        assert padcheck.pad_guard(src) == "HAVE_BLUETOOTH_HID"
+        h.write_text("#ifdef HAVE_PAD_BUTTONS\n#endif\n")
+        try:
+            assert padcheck.pad_guard(src) == padcheck.PAD == "HAVE_PAD_BUTTONS"
+            assert padcheck.pad_cond("ifdef", "HAVE_PAD_BUTTONS") == 1
+            assert padcheck.pad_cond("ifdef", "HAVE_BLUETOOTH_HID") == 0
+        finally:
+            padcheck.pad_guard(src / "none")
 
 
 def test_glob_clash() -> None:
