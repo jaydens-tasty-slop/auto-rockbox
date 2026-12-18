@@ -4,7 +4,7 @@
 a test pass or `--only` runs them; a database rebuild of that card takes
 minutes.
 
-    arb yp3 test build/x/rockbox.elf build/test/RUN --only scale rfascale bigdir
+    arb yp3 test build/x/rockbox.elf build/test/RUN --only scale,scalestop,rfascale,bigdir
 """
 
 from __future__ import annotations
@@ -55,20 +55,31 @@ def scale_card(t: RockboxTorture, what: str) -> bool:
     return False
 
 
-def db_build(t: RockboxTorture, cmd: str, limit: float) -> str | None:
-    """CMD ("db rebuild", "db update") to its end, the database clean after
-    it: no failed tag, ready, no commit left for the next boot (its temp
-    file, the delayed flag), and say what it did; None: it never ended"""
+def db_build(t: RockboxTorture, cmd: str, limit: float,
+             stop_after: float | None = None) -> str | None:
+    """CMD ("db rebuild", "db update") to its end (with STOP_AFTER, Left
+    pressed that many seconds in, as a user stops it), the database clean
+    after it: no failed tag, ready, no commit left for the next boot (its
+    temp file, the delayed flag); what it did, or None: it never ended (or
+    had ended before Left)"""
     t.sh("log")                         # only this build's lines below
     seen = len(t.msgs())
     t0 = time.monotonic()
     t.sh(cmd)
     time.sleep(10)
+    if stop_after is not None:
+        time.sleep(max(0.0, stop_after - 10))
+        if not t.health().num("db"):
+            t.fail(f"{cmd}: over before Left, {stop_after:.0f} s in (nothing to stop)")
+            return None
+        t.keys("L")
+        t0 = time.monotonic()           # from here: how long the stop takes
     while t.health().num("db") and time.monotonic() - t0 < limit:
-        time.sleep(15)
+        time.sleep(5 if stop_after is not None else 15)
     secs = time.monotonic() - t0
+    name = cmd.removeprefix("db ") + (" stopped by Left" if stop_after is not None else "")
     if t.health().num("db"):
-        t.fail(f"{cmd}: still running after {secs:.0f} s")
+        t.fail(f"{name}: still running after {secs:.0f} s")
         return None
     time.sleep(5)                       # the "Database full" splash, after the build
     log = t.sh("log")
@@ -76,7 +87,7 @@ def db_build(t: RockboxTorture, cmd: str, limit: float) -> str | None:
     done = next((m for ln in log if (m := DB_DONE.search(ln))), None)
     what = (f"database full: {full[1]} of {full[2]} tracks" if full
             else f"{done[1]} entries" if done else "nothing to commit")
-    what = f"{cmd.removeprefix('db ')}: {what} in {secs:.0f} s"
+    what = f"{name}: {what} in {secs:.0f} s"
     if failed := next((ln for ln in log if DB_FAILED.search(ln)), None):
         t.fail(f"{what}: the commit failed ({failed})")
     st = next((m for ln in t.sh("db") if (m := DB_STATUS.search(ln))), None)
@@ -86,6 +97,16 @@ def db_build(t: RockboxTorture, cmd: str, limit: float) -> str | None:
     if DB_TEMP in ls_entries(t.sh("ls /.rockbox")):
         t.fail(f"{what}: /.rockbox/{DB_TEMP} left: the next boot commits again")
     return what
+
+
+def db_opens(t: RockboxTorture, what: str) -> None:
+    """The Database menu opens, and a list in it"""
+    act = t.menu("database")
+    if act != ACT_DATABASE:
+        t.fail(f"{what}: main menu -> Database gave activity {act}")
+    else:
+        t.keys("S 2500 S 2500")         # into a list (a tag's first entries)
+    t.home()
 
 
 @rockbox_scenario("scale", area="db", weight=0)
@@ -109,12 +130,30 @@ def scale(t: RockboxTorture) -> str | None:
     if updated is None:
         return built
     what = f"{built}; {updated}"
-    act = t.menu("database")
-    if act != ACT_DATABASE:
-        t.fail(f"{what}: main menu -> Database gave activity {act}")
-    else:
-        t.keys("S 2500 S 2500")         # into a list (a tag's first entries)
-    t.home()
+    db_opens(t, what)
+    t.check_health(h)
+    return what
+
+
+@rockbox_scenario("scalestop", area="db", weight=0)
+def scalestop(t: RockboxTorture) -> str | None:
+    """Left a minute into an update over a database the RAM's limit has
+    filled (scale's rebuild first): the update stops, the database is clean
+    and the Database menu opens. (That update takes over an hour; Left is
+    the user's way out.)"""
+    if "database" not in t.main_menu:
+        return t.skip(NO_DATABASE)
+    if not scale_card(t, SCALE_LIBRARY):
+        return None
+    st = next((m for ln in t.sh("db") if (m := DB_STATUS.search(ln))), None)
+    if st is None or st[2] != "1":
+        return t.skip("no database on the card (run scale first)")
+    t.sh("stop")
+    h = t.health()
+    what = db_build(t, "db update", 600, stop_after=60)
+    if what is None:
+        return None
+    db_opens(t, what)
     t.check_health(h)
     return what
 
