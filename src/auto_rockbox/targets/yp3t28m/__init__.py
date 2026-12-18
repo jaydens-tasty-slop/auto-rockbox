@@ -37,6 +37,9 @@ class Yp3T28m(Yp3):
     lcd = Lcd(240, 320, "rgb565-swapped")
     # no P: the Power key is Back (button-target.h), which B already presses
     key_letters = "SBMVv"
+    # Clock's touch dashboard, not the YP3's list: the TS28's script may fit
+    # (the same panel and keys) once proven here
+    clock_keys = ""
     # The YP3's, and the touch panel (the key script's @X:Y). Not "framebuffer":
     # that reads the buffer out of RAM through the host's transport, which the
     # YP3 does not do; `shot` goes through the shell.

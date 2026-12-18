@@ -26,7 +26,7 @@ from auto_rockbox.targets.yp3 import Yp3
 from auto_rockbox.workspace import Workspace
 
 RETURN = "dev return: on time"
-GENERIC = {"boot", "crash", "poweroff", "sdtest", "fsck", "tone", "games", "usb-hash",
+GENERIC = {"boot", "crash", "poweroff", "sdtest", "fsck", "tone", "games", "clock", "usb-hash",
            "udelay", "backlight", "keys"}
 
 
@@ -84,8 +84,8 @@ def test_registered() -> None:
                                     "failsafe": "needs failsafe"}
     ts17 = engine.scenarios_for(SoakSuite(Ts17(ws), Path("x.elf"), shots=False))
     assert ({n for n, s in ts17.items() if s.targets is None}
-            == {"crash", "sdtest", "fsck", "games", "usb-hash", "udelay", "backlight", "keys",
-                "mic-record", "fm-scan", "fm-station", "fm-record", "recovery"})
+            == {"crash", "sdtest", "fsck", "games", "clock", "usb-hash", "udelay", "backlight",
+                "keys", "mic-record", "fm-scan", "fm-station", "fm-record", "recovery"})
     assert all(ts17[n].targets == {"ts17"} for n in ("boot", "tone", "poweroff"))
 
 
@@ -373,12 +373,43 @@ def test_games() -> None:
     assert out.skipped and not p.requests
 
 
+def test_clock() -> None:
+    """The Clock app's walk: every tool's screen, the stopwatch run and the
+    leave, the face or Set the time, PLUGIN_OK; a build whose clock.rock is
+    the stock plugin (no Clock lines) skips"""
+    rock = "/.rockbox/rocks/apps/clock.rock"
+    walk = ("clock: screen dash\nclock: screen face\nclock: screen alarms\n"
+            "clock: screen stopwatch\nclock: sw start\nclock: sw stop\n"
+            "clock: screen timer\nclock: screen game\nclock: leave back\n")
+
+    def walked(log: str) -> tuple[Outcome, LogPlayer]:
+        with mock.patch.object(LogPlayer, "clock_keys", "S D"):
+            return run("clock", lambda req: log + RETURN)
+    out, p = walked(f"run {rock}\n{walk}run {rock}: rc 0\n")
+    assert (out.problems, out.skipped) == ([], False)
+    assert (p.requests[0].settings, p.requests[0].keys) == ({"sh": f"run {rock}"}, "S D")
+    unset = walk.replace("screen face", "screen settime")
+    assert walked(f"run {rock}\n{unset}run {rock}: rc 0\n")[0].problems == []
+    assert walked(f"run {rock}\n{walk.replace('clock: sw stop\n', '')}run {rock}: rc 0\n")[
+        0].problems == ['no "clock: sw stop"']
+    assert walked(f"run {rock}\n{walk.replace('clock: screen face\n', '')}run {rock}: rc 0\n")[
+        0].problems == ["the dashboard's time opened neither the face nor Set the time"]
+    assert walked(f"run {rock}\n{walk}")[0].problems == ["Clock did not return (a keymap bug?)"]
+    assert walked("")[0].problems == ["Clock did not start"]
+    out, _ = walked(f"run {rock}\nrun {rock}: rc 0\n")
+    assert out.skipped and out.problems == []
+    out, p = run("clock", str)
+    assert out.skipped and not p.requests
+
+
 def test_game_scripts_fit() -> None:
-    """Every player's game scripts are key scripts its firmware takes"""
+    """Every player's game and Clock scripts are key scripts its firmware
+    takes"""
     ws = Workspace(Path("/nonexistent"))
     for cls in registry.targets().values():
         t = cls(ws)
-        for rock, script in t.games.items():
+        scripts = {**t.games, "clock": t.clock_keys} if t.clock_keys else t.games
+        for rock, script in scripts.items():
             assert len(script) <= t.keys_max, rock
             keys.check_script(script, t.key_letters, t.key_suffixes,
                               (t.lcd.width, t.lcd.height) if "touch" in t.capabilities else None)

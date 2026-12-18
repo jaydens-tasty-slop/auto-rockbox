@@ -137,6 +137,10 @@ class Target(ABC):
     # game from the plugin's own menu, plays it and quits the plugin with the
     # player's keys (suites/soak.py, games)
     games: ClassVar[dict[str, str]] = {}
+    # The Clock app's key script (suites/soak.py, clock): from its dashboard
+    # into each tool and the face, the stopwatch started and stopped, and out
+    # of Clock with the player's keys; the same with the time unset
+    clock_keys: ClassVar[str] = ""
     # Run settings every soak boot gets unless --set or the step says otherwise
     soak_settings: ClassVar[dict[str, str]] = {}
     # The dev build's folder on the card (its DEV_CARD_DIR): the test tone

@@ -680,6 +680,49 @@ def games(step: StepContext) -> Outcome:
     return out
 
 
+CLOCK_ROCK = f"{ROCKS}/apps/clock.rock"
+# The Clock app's log lines (apps/plugins/clockapp, CLOG) the key script must
+# bring: each tool's screen, the stopwatch run, the leave
+CLOCK_LINES = ("screen stopwatch", "sw start", "sw stop", "screen timer", "screen alarms",
+               "screen game", "leave back")
+
+
+@scenario("clock", suite="soak", area="plugins", weight=1)
+def clock(step: StepContext) -> Outcome:
+    """The Clock app (Target.clock_keys) from the shell at boot: the script
+    opens each tool and the face (Set the time while the time is unset)
+    from the dashboard, starts and stops the stopwatch, and leaves Clock
+    with the player's keys; every screen logs, and the plugin returns
+    PLUGIN_OK"""
+    t = step.target
+    if not t.clock_keys:
+        return Outcome(note=f"skipped: {t.name} has no Clock key script", skipped=True)
+    b = boot(step, GAME_S, t.clock_keys, settings={"sh": f"run {CLOCK_ROCK}"})
+    out = b.outcome
+    if out.lost:
+        return out
+    run = re.escape(f"run {CLOCK_ROCK}")
+    if not re.search(rf"^{run}$", out.output, re.M):
+        out.problems.append("Clock did not start")
+        return out
+    if not re.search(r"^clock: screen dash$", out.output, re.M):
+        # the stock clock plugin of builds before the Clock app logs nothing
+        out.note = "skipped: this build's clock.rock is not the Clock app"
+        out.skipped = True
+        return out
+    out.problems += [f"no \"clock: {line}\""
+                     for line in CLOCK_LINES
+                     if not re.search(rf"^clock: {line}$", out.output, re.M)]
+    if not re.search(r"^clock: screen (face|settime)$", out.output, re.M):
+        out.problems.append("the dashboard's time opened neither the face nor Set the time")
+    rc = re.search(rf"^{run}: rc (-?\d+)$", out.output, re.M)
+    if not rc:
+        out.problems.append("Clock did not return (a keymap bug?)")
+    elif rc.group(1) != "0":
+        out.problems.append(f"Clock returned {rc.group(1)}, not PLUGIN_OK")
+    return out
+
+
 @scenario("fm-record", suite="soak", area="record", weight=1, needs={"fm", "storage"})
 def fm_record(step: StepContext) -> Outcome:
     """The radio recorded: on the workspace's reference station the shell's

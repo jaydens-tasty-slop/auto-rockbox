@@ -108,6 +108,11 @@ class Yp3(Target):
     summary = "SL6801, 2 MiB NOR (XIP), 128x160 LCD; flashed from boot ROM USB 301a:2800"
     lcd = Lcd(128, 160, "rgb565-swapped")
     key_letters = "UDLRS"
+    # Clock's dashboard is a list: Select opens the focused row (the time,
+    # Set the time while it's unset, then Alarms, Stopwatch, Timer, Game
+    # clock), Left goes back and keeps the focus, Left on the dashboard leaves
+    clock_keys = ("12000 S 1500 L 1500 D 300 S 1500 L 1500 D 300 S 1500 S 2000 S 1000 L 1500 "
+                  "D 300 S 1500 L 1500 D 300 S 1500 L 1500 L")
     capabilities = frozenset({"shell", "battery", "usb", "storage"})
     usb_product = SHELL_PID
     return_line = "dev return: watchdog feeds stopped"     # recovery-watchdog-yp3.c

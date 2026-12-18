@@ -72,6 +72,12 @@ class Ts28(Ts17):
                                "500 S",
     }
 
+    # Clock's dashboard: the time (the face, or Set the time while it's
+    # unset) and four tiles (Alarms, Stopwatch / Timer, Game clock); Play
+    # starts and stops the stopwatch, Back goes back and leaves
+    clock_keys = ("12000 @180:180 1500 S 2000 S 1000 B 1500 @70:260 1500 B 1500 @70:180 1500 B "
+                  "1500 @180:260 1500 B 1500 @120:90 1500 B 1500 B")
+
     def _framebuffer_bytes(self, addr: int, size: int) -> bytes:
         """The framebuffer is in PSRAM: the gadget maps it again, discards the
         cache and copies it through the uncached view into SRAM, which the ROM
