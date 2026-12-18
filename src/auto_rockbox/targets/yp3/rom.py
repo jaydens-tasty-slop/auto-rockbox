@@ -320,9 +320,11 @@ class Rom:
                          usb_timeout_ms=5000).status
 
     @hold_signals()
-    def flash(self, image: bytes, echo: Callable[[str], None] = print) -> None:
+    def flash(self, image: bytes, echo: Callable[[str], None] = print,
+              keep: range = range(0)) -> None:
         """Writes the sectors of IMAGE that differ from the flash, inside
-        WRITABLE only, then checks them all again"""
+        WRITABLE only and outside KEEP (flash offsets), then checks them all
+        again"""
         if len(image) != IMAGE_SIZE:
             raise ValueError(f"a flash image is {IMAGE_SIZE} bytes, not {len(image)}")
         t0 = time.monotonic()
@@ -332,7 +334,7 @@ class Rom:
         protected = [hex(i * SECTOR) for i in diff if not _writable(i)]
         if protected:
             echo(f"warning: image differs in protected sectors (left untouched): {protected}")
-        diff = [i for i in diff if _writable(i)]
+        diff = [i for i in diff if _writable(i) and i * SECTOR not in keep]
         echo(f"{len(diff)} sectors to write")
         for n, i in enumerate(diff):
             st = self.write_sector(i * SECTOR, image[i * SECTOR:(i + 1) * SECTOR])
@@ -342,7 +344,7 @@ class Rom:
                 echo(f"  {n + 1}/{len(diff)}")
         after = self.flash_crcs()
         still = [hex(i * SECTOR) for i in range(len(want))
-                 if want[i] != after[i] and _writable(i)]
+                 if want[i] != after[i] and _writable(i) and i * SECTOR not in keep]
         if still:
             raise DeviceError(f"verify failed: {still}")
         echo(f"flash verified ({time.monotonic() - t0:.1f} s)")

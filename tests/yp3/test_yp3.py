@@ -87,7 +87,7 @@ def test_dev_config_and_bundle() -> None:
                 [f"{k}={v}" for k, v in settings.items()], [f"{f}={sd}" for f, sd in files])
             assert bundle == want_bundle and text == want_text
     try:
-        image.sdpush_bundle([("/big", bytes(image.DEV_CONFIG - image.DEV_BUNDLE))])
+        image.sdpush_bundle([("/big", bytes(image.LANG_SLOT - image.DEV_BUNDLE + 1))])
     except image.ImageError:
         pass
     else:
@@ -165,6 +165,48 @@ def test_dev_image_needs_xip_codecs() -> None:
         codecs.write_bytes(b"\x5a" * 4096)
         img = image.dev_image(elf, base, {}, blobs=[(codecs, image.XIP_CODEC_AREA)])
         assert img[image.XIP_CODEC_AREA:image.XIP_CODEC_AREA + 4096] == codecs.read_bytes()
+
+
+def test_language_slot() -> None:
+    """dev runs keep the language slot (the base's bytes in the image, its
+    sectors left alone) unless a blob writes a slot there; the bundle ends
+    before it"""
+    assert image.DEV_BUNDLE < image.LANG_SLOT < image.DEV_CONFIG
+    assert image.lang_kept([]) == range(image.LANG_SLOT, image.DEV_CONFIG)
+    assert image.lang_kept([(Path("s"), image.LANG_SLOT)]) == range(0)
+    assert Yp3.kept(Path("x.bin"), []) == range(0)
+    try:
+        image.sdpush_bundle([("/big", bytes(image.LANG_SLOT - image.DEV_BUNDLE))])
+    except image.ImageError:
+        pass
+    else:
+        raise AssertionError("a bundle running into the language slot passed")
+    if not have_port() or image.XIP_MARK not in Elf(ELF).symbols:
+        raise Skip(f"no port checkout, or {ELF} keeps its codecs on the card")
+    base = random.Random(4).randbytes(rom.IMAGE_SIZE)
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        elf = t / "rockbox.elf"
+        shutil.copy(ELF, elf)
+        codecs = t / "codecs.bin"
+        codecs.write_bytes(b"\x5a" * 4096)
+        blobs = [(codecs, image.XIP_CODEC_AREA)]
+        img = image.dev_image(elf, base, {}, blobs=blobs)
+        slot = slice(image.LANG_SLOT, image.DEV_CONFIG)
+        assert img[slot] == base[slot]
+        assert img[image.DEV_BUNDLE:image.LANG_SLOT] == b"\xff" * (image.LANG_SLOT
+                                                                     - image.DEV_BUNDLE)
+        lang = t / "deutsch.slot"
+        lang.write_bytes(b"RBLS" + b"\xff" * (image.DEV_CONFIG - image.LANG_SLOT - 4))
+        img = image.dev_image(elf, base, {}, blobs=[*blobs, (lang, image.LANG_SLOT)])
+        assert img[slot] == lang.read_bytes()
+        lang.write_bytes(b"x" * (image.DEV_CONFIG - image.LANG_SLOT + 1))
+        try:
+            image.dev_image(elf, base, {}, blobs=[*blobs, (lang, image.LANG_SLOT)])
+        except image.ImageError:
+            pass
+        else:
+            raise AssertionError("a slot running into the dev config passed")
 
 
 def test_run_config() -> None:

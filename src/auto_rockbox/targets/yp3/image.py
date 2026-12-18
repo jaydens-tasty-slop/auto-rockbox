@@ -46,7 +46,8 @@ DEV_MARK = "yp3_dev_return_seconds"     # only YP3_DEV builds return to ROM USB 
 XIP_CODEC_AREA = 0x0E0000   # XIP_CODEC_AREA_START (yp3.h) - XIP_ALIAS
 XIP_CODECS = "lib/rbcodec/codecs/xip/codecs.flash"  # its image, in the ELF's build dir
 XIP_MARK = "codec_in_flash"     # only builds with codecs in flash (HAVE_XIP_CODECS) have it
-DEV_BUNDLE = 0x150000       # YP3_DEV_BUNDLE_OFFSET: the sdpush bundle, up to DEV_CONFIG
+DEV_BUNDLE = 0x150000       # YP3_DEV_BUNDLE_OFFSET: the sdpush bundle, up to LANG_SLOT
+LANG_SLOT = 0x1E3000        # FLASH_LANGUAGE_OFFSET (yp3.h): one language, up to DEV_CONFIG
 DEV_CONFIG = 0x1F3000       # YP3_DEV_CONFIG_OFFSET: one sector of "key=value\n" lines
 BUNDLE_MAGIC = 0x48535059   # "YPSH": starts each sdpush entry
 
@@ -130,9 +131,9 @@ def sdpush_bundle(files: Iterable[tuple[str, bytes]]) -> bytes:
         name = sdpath.encode()
         bundle += struct.pack("<4I", BUNDLE_MAGIC, len(name), len(data),
                               binascii.crc32(data) & 0xFFFFFFFF) + _pad4(name) + _pad4(data)
-    if len(bundle) > DEV_CONFIG - DEV_BUNDLE:
+    if len(bundle) > LANG_SLOT - DEV_BUNDLE:
         raise ImageError(f"sdpush bundle too large ({len(bundle)} bytes, "
-                         f"{DEV_CONFIG - DEV_BUNDLE} fit; copy big files over USB storage)")
+                         f"{LANG_SLOT - DEV_BUNDLE} fit; copy big files over USB storage)")
     return bundle
 
 
@@ -142,7 +143,8 @@ def dev_image(elf_path: Path, base: bytes, config: Mapping[str, str], *,
     """The whole image for ELF_PATH: CONFIG as the run config, PUSHES (local
     file, card path) in the sdpush bundle, BLOBS (file, flash offset) and
     the build's XIP codecs written in. RELEASE allows an ELF that is not a
-    YP3_DEV build (it never returns to ROM USB by itself)."""
+    YP3_DEV build (it never returns to ROM USB by itself). The language
+    slot keeps the base's bytes unless a blob writes it (lang_kept)."""
     elf = Elf(elf_path)
     if DEV_MARK not in elf.symbols and not release:
         raise ImageError(f"{elf_path}: not a YP3_DEV build, so it never returns to ROM USB "
@@ -152,7 +154,7 @@ def dev_image(elf_path: Path, base: bytes, config: Mapping[str, str], *,
         raise ImageError(f"the image ends at {end:#x}, past the dev areas at {DEV_BUNDLE:#x}")
     bundle = sdpush_bundle((sd, local.read_bytes()) for local, sd in pushes)
     text = dev_config(config)
-    img[DEV_BUNDLE:DEV_CONFIG] = bundle + b"\xff" * (DEV_CONFIG - DEV_BUNDLE - len(bundle))
+    img[DEV_BUNDLE:LANG_SLOT] = bundle + b"\xff" * (LANG_SLOT - DEV_BUNDLE - len(bundle))
     img[DEV_CONFIG:DEV_CONFIG + SECTOR] = text + b"\xff" * (SECTOR - len(text))
     xip = elf_path.parent / XIP_CODECS
     extra = [(xip, XIP_CODEC_AREA)] if xip.exists() else []
@@ -162,10 +164,20 @@ def dev_image(elf_path: Path, base: bytes, config: Mapping[str, str], *,
                          f"{XIP_CODECS} from the build directory this ELF came from")
     for f, off in [*extra, *blobs]:
         data = f.read_bytes()
-        if not (WRITABLE[0] <= off and off + len(data) <= DEV_BUNDLE):
-            raise ImageError(f"{f}@{off:#x}: outside [{WRITABLE[0]:#x}, {DEV_BUNDLE:#x})")
+        end = off + len(data)
+        if not (WRITABLE[0] <= off < end <= DEV_BUNDLE or LANG_SLOT <= off < end <= DEV_CONFIG):
+            raise ImageError(f"{f}@{off:#x}: outside [{WRITABLE[0]:#x}, {DEV_BUNDLE:#x}) "
+                             f"and the language slot [{LANG_SLOT:#x}, {DEV_CONFIG:#x})")
         img[off:off + len(data)] = data
     return bytes(img)
+
+
+def lang_kept(blobs: Sequence[tuple[Path, int]]) -> range:
+    """The flash a dev run leaves as the player has it: the language slot
+    (a language burned there outlives dev runs), unless a blob writes it"""
+    if any(LANG_SLOT <= off < DEV_CONFIG for _, off in blobs):
+        return range(0)
+    return range(LANG_SLOT, DEV_CONFIG)
 
 
 def parse_push(spec: str) -> tuple[Path, str]:

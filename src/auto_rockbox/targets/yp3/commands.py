@@ -49,7 +49,8 @@ IMAGE_ARGS = [
     arg("--push", action="append", default=[], metavar="LOCAL=/CARD/PATH",
         help="copy LOCAL to the card at boot when it differs (652 KiB in all)"),
     arg("--blob", action="append", default=[], metavar="FILE@OFFSET",
-        help="also write FILE into the flash at OFFSET, in [0xe000, 0x150000)"),
+        help="also write FILE into the flash at OFFSET, in [0xe000, 0x150000) or the "
+             "language slot [0x1e3000, 0x1f3000) (arb lang-slot)"),
     arg("--modules", action="store_true",
         help="also push the modules of [targets.yp3] modules from the ELF's build dir"),
     arg("--release", action="store_true",
@@ -120,7 +121,7 @@ def flash(ctx: Context, args: Namespace) -> int:
     t.check_settings(args.image, settings)
     with t.session() as rom:
         rom.flash(t.image(args.image, settings, pushes=pushes, blobs=blobs,
-                          release=args.release, rom=rom))
+                          release=args.release, rom=rom), keep=t.kept(args.image, blobs))
     return 0
 
 

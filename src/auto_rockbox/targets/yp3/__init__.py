@@ -28,7 +28,7 @@ from ...shell import Shell
 from ...target import Battery, Lcd, RunRequest, Target
 from ...usbport import Port
 from ...workspace import ConfigError, Workspace
-from .image import ImageError, dev_image, parse_push
+from .image import ImageError, dev_image, lang_kept, parse_push
 from .power import guard
 from .retained import RETAINED, Names, annotate_ticks, decode_log
 from .rom import (
@@ -213,6 +213,12 @@ class Yp3(Target):
             raise ImageError(f"{path}: {len(data)} bytes, a flash image is {IMAGE_SIZE}")
         return data
 
+    @staticmethod
+    def kept(path: Path, blobs: Sequence[tuple[Path, int]]) -> range:
+        """What flashing PATH leaves on the player: a whole image writes
+        everything, an ELF's dev image keeps the language slot"""
+        return lang_kept(blobs) if path.suffix == ".elf" else range(0)
+
     def modules(self, elf: Path) -> list[tuple[Path, str]]:
         """The configured modules built along with ELF, as pushes"""
         specs = self.conf.get("modules", [])
@@ -229,7 +235,8 @@ class Yp3(Target):
         extra = req if isinstance(req, Yp3Run) else Yp3Run(req.image, req.seconds)
         rom = self.rom()
         rom.flash(self.image(req.image, self.run_config(req), pushes=extra.pushes,
-                             blobs=extra.blobs, release=extra.release, rom=rom))
+                             blobs=extra.blobs, release=extra.release, rom=rom),
+                  keep=self.kept(req.image, extra.blobs))
         self._previous = rom.reset(Op.BOOT)
         self._elf = req.image if req.image.suffix == ".elf" else None
         self._stays_up = req.seconds == 0
