@@ -396,6 +396,10 @@ def test_clock() -> None:
     assert walked(f"run {rock}\n{walk.replace('clock: screen face\n', '')}run {rock}: rc 0\n")[
         0].problems == ["the dashboard's time opened neither the face nor Set the time"]
     assert walked(f"run {rock}\n{walk}")[0].problems == ["Clock did not return (a keymap bug?)"]
+    pulled = walk + "clock: screen np\n"
+    assert walked(f"run {rock}\n{pulled}clock: np close\nrun {rock}: rc 0\n")[0].problems == []
+    assert walked(f"run {rock}\n{pulled}run {rock}: rc 0\n")[0].problems == [
+        "the Now Playing sheet did not close"]
     assert walked("")[0].problems == ["Clock did not start"]
     out, _ = walked(f"run {rock}\nrun {rock}: rc 0\n")
     assert out.skipped and out.problems == []

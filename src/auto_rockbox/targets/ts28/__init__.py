@@ -74,9 +74,12 @@ class Ts28(Ts17):
 
     # Clock's dashboard: the time (the face, or Set the time while it's
     # unset) and four tiles (Alarms, Stopwatch / Timer, Game clock); Play
-    # starts and stops the stopwatch, Back goes back and leaves
+    # starts and stops the stopwatch, Back goes back and leaves. The Now
+    # Playing sheet: pulled down from the top, held a second, let go open;
+    # pushed back up
     clock_keys = ("12000 @180:180 1500 S 2000 S 1000 B 1500 @70:260 1500 B 1500 @70:180 1500 B "
-                  "1500 @180:260 1500 B 1500 @120:90 1500 B 1500 B")
+                  "1500 @180:260 1500 B 1500 @120:90 1500 B 1500 @120:2>120:200+ 2500 "
+                  "@120:250>120:20 2500 B")
     # The on-screen pad at 160 dpi (onscreen_pad.c's layout): the d-pad's
     # arms at 41:303 down, 22:284 left, 41:265 up, 60:284 right; A at
     # 215:271, the power key at 109:260; Play resumes from the menu it opens

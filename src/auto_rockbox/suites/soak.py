@@ -784,7 +784,8 @@ def clock(step: StepContext) -> Outcome:
     opens each tool and the face (Set the time while the time is unset)
     from the dashboard, starts and stops the stopwatch, and leaves Clock
     with the player's keys; every screen logs, and the plugin returns
-    PLUGIN_OK"""
+    PLUGIN_OK. A touch player's script may pull the Now Playing sheet down
+    from the top and push it back: the sheet must close again"""
     t = step.target
     if not t.clock_keys:
         return Outcome(note=f"skipped: {t.name} has no Clock key script", skipped=True)
@@ -806,6 +807,10 @@ def clock(step: StepContext) -> Outcome:
                      if not re.search(rf"^clock: {line}$", out.output, re.M)]
     if not re.search(r"^clock: screen (face|settime)$", out.output, re.M):
         out.problems.append("the dashboard's time opened neither the face nor Set the time")
+    sheets = len(re.findall(r"^clock: screen np$", out.output, re.M))
+    closes = len(re.findall(r"^clock: np (close|wps|home)$", out.output, re.M))
+    if closes < sheets:
+        out.problems.append("the Now Playing sheet did not close")
     rc = re.search(rf"^{run}: rc (-?\d+)$", out.output, re.M)
     if not rc:
         out.problems.append("Clock did not return (a keymap bug?)")
